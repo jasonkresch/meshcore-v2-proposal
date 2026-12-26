@@ -22,7 +22,9 @@ Hop retries are missing on purpose, because [#2670](https://github.com/meshcore-
 
 The changes in `src/` have been compiled from the real sources and tested on a PC, with a fake radio. To repeat that, run `tests/run.sh <path to a MeshCore clone> patches`.
 
-The few lines in `examples/simple_repeater` that switch the changes on have only been read, never compiled. The "Firmware builds" workflow in this repository would compile them for one board of each kind, but nobody has run it yet. And none of this has been on a radio.
+Firmware with all five patches also builds for the Heltec V3 and the RAK4631, both as a repeater and as a companion radio. You can repeat that with the "Firmware builds" workflow on this repository's Actions tab.
+
+That firmware has not been run yet. The few lines in `examples/simple_repeater` that switch the changes on are not covered by the tests on a PC, so they have only been compiled and read.
 
 There are two known gaps. Patch 0003 has no limit on the airtime that unknown versions may use. And if 0001 and 0003 are used together, floods of a newer version are passed on but not cancelled when enough neighbours have relayed them.
 

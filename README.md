@@ -82,7 +82,7 @@ Version 1 is never switched off automatically.
 |---|---|---|
 | [`proposal/`](proposal) | The full proposal as a PDF for sharing, and its source | Draft 3 |
 | [`docs/`](docs) | A guide to stages 1 and 2, and the version 2 specification | Draft |
-| [`patches/`](patches) | Five small patches for MeshCore's `dev` branch | Core parts tested on a PC. Not yet built for a board |
+| [`patches/`](patches) | Five small patches for MeshCore's `dev` branch | Tested on a PC, and built for two boards. Not yet run on one |
 | [`reference/`](reference) | Version 2 in Python and C++, with test vectors, plus counters, neighbour maps and the switch-over rules | Tested on a PC. Not reviewed |
 | [`tests/`](tests) | Tests that run MeshCore's own packet code, including six old releases | Passing |
 | [`simulator/`](simulator) | The network model, every experiment, and the raw results | Not yet compared with a real mesh |
