@@ -15,6 +15,7 @@ td.n,th.n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
 .note{background:#f4f4f2;padding:8.5pt 11pt;margin:7pt 0 12pt;font-size:10pt;line-height:1.45;break-inside:avoid;border-radius:3px} .note p:last-child{margin:0}
 code{font-family:'DejaVu Sans Mono',monospace;font-size:.86em}
 .dot{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:5px;vertical-align:1px}
+.summary{border:1.4px solid #1c1c1c;border-radius:4px;padding:12pt 14pt 11pt;margin:4pt 0 13pt;break-inside:avoid} .summary .head{font-size:14.5pt;line-height:1.22;font-weight:700;letter-spacing:-.012em;margin:0 0 6pt} .summary p:last-child{margin:0} .summary b{font-weight:600}
 .stages{display:grid;grid-template-columns:1fr 1fr 1fr;gap:11pt;margin:9pt 0 6pt;break-inside:avoid} .stages div{border-top:3px solid;padding-top:5pt;font-size:9.8pt;line-height:1.42} .stages b{display:block;font-size:10.8pt;margin-bottom:2pt;font-weight:600}
 .frame{display:flex;gap:2px;margin:4pt 0 3pt;font-size:8pt;line-height:1.25;break-inside:avoid} .frame div{padding:5pt 4pt;text-align:center;border-radius:2px;background:#e9e9e6} .frame .a{background:#d5e5f9}.frame .s{background:#bcd6f5}
 .sm{font-size:9.2pt;color:#555} .keep{break-inside:avoid}
@@ -22,3 +23,4 @@ code{font-family:'DejaVu Sans Mono',monospace;font-size:.86em}
 .grid{table-layout:fixed} tr.top th{border-bottom:none;padding-bottom:0;color:#1c1c1c}
 
 .wraphead th.n{white-space:normal;padding-left:10pt}
+.cover{margin:13pt 0 0} .cover .ft{margin:0 0 3pt} .cover img{width:82%;margin:0 auto}

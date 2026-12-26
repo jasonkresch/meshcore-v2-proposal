@@ -6,9 +6,9 @@ This repository proposes a way to do that. It starts with fixes that work on tod
 
 > **This is a draft for discussion.** It is a community proposal, not a MeshCore project. It rests on reading the firmware source and on simulation. **None of it has been tried on radios**, and no cryptographer has reviewed the version 2 design. The analysis, code and text were produced with an AI model, Claude, by Anthropic.
 
-The [proposal (PDF, 13 pages)](proposal/MeshCore-v2-migration-proposal.pdf) makes the whole case. This page is the short version.
+The [proposal (PDF, 14 pages)](proposal/MeshCore-v2-migration-proposal.pdf) makes the whole case. This page is the short version.
 
-There is also a [prototype firmware](https://github.com/jasonkresch/MeshCore/tree/v2-prototype) for the RAK4631, for testing on your own radios. It has the relaying changes of stage 1, hop retries from [#2670](https://github.com/meshcore-dev/MeshCore/pull/2670), and private messages from stage 2.
+There is also a [prototype firmware](https://github.com/jasonkresch/MeshCore/tree/v2-prototype) for the RAK4631, for testing on your own radios. Secure private messages, the relaying changes and the groundwork for version 2 add fewer than 1,200 lines to the firmware ([see them](https://github.com/jasonkresch/MeshCore/compare/v2-base...v2-prototype)). It also includes the hop retries of [#2670](https://github.com/meshcore-dev/MeshCore/pull/2670). Neighbour maps, detours and native version 2 are still to be written.
 
 ## What goes wrong today
 
