@@ -1,4 +1,4 @@
-# Version 2 specification (draft 2)
+# Version 2 specification (draft 3)
 
 **This is a draft for discussion. No cryptographer has reviewed it. Please don't use it to protect real messages.**
 
@@ -6,7 +6,7 @@ This document describes the packets, keys and rules of version 2. There are two 
 
 "Must" marks a rule that other nodes depend on. Values marked *proposed* need agreement from the MeshCore maintainers.
 
-What changed since draft 1: every attempt at a message now has its own counter ([section 6](#6-counters)), route costs say what to do about repeaters that don't know version 2, and there is a way to recover from lost counters.
+Private messages inside version 1 also exist as [firmware for testing](https://github.com/jasonkresch/MeshCore/tree/v2-prototype), which passes the same vectors. Writing it settled a few details in this draft: every new contact's counter starts from the clock ([section 6](#6-counters)), and a route return can leave the route as it is or confirm nothing ([section 2](#plaintext)).
 
 ## 1. Rules for every version after 1
 
@@ -64,7 +64,7 @@ The first byte is part of the encrypted text. Its low half says what follows. It
 | 0 | text (UTF-8) |
 | 1 | time sent (4), text. For messages that may be stored on the way |
 | 2, 3 | request, response: same contents as version 1 after its timestamp |
-| 4 | route return: number of hops, IDs, number of hops of the backup route (or 0), IDs, counter of the message being confirmed (4) |
+| 4 | route return: path length byte (as in the header, or `FF` to keep the present route), IDs, path length byte of the backup route (0 if there is none), IDs, counter of the message being confirmed (4, or `FFFFFFFF` for none) |
 | 5 | signed text: Ed25519 signature (64) over the associated data and text, then the text |
 
 There is no padding. A message takes 17 bytes on top of its text, or 21 with the time. Version 1 takes between 9 and 24, and 16.5 on average.
@@ -122,13 +122,13 @@ If exactly the same packet arrives twice, the last repeater missed the first hop
 
 ## 6. Counters
 
-**Sending.** Each counter is used once per contact or channel. The sender saves a limit 64 ahead in flash and may use counters up to that limit without another write. After a restart it continues from the saved limit, so it may skip up to 64 counters but never repeats one. It stops at 2^32 - 128 and needs new keys.
+**Sending.** Each counter is used once per contact or channel. The first one is the number of seconds since 1 January 2024 (*proposed*), so that it lies ahead of any that were used before the contact was removed or the storage was lost. The sender saves a limit 64 ahead in flash and may use counters up to that limit without another write. After a restart it continues from the saved limit, so it may skip up to 64 counters but never repeats one. If flash can't be written, it stops sending when it reaches the limit. It must not fall back to version 1. It stops at 2^32 - 128 and needs new keys.
 
 **Receiving.** Each counter is accepted once, and any that are 64 or more behind the highest one seen are refused. The highest is saved with the contact. If a message makes the receiver do something, it saves first and acts second. After a restart, counters up to the saved one are refused.
 
 **Trying again.** Every attempt at a message must use a new counter. Sealed again under the old one, it would be byte for byte the same packet, and every repeater that saw the first attempt would drop it as a repeat. The high half of the first plaintext byte says how many counters ago the first attempt was made, up to 15. The recipient then knows that it's the same message, shows it once, and confirms it again. This doesn't apply to hop retries, where one repeater sends the identical packet to the next.
 
-**Lost counters.** A device whose identity was restored from a backup, but not its counters, would be ignored by all its contacts. It should start again from the number of seconds since 1 January 2024 (*proposed*). As long as the clock is right, and there was less than one message a second, that is ahead of anything it used before.
+**Lost counters.** A device whose identity was restored from a backup, but not its counters, would be ignored by its contacts if it started from 0. Starting from the clock avoids that, as long as the clock is right and there was less than one message a second. If the clock was wrong, the contacts have to remove it and add it again.
 
 [`mcv2_replay.h`](../reference/cpp/mcv2_replay.h) implements both sides.
 
@@ -162,6 +162,7 @@ Until an area is ready, version 2 travels in a version 1 "group data" packet, wh
 - There is no hop field, because version 1 repeaters compare the whole payload and would take an updated copy for a new packet.
 - The fixed part is identical in both forms. A version 2 repeater could therefore convert a packet at the edge of a ready area without any keys. This has not been simulated.
 - It costs 1 byte more than a native packet.
+- The largest version 1 payload leaves room for 166 bytes of plaintext. That is enough for the 160 characters that MeshCore apps allow, with the time.
 - Repeaters that thin out group traffic ([patch 0002](../patches)) should look at the inner type, so that private messages are not treated as group messages.
 
 ## 9. Open questions

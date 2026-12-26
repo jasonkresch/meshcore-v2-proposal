@@ -79,7 +79,7 @@ Each node works this out once a day from what it hears.
 
 **Owners have the last word.** Clearing bit 6 takes a repeater out of the count, and keeps the node itself from sending native version 2.
 
-**No downgrades.** Once a contact has sent a valid version 2 message, version 1 messages in that contact's name are refused until the user resets the contact.
+**No downgrades.** Once a contact has sent a valid version 2 message, version 1 messages in that contact's name are refused. This ends when a newer advert of the contact no longer has bit 5, for example because it went back to older firmware. Adverts are signed, so nobody else can bring that about. A contact may also have forgotten that we read version 2, because it removed us and added us again. So the refusal is answered with a short version 2 route return, which reminds it, and its next attempt goes out in version 2.
 
 ### Why 28 days, 90% and 75%
 

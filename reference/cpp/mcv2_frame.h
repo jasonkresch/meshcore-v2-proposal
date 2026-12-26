@@ -22,7 +22,7 @@ const int TAG_SIZE = 8;
 const int HEAD_SIZE = 8;                   // to (2), from (2), counter (4)
 const int OVERHEAD = HEAD_SIZE + TAG_SIZE;
 const int RECEIPT_SIZE = 8;
-const int MAX_TEXT = 160;                  // plaintext, including its first type byte
+const int MAX_TEXT = 166;                  // plaintext, including its first type byte. Fills version 1's largest payload
 
 // Low half of the first plaintext byte: what follows it
 enum Content : uint8_t { TEXT = 0, TIMED_TEXT = 1, REQUEST = 2, RESPONSE = 3, ROUTES = 4, SIGNED_TEXT = 5 };
@@ -43,10 +43,9 @@ struct Keys {
 
 namespace detail {
 
-// HKDF-SHA256 (RFC 5869), written out for exactly 48 bytes of output
-inline void hkdf(Keys& out, const uint8_t salt[32], const uint8_t* secret, size_t secret_len, const uint8_t* info, size_t info_len) {
+// HKDF-SHA256 (RFC 5869), written out for exactly 48 bytes of output. Takes the caller's hash object to save stack.
+inline void hkdf(SHA256& sha, Keys& out, const uint8_t salt[32], const uint8_t* secret, size_t secret_len, const uint8_t* info, size_t info_len) {
   uint8_t prk[32], t1[32], n = 1;
-  SHA256 sha;
   sha.resetHMAC(salt, 32);
   sha.update(secret, secret_len);
   sha.finalizeHMAC(salt, 32, prk, 32);
@@ -162,7 +161,7 @@ inline void messageKeys(Keys& out, const uint8_t shared_secret[32], const uint8_
   sha.finalize(salt, 32);
   memcpy(info, "message", 7);
   memcpy(&info[7], sender_pub, 32);
-  detail::hkdf(out, salt, shared_secret, 32, info, sizeof(info));
+  detail::hkdf(sha, out, salt, shared_secret, 32, info, sizeof(info));
 }
 
 inline void groupKeys(Keys& out, const uint8_t channel_secret[16]) {
@@ -170,7 +169,7 @@ inline void groupKeys(Keys& out, const uint8_t channel_secret[16]) {
   SHA256 sha;
   sha.update("MeshCore v2 group", 17);
   sha.finalize(salt, 32);
-  detail::hkdf(out, salt, channel_secret, 16, (const uint8_t*)"group", 5);
+  detail::hkdf(sha, out, salt, channel_secret, 16, (const uint8_t*)"group", 5);
 }
 
 // Writes to, from, counter, ciphertext and tag. Returns the length, or 0 if the text does not fit.

@@ -8,6 +8,8 @@ This repository proposes a way to do that. It starts with fixes that work on tod
 
 The [proposal (PDF, 13 pages)](proposal/MeshCore-v2-migration-proposal.pdf) makes the whole case. This page is the short version.
 
+There is also a [prototype firmware](https://github.com/jasonkresch/MeshCore/tree/v2-prototype) for the RAK4631, for testing on your own radios. It has the relaying changes of stage 1, hop retries from [#2670](https://github.com/meshcore-dev/MeshCore/pull/2670), and private messages from stage 2.
+
 ## What goes wrong today
 
 MeshCore floods the first message to somebody, learns the route it took, and sends later messages along that route. For slow radios that share one channel, that's a sound design. It gets into trouble when conditions are less than ideal.
