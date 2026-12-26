@@ -1,0 +1,160 @@
+diff --git a/docs/packet_format.md b/docs/packet_format.md
+index ad11001b..43b07805 100644
+--- a/docs/packet_format.md
++++ b/docs/packet_format.md
+@@ -142,6 +142,13 @@ Examples:
+ | `0x0E` | reserved                  | reserved                                     |
+ | `0x0F` | `PAYLOAD_TYPE_RAW_CUSTOM` | Custom packet (raw bytes, custom encryption) |
+ 
++### Relaying newer versions
++
++A repeater built with `RELAY_NEWER_VERSIONS` relays packets whose payload version is newer than it knows. It reads only the
++header, transport codes, path length and path, so those keep the same layout in every version. It recognises repeats, and
++checks the region, by the last 8 bytes of the payload. In every newer version those bytes must identify the packet and must
++not be changed by relays.
++
+ ### Payload Versions
+ 
+ | Value  | Version | Description                                      |
+diff --git a/examples/simple_repeater/MyMesh.h b/examples/simple_repeater/MyMesh.h
+index 8094909c..9d3e395b 100644
+--- a/examples/simple_repeater/MyMesh.h
++++ b/examples/simple_repeater/MyMesh.h
+@@ -152,6 +152,10 @@ protected:
+   bool getCADEnabled() const override {
+     return _prefs.cad_enabled;
+   }
++
++#ifdef RELAY_NEWER_VERSIONS
++  bool isRelayingNewerVersions() const override { return !_prefs.disable_fwd; }
++#endif
+   int getAGCResetInterval() const override {
+     return ((int)_prefs.agc_reset_interval) * 4000;   // milliseconds
+   }
+diff --git a/src/Dispatcher.cpp b/src/Dispatcher.cpp
+index 0185f6cc..504caafb 100644
+--- a/src/Dispatcher.cpp
++++ b/src/Dispatcher.cpp
+@@ -151,7 +151,7 @@ bool Dispatcher::tryParsePacket(Packet* pkt, const uint8_t* raw, int len) {
+   int i = 0;
+ 
+   pkt->header = raw[i++];
+-  if (pkt->getPayloadVer() > PAYLOAD_VER_1) {
++  if (pkt->getPayloadVer() > PAYLOAD_VER_1 && !isRelayingNewerVersions()) {
+     MESH_DEBUG_PRINTLN("%s Dispatcher::checkRecv(): unsupported packet version", getLogDateTime());
+     return false;
+   }
+diff --git a/src/Dispatcher.h b/src/Dispatcher.h
+index dadef878..f14f7494 100644
+--- a/src/Dispatcher.h
++++ b/src/Dispatcher.h
+@@ -160,6 +160,11 @@ protected:
+ 
+   virtual DispatcherAction onRecvPacket(Packet* pkt) = 0;
+ 
++  /**
++   * \returns  true to accept packets of a newer version than this firmware knows, so they can be relayed unread
++   */
++  virtual bool isRelayingNewerVersions() const { return false; }
++
+   virtual void logRxRaw(float snr, float rssi, const uint8_t raw[], int len) { }   // custom hook
+ 
+   virtual void logRx(Packet* packet, int len, float score) { }   // hooks for custom logging
+diff --git a/src/Mesh.cpp b/src/Mesh.cpp
+index 7af1d965..7f77e37f 100644
+--- a/src/Mesh.cpp
++++ b/src/Mesh.cpp
+@@ -38,7 +38,23 @@ int Mesh::searchChannelsByHash(const uint8_t* hash, GroupChannel channels[], int
+   return 0;  // not found
+ }
+ 
++DispatcherAction Mesh::relayNewerVersion(Packet* pkt) {
++  // uses only the route, which keeps the same layout in every version
++  if (pkt->isRouteFlood()) {
++    if (filterRecvFloodPacket(pkt) || _tables->wasSeen(pkt)) return ACTION_RELEASE;
++    _tables->markSeen(pkt);
++    return routeRecvPacket(pkt);
++  }
++  if (pkt->getPathHashCount() == 0 || !self_id.isHashMatch(pkt->path, pkt->getPathHashSize())
++    || !allowPacketForward(pkt) || _tables->wasSeen(pkt)) return ACTION_RELEASE;
++  _tables->markSeen(pkt);
++  removeSelfFromPath(pkt);
++  return ACTION_RETRANSMIT_DELAYED(0, getDirectRetransmitDelay(pkt));
++}
++
+ DispatcherAction Mesh::onRecvPacket(Packet* pkt) {
++  if (pkt->getPayloadVer() > PAYLOAD_VER_1) return relayNewerVersion(pkt);
++
+   if (pkt->isRouteDirect() && pkt->getPayloadType() == PAYLOAD_TYPE_TRACE) {
+     if (pkt->path_len < MAX_PATH_SIZE) {
+       uint8_t i = 0;
+diff --git a/src/Mesh.h b/src/Mesh.h
+index 22bb5c6d..b861af9f 100644
+--- a/src/Mesh.h
++++ b/src/Mesh.h
+@@ -43,6 +43,7 @@ protected:
+    * \brief  Decide what to do with received packet, ie. discard, forward, or hold
+    */
+   DispatcherAction routeRecvPacket(Packet* packet);
++  DispatcherAction relayNewerVersion(Packet* pkt);
+ 
+   /**
+    * \brief    Called _before_ the packet is dispatched to the on..Recv() methods.
+diff --git a/src/Packet.cpp b/src/Packet.cpp
+index aad3e2f4..334d74d1 100644
+--- a/src/Packet.cpp
++++ b/src/Packet.cpp
+@@ -45,7 +45,9 @@ void Packet::calculatePacketHash(uint8_t* hash) const {
+   if (t == PAYLOAD_TYPE_TRACE) {
+     sha.update(&path_len, sizeof(path_len));   // CAVEAT: TRACE packets can revisit same node on return path
+   }
+-  sha.update(payload, payload_len);
++  uint16_t id_len;
++  const uint8_t* id = getIdBytes(id_len);
++  sha.update(id, id_len);
+   sha.finalize(hash, MAX_HASH_SIZE);
+ }
+ 
+diff --git a/src/Packet.h b/src/Packet.h
+index c19d9e9d..48072cc7 100644
+--- a/src/Packet.h
++++ b/src/Packet.h
+@@ -35,6 +35,7 @@ namespace mesh {
+ #define PAYLOAD_VER_2       0x01   // FUTURE (eg. 2-byte hashes, 4-byte MAC ??)
+ #define PAYLOAD_VER_3       0x02   // FUTURE
+ #define PAYLOAD_VER_4       0x03   // FUTURE
++#define NEWER_VER_ID_SIZE      8   // every newer version ends in 8 bytes that never change and identify the packet
+ 
+ /**
+  * \brief  The fundamental transmission unit.
+@@ -56,6 +57,15 @@ public:
+    */
+   void calculatePacketHash(uint8_t* dest_hash) const;
+ 
++  /**
++   * \brief  the bytes that identify this packet: the payload, or for versions newer than ours only its
++   *         last NEWER_VER_ID_SIZE bytes, as relays may update what comes before those.
++   */
++  const uint8_t* getIdBytes(uint16_t& len) const {
++    len = getPayloadVer() > PAYLOAD_VER_1 && payload_len > NEWER_VER_ID_SIZE ? NEWER_VER_ID_SIZE : payload_len;
++    return &payload[payload_len - len];
++  }
++
+   /**
+    * \returns  one of ROUTE_ values
+    */
+diff --git a/src/helpers/TransportKeyStore.cpp b/src/helpers/TransportKeyStore.cpp
+index f34610b6..0c99b2c8 100644
+--- a/src/helpers/TransportKeyStore.cpp
++++ b/src/helpers/TransportKeyStore.cpp
+@@ -7,7 +7,9 @@ uint16_t TransportKey::calcTransportCode(const mesh::Packet* packet) const {
+   sha.resetHMAC(key, sizeof(key));
+   uint8_t type = packet->getPayloadType();
+   sha.update(&type, 1);
+-  sha.update(packet->payload, packet->payload_len);
++  uint16_t id_len;
++  const uint8_t* id = packet->getIdBytes(id_len);
++  sha.update(id, id_len);
+   sha.finalizeHMAC(key, sizeof(key), &code, 2);
+   if (code == 0) {     // reserve codes 0000 and FFFF
+     code++;

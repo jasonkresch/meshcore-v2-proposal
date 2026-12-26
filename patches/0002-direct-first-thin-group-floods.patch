@@ -1,0 +1,142 @@
+diff --git a/examples/simple_repeater/MyMesh.h b/examples/simple_repeater/MyMesh.h
+index 8094909c..2b6e7cb4 100644
+--- a/examples/simple_repeater/MyMesh.h
++++ b/examples/simple_repeater/MyMesh.h
+@@ -135,6 +135,9 @@ protected:
+   }
+ 
+   bool allowPacketForward(const mesh::Packet* packet) override;
++#ifdef ADAPTIVE_RELAY
++  bool isThinningGroupFloods() const override { return true; }
++#endif
+   const char* getLogDateTime() override;
+   void logRxRaw(float snr, float rssi, const uint8_t raw[], int len) override;
+ 
+diff --git a/src/Dispatcher.cpp b/src/Dispatcher.cpp
+index 0185f6cc..2c7f5894 100644
+--- a/src/Dispatcher.cpp
++++ b/src/Dispatcher.cpp
+@@ -53,6 +53,15 @@ void Dispatcher::updateTxBudget() {
+   }
+ }
+ 
++float Dispatcher::getChannelLoad() const {
++  return channel_load * expf(-(float)(_ms->getMillis() - last_load_update) / 60000.0f);
++}
++
++void Dispatcher::addChannelLoad(uint32_t air_time) {
++  channel_load = getChannelLoad() + air_time / 60000.0f;
++  last_load_update = _ms->getMillis();
++}
++
+ int Dispatcher::calcRxDelay(float score, uint32_t air_time) const {
+   return (int) ((pow(10, 0.85f - score) - 1.0) * air_time);
+ }
+@@ -237,6 +246,7 @@ void Dispatcher::checkRecv() {
+     }
+     #endif
+     logRx(pkt, pkt->getRawLength(), score);   // hook for custom logging
++    addChannelLoad(air_time);
+ 
+     if (pkt->isRouteFlood()) {
+       n_recv_flood++;
+diff --git a/src/Dispatcher.h b/src/Dispatcher.h
+index dadef878..f7b30302 100644
+--- a/src/Dispatcher.h
++++ b/src/Dispatcher.h
+@@ -130,10 +130,13 @@ class Dispatcher {
+   unsigned long tx_budget_ms;
+   float tx_budget_carry;
+   unsigned long last_budget_update;
++  float channel_load;
++  unsigned long last_load_update;
+   unsigned long duty_cycle_window_ms;
+ 
+   void processRecvPacket(Packet* pkt);
+   void updateTxBudget();
++  void addChannelLoad(uint32_t air_time);
+ 
+ protected:
+   PacketManager* _mgr;
+@@ -155,6 +158,8 @@ protected:
+     tx_budget_ms = 0;
+     tx_budget_carry = 0;
+     last_budget_update = 0;
++    channel_load = 0;
++    last_load_update = 0;
+     duty_cycle_window_ms = 3600000;
+   }
+ 
+@@ -187,6 +192,7 @@ public:
+   unsigned long getTotalAirTime() const { return total_air_time; }
+   unsigned long getReceiveAirTime() const {return rx_air_time; }
+   unsigned long getRemainingTxBudget() const { return tx_budget_ms; }
++  float getChannelLoad() const;   // share of about the last minute filled by packets heard, 0..1
+   uint32_t getNumSentFlood() const { return n_sent_flood; }
+   uint32_t getNumSentDirect() const { return n_sent_direct; }
+   uint32_t getNumRecvFlood() const { return n_recv_flood; }
+diff --git a/src/Mesh.cpp b/src/Mesh.cpp
+index 7af1d965..1893d31c 100644
+--- a/src/Mesh.cpp
++++ b/src/Mesh.cpp
+@@ -1,4 +1,5 @@
+ #include "Mesh.h"
++#include <helpers/RoutingPolicy.h>
+ //#include <Arduino.h>
+ 
+ namespace mesh {
+@@ -350,6 +351,12 @@ DispatcherAction Mesh::routeRecvPacket(Packet* packet) {
+     self_id.copyHashTo(&packet->path[n * packet->getPathHashSize()], packet->getPathHashSize());
+     packet->setPathHashCount(n + 1);
+ 
++    if (isThinningGroupFloods()) {
++      if (!isGroupFlood(packet)) return ACTION_RETRANSMIT_DELAYED(1, getRetransmitDelay(packet));
++      if (n > 0 && _rng->nextInt(0, 1000) < groupRelayDropPerMille(getChannelLoad())) return ACTION_RELEASE;
++      return ACTION_RETRANSMIT_DELAYED(10 + n, getRetransmitDelay(packet));
++    }
++
+     uint32_t d = getRetransmitDelay(packet);
+     // as this propagates outwards, give it lower and lower priority
+     return ACTION_RETRANSMIT_DELAYED(packet->getPathHashCount(), d);   // give priority to closer sources, than ones further away
+diff --git a/src/Mesh.h b/src/Mesh.h
+index 22bb5c6d..3a2c0e29 100644
+--- a/src/Mesh.h
++++ b/src/Mesh.h
+@@ -56,6 +56,11 @@ protected:
+    */
+   virtual bool allowPacketForward(const Packet* packet);
+ 
++  /**
++   * \returns  true to relay group floods last, and to relay fewer of them as the channel fills
++   */
++  virtual bool isThinningGroupFloods() const { return false; }
++
+   /**
+    * \returns  number of milliseconds delay to apply to retransmitting the given packet.
+    */
+diff --git a/src/helpers/RoutingPolicy.h b/src/helpers/RoutingPolicy.h
+index 225e5cd4..3348dafb 100644
+--- a/src/helpers/RoutingPolicy.h
++++ b/src/helpers/RoutingPolicy.h
+@@ -44,6 +44,21 @@ inline ReplyRoute chooseReplyRoute(bool inbound_is_flood, bool have_supplied_pat
+   return REPLY_ROUTE_FLOOD;
+ }
+ 
++inline bool isGroupFlood(const Packet* packet) {
++  uint8_t type = packet->getPayloadType();
++  return packet->isRouteFlood() && (type == PAYLOAD_TYPE_GRP_TXT || type == PAYLOAD_TYPE_GRP_DATA);
++}
++
++/**
++ * \param  load  share of the last minute filled by packets heard, 0..1
++ * \returns  chance (out of 1000) of not relaying a group flood: none up to 5% load, then rising to all of them at 68%
++ */
++inline uint32_t groupRelayDropPerMille(float load) {
++  if (load <= 0.05f) return 0;
++  uint32_t p = (uint32_t)((load - 0.05f) / 0.95f * 1500.0f);
++  return p > 1000 ? 1000 : p;
++}
++
+ /**
+  * \brief  Which transport scope a flooded reply should be sent with.
+  */

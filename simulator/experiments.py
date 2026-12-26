@@ -1,0 +1,107 @@
+#!/usr/bin/env python3
+"""Runs every experiment behind the proposal. Finished runs are kept in results/raw.jsonl.gz and skipped next time.
+
+    python3 experiments.py            # all; about 1,300 runs, roughly an hour on 2 cores if started from nothing
+    python3 experiments.py load mix   # some groups only
+"""
+import gzip
+import json
+import os
+import subprocess
+import sys
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+HERE = Path(__file__).parent
+RAW = HERE / "results/raw.jsonl.gz"
+SEEDS_FROM = 101                         # settings were tuned on other seeds
+SPARSE, DENSE = 8, 25                    # neighbours per repeater
+TODAY, STAGE1, V2 = 0, 1, 2
+
+# Stage 1 with everything switched off, to add one part at a time
+OFF = dict(cancel=0, scale_wait=0, sense=0, direct_first=0, thin=0, group_max_age=1e9, hop_retry=0, detour=0, map_routes=0,
+           strong_first=0, timers=0, load_timers=0)
+PARTS = {
+    "cancel": dict(cancel=1), "window": dict(scale_wait=1), "cad": dict(sense=1), "path": dict(strong_first=1), "timer": dict(timers=1),
+    "shed": dict(direct_first=1, thin=1, group_max_age=6), "map": dict(map_routes=1), "hop": dict(hop_retry=1),
+    "hopmap": dict(hop_retry=1, detour=1, map_routes=1),
+    "flow": dict(sense=1, cancel=1, scale_wait=1, direct_first=1, thin=1, group_max_age=6),
+    "flowtimer": dict(sense=1, cancel=1, scale_wait=1, direct_first=1, thin=1, group_max_age=6, timers=1, load_timers=1),
+}
+ASSUMPTIONS = {
+    "fade0": dict(slow_fade=0), "fade6": dict(slow_fade=6), "sir1": dict(capture=1), "sir6": dict(capture=6), "noise4": dict(noise_spread=4),
+    "cad50": dict(sense_prob=.5), "sf7": dict(sf=7), "cr8": dict(cr=8), "nr160": dict(repeaters=140), "tmo2": dict(timer_scale=2),
+}
+# Patches 0001 and 0002 as written: no channel sensing (that is `set cad on`), and today's busy-channel rules
+PATCHES = dict(OFF, cancel=1, scale_wait=1, backoff=0, direct_first=1, thin=1)
+
+
+def experiments():
+    """Yields (group, name, how many seeds, options)."""
+    for n in (SPARSE, DENSE):
+        for rate in (.5, 2, 5, 10):
+            for mode in (TODAY, STAGE1, V2):
+                yield "load", f"{n}/{rate}/{mode}", 10, dict(neighbours=n, group_rate=rate, mode=mode)
+        for share in (.1, .25, .5, .75):
+            yield "mix", f"{n}/{share}", 10, dict(neighbours=n, group_rate=5, mode=STAGE1, upgraded=share)
+        for mode in (TODAY, STAGE1, V2):
+            yield "fail", f"{n}/{mode}", 14, dict(neighbours=n, mode=mode, fail_share=.15, event_at=7200, direct_rate=2)
+            yield "move", f"{n}/{mode}", 14, dict(neighbours=n, mode=mode, move_share=.5, event_at=7200, direct_rate=2)
+        yield "timer", f"{n}", 12, dict(neighbours=n, mode=TODAY, max_attempts=1, no_routes=1, group_rate=0, direct_rate=.6)
+        for tenth in range(1, 11):
+            yield "native", f"{n}/{tenth * 10}", 7, dict(neighbours=n, mode=V2, native_ready=tenth / 10 if tenth < 10 else 1, direct_rate=0, group_rate=1)
+        for part, on in PARTS.items():
+            yield "parts", f"{n}/{part}", 8, dict(dict(OFF, **on), neighbours=n, group_rate=5, mode=STAGE1)
+        for rate in (2, 5):
+            for mode in (TODAY, STAGE1, V2):
+                yield "policy", f"{n}/{rate}/{mode}", 10, dict(neighbours=n, group_rate=rate, mode=mode, policy=1)
+            yield "patches", f"{n}/{rate}/long flood timer only", 10, dict(neighbours=n, group_rate=rate, mode=TODAY, policy=1, long_flood_timer=1)
+            yield "patches", f"{n}/{rate}/0001+0002", 10, dict(PATCHES, neighbours=n, group_rate=rate, mode=STAGE1, policy=1)
+            yield "patches", f"{n}/{rate}/0001+0002+cad", 10, dict(PATCHES, neighbours=n, group_rate=rate, mode=STAGE1, policy=1, sense=1)
+            yield "patches", f"{n}/{rate}/0001+0002 on half", 10, dict(PATCHES, neighbours=n, group_rate=rate, mode=STAGE1, policy=1, upgraded=.5)
+    for name, change in ASSUMPTIONS.items():
+        for mode in (TODAY, STAGE1, V2):
+            yield "assumptions", f"{name}/{mode}", 6, dict(dict(neighbours=SPARSE, group_rate=5, mode=mode), **change)
+
+
+def key(options):
+    return " ".join(f"{k}={float(v):g}" for k, v in sorted(options.items()))
+
+
+def load_finished():
+    done = {}
+    if RAW.exists():
+        with gzip.open(RAW, "rt") as f:
+            for line in f:
+                row = json.loads(line)
+                done[row["options"]] = row["result"]
+    return done
+
+
+def run(options):
+    out = subprocess.run([str(HERE / "meshsim")] + key(options).split(), capture_output=True, text=True, check=True).stdout
+    return json.loads(out)
+
+
+def main():
+    wanted = set(sys.argv[1:])
+    done = load_finished()
+    todo = {}
+    for group, _, seeds, options in experiments():
+        if not wanted or group in wanted:
+            for s in range(seeds):
+                o = dict(options, seed=SEEDS_FROM + s)
+                if key(o) not in done:
+                    todo[key(o)] = o
+    print(f"{len(done)} runs finished before, {len(todo)} to do")
+    RAW.parent.mkdir(exist_ok=True)
+    with ThreadPoolExecutor(os.cpu_count()) as pool:
+        for i, (k, result) in enumerate(zip(todo, pool.map(run, todo.values())), 1):
+            with gzip.open(RAW, "at") as f:        # one complete piece per run, so an interrupted batch loses nothing
+                f.write(json.dumps(dict(options=k, result=result), separators=(",", ":")) + "\n")
+            if i % 50 == 0:
+                print(f"{i} of {len(todo)}", flush=True)
+
+
+if __name__ == "__main__":
+    main()

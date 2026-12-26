@@ -1,0 +1,169 @@
+diff --git a/examples/simple_repeater/MyMesh.cpp b/examples/simple_repeater/MyMesh.cpp
+index 409f85c7..81f9d5d1 100644
+--- a/examples/simple_repeater/MyMesh.cpp
++++ b/examples/simple_repeater/MyMesh.cpp
+@@ -680,8 +680,25 @@ int MyMesh::calcRxDelay(float score, uint32_t air_time) const {
+ 
+ uint32_t MyMesh::getRetransmitDelay(const mesh::Packet *packet) {
+   uint32_t t = (_radio->getEstAirtimeFor(packet->getPathByteLen() + packet->payload_len + 2) * _prefs.tx_delay_factor);
++#if defined(ADAPTIVE_RELAY) && MAX_NEIGHBOURS
++  uint32_t airtime = _radio->getEstAirtimeFor(packet->getRawLength());
++  return getRNG()->nextInt(0, mesh::relayWindow(5*t, airtime, countRecentNeighbours()) + 1);
++#else
+   return getRNG()->nextInt(0, 5*t + 1);
++#endif
+ }
++
++#if defined(ADAPTIVE_RELAY) && MAX_NEIGHBOURS
++int MyMesh::countRecentNeighbours() const {
++  uint32_t now = rtc_clock.getCurrentTime();
++  int n = 0;
++  for (int i = 0; i < MAX_NEIGHBOURS; i++) {
++    uint32_t heard = neighbours[i].heard_timestamp;
++    if (heard != 0 && now - heard < 3*24*60*60) n++;
++  }
++  return n;
++}
++#endif
+ uint32_t MyMesh::getDirectRetransmitDelay(const mesh::Packet *packet) {
+   uint32_t t = (_radio->getEstAirtimeFor(packet->getPathByteLen() + packet->payload_len + 2) * _prefs.direct_tx_delay_factor);
+   return getRNG()->nextInt(0, 5*t + 1);
+diff --git a/examples/simple_repeater/MyMesh.h b/examples/simple_repeater/MyMesh.h
+index 8094909c..5dbdd8e0 100644
+--- a/examples/simple_repeater/MyMesh.h
++++ b/examples/simple_repeater/MyMesh.h
+@@ -144,6 +144,10 @@ protected:
+   int calcRxDelay(float score, uint32_t air_time) const override;
+ 
+   uint32_t getRetransmitDelay(const mesh::Packet* packet) override;
++#if defined(ADAPTIVE_RELAY) && MAX_NEIGHBOURS
++  int countRecentNeighbours() const;
++  uint8_t getRelayCancelCopies() const override { return mesh::relayCancelCopies(countRecentNeighbours()); }
++#endif
+   uint32_t getDirectRetransmitDelay(const mesh::Packet* packet) override;
+ 
+   int getInterferenceThreshold() const override {
+diff --git a/src/Dispatcher.cpp b/src/Dispatcher.cpp
+index 0185f6cc..30f3f14d 100644
+--- a/src/Dispatcher.cpp
++++ b/src/Dispatcher.cpp
+@@ -205,6 +205,7 @@ void Dispatcher::checkRecv() {
+       } else {
+         if (tryParsePacket(pkt, raw, len)) {
+           pkt->_snr = _radio->getLastSNR() * 4.0f;
++          pkt->_copies = 0;
+           score = _radio->packetScore(_radio->getLastSNR(), len);
+           air_time = _radio->getEstAirtimeFor(len);
+           rx_air_time += air_time;
+@@ -361,6 +362,7 @@ Packet* Dispatcher::obtainNewPacket() {
+   } else {
+     pkt->payload_len = pkt->path_len = 0;
+     pkt->_snr = 0;
++    pkt->_copies = 0;
+   }
+   return pkt;
+ }
+diff --git a/src/Mesh.cpp b/src/Mesh.cpp
+index 7af1d965..f7ef5b50 100644
+--- a/src/Mesh.cpp
++++ b/src/Mesh.cpp
+@@ -110,6 +110,7 @@ DispatcherAction Mesh::onRecvPacket(Packet* pkt) {
+   }
+ 
+   if (pkt->isRouteFlood() && filterRecvFloodPacket(pkt)) return ACTION_RELEASE;
++  if (pkt->isRouteFlood()) cancelRedundantRelay(pkt);
+ 
+   DispatcherAction action = ACTION_RELEASE;
+ 
+@@ -331,6 +332,24 @@ DispatcherAction Mesh::onRecvPacket(Packet* pkt) {
+   return action;
+ }
+ 
++void Mesh::cancelRedundantRelay(const Packet* pkt) {
++  uint8_t limit = getRelayCancelCopies();
++  if (limit == 0) return;
++
++  for (int i = 0; i < _mgr->getOutboundTotal(); i++) {
++    Packet* q = _mgr->getOutboundByIdx(i);
++    if (!q->isRouteFlood() || q->getPathHashCount() == 0) continue;   // direct, or sent by this node
++    if (q->getPayloadType() != pkt->getPayloadType() || q->payload_len != pkt->payload_len
++      || memcmp(q->payload, pkt->payload, pkt->payload_len) != 0) continue;
++
++    if (++q->_copies >= limit) {
++      _mgr->removeOutboundByIdx(i);
++      releasePacket(q);
++    }
++    return;
++  }
++}
++
+ void Mesh::removeSelfFromPath(Packet* pkt) {
+   // remove our hash from 'path'
+   pkt->setPathHashCount(pkt->getPathHashCount() - 1);  // decrement the count
+diff --git a/src/Mesh.h b/src/Mesh.h
+index 22bb5c6d..280d510a 100644
+--- a/src/Mesh.h
++++ b/src/Mesh.h
+@@ -25,6 +25,7 @@ public:
+  *     and provides virtual methods for sub-classes on handling incoming, and also preparing outbound Packets.
+ */
+ class Mesh : public Dispatcher {
++  void cancelRedundantRelay(const Packet* pkt);
+   RTCClock* _rtc;
+   RNG* _rng;
+   MeshTables* _tables;
+@@ -71,6 +72,12 @@ protected:
+    */
+   virtual uint8_t getExtraAckTransmitCount() const;
+ 
++  /**
++   * \returns  number of further copies of a flood to hear, while our own relay of it is still queued,
++   *           before that relay is dropped as redundant.  0 = never drop.
++   */
++  virtual uint8_t getRelayCancelCopies() const { return 0; }
++
+   /**
+    * \brief  Perform search of local DB of peers/contacts.
+    * \returns  Number of peers with matching hash
+diff --git a/src/Packet.h b/src/Packet.h
+index c19d9e9d..16b42567 100644
+--- a/src/Packet.h
++++ b/src/Packet.h
+@@ -49,6 +49,7 @@ public:
+   uint8_t path[MAX_PATH_SIZE];
+   uint8_t payload[MAX_PACKET_PAYLOAD];
+   int8_t _snr;
++  uint8_t _copies;   // further copies heard while this relay waits in the send queue
+ 
+   /**
+    * \brief calculate the hash of payload + type
+diff --git a/src/helpers/RoutingPolicy.h b/src/helpers/RoutingPolicy.h
+index 225e5cd4..f3ca422c 100644
+--- a/src/helpers/RoutingPolicy.h
++++ b/src/helpers/RoutingPolicy.h
+@@ -22,6 +22,25 @@ inline bool isFloodHopLimitExceeded(const Packet* packet, uint8_t flood_max,
+   return false;
+ }
+ 
++/**
++ * \param  num_neighbours  repeaters recently heard directly
++ * \returns  copies of a flood to hear before dropping our own queued relay (0 = always relay).
++ *           Nodes with few neighbours may be the only link, so they always relay.
++ */
++inline uint8_t relayCancelCopies(int num_neighbours) {
++  if (num_neighbours <= 5) return 0;
++  return num_neighbours <= 10 ? 3 : 2;
++}
++
++/**
++ * \param  window  the fixed relay window (millis), as set by txdelay
++ * \returns  the window to use, widened so that neighbours have time to hear each other
++ */
++inline uint32_t relayWindow(uint32_t window, uint32_t airtime, int num_neighbours) {
++  uint32_t scaled = airtime * 6 * num_neighbours / 10;
++  return scaled > window ? scaled : window;
++}
++
+ /**
+  * \brief  How a server routes a reply back to the requesting client.
+  */

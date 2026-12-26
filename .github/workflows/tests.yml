@@ -1,0 +1,24 @@
+name: Tests
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Sample code
+        run: |
+          pip install cryptography
+          (cd reference/python && python3 -m unittest)
+          make -C reference/cpp test
+      - name: Vectors are up to date
+        run: |
+          (cd reference/python && python3 make_vectors.py)
+          git diff --exit-code
+      - name: Old firmware and patches
+        run: |
+          git clone --quiet https://github.com/meshcore-dev/MeshCore.git "$RUNNER_TEMP/MeshCore"
+          tests/run.sh "$RUNNER_TEMP/MeshCore"
+      - name: Simulator runs
+        run: make -C simulator CFLAGS="-O2 -Wall" && simulator/meshsim hours=0.2 mode=1 seed=1 | python3 -m json.tool > /dev/null

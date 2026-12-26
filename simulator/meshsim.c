@@ -1,0 +1,971 @@
+// A simple model of a LoRa mesh running MeshCore: today's firmware, the compatible "stage 1" fixes, or version 2.
+//
+//   make && ./meshsim mode=1 neighbours=8 group_rate=5 seed=1
+//
+// Prints one line of JSON. Options are listed in options[] below; README.md explains the model and its limits.
+// Time moves in steps of 2 ms. Signal strengths are in dB relative to noise; times are in seconds.
+#include <math.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+// ---- options --------------------------------------------------------------------------------------------------------
+
+enum { TODAY, STAGE1, V2 };
+
+static double mode = TODAY, seed = 1, hours = 3;
+static double repeaters = 80, people = 60, neighbours = 8;    // 'neighbours' is the average per repeater
+static double direct_rate = 1, group_rate = 2, text = 30;     // messages per minute in the whole network; characters
+static double sf = 8, cr = 5;                                 // spreading factor; coding rate 4/cr. Bandwidth is 62.5 kHz
+static double slow_fade = 3, noise_spread = 2;                // dB: fading over minutes; difference in noise between places
+static double capture = 3;                                    // dB by which a packet must beat interference
+static double sense_prob = 0.9;                               // chance that channel sensing notices a transmission
+static double upgraded = 1;                                   // share of nodes running stage 1 (mode 1)
+static double native_ready = 1;                               // share of repeaters that relay native v2 floods (mode 2)
+static double event_at = 1e18, fail_share = 0, move_share = 0;  // at this time, so many repeaters vanish or people move
+static double max_attempts = 4, no_routes = 0, timer_scale = 1; // for looking at today's flood timer alone
+static double policy = 0;       // senders on today's firmware: 0 = FAQ (3 routed tries, 1 flood); 1 = docs/agents/sending_packets.md
+static double long_flood_timer = 0;                           // today's firmware with only this timer changed: 2 s + 45 x airtime
+
+// parts of stage 1, to test alone. All are always on in version 2.
+static double cancel = 1, scale_wait = 1, sense = 1, backoff = 1, direct_first = 1, thin = 1, group_max_age = 6;
+static double hop_retry = 1, detour = 1, map_routes = 1, strong_first = 1, timers = 1, load_timers = 1;
+
+static struct { const char *name; double *value; } options[] = {
+#define OPTION(x) {#x, &x}
+    OPTION(mode), OPTION(seed), OPTION(hours), OPTION(repeaters), OPTION(people), OPTION(neighbours), OPTION(direct_rate),
+    OPTION(group_rate), OPTION(text), OPTION(sf), OPTION(cr), OPTION(slow_fade), OPTION(noise_spread), OPTION(capture),
+    OPTION(sense_prob), OPTION(upgraded), OPTION(native_ready), OPTION(event_at), OPTION(fail_share), OPTION(move_share),
+    OPTION(max_attempts), OPTION(no_routes), OPTION(timer_scale), OPTION(policy), OPTION(long_flood_timer), OPTION(cancel),
+    OPTION(scale_wait), OPTION(sense), OPTION(backoff), OPTION(direct_first), OPTION(thin), OPTION(group_max_age), OPTION(hop_retry),
+    OPTION(detour), OPTION(map_routes), OPTION(strong_first), OPTION(timers), OPTION(load_timers)};
+
+// ---- constants ------------------------------------------------------------------------------------------------------
+
+#define STEP 0.002
+#define MAX_NODES 220
+#define MAX_ON_AIR 96
+#define QUEUE_SIZE 32         // MeshCore's packet pool on repeaters
+#define MAX_WATCHED 16
+#define MAX_HOPS 28
+#define MAX_MESSAGES 6000
+#define MAX_IDS (1 << 18)
+#define NEVER -1e9
+#define FAST_FADE 2.5         // dB, from one packet to the next
+#define LINK_MARGIN 3         // dB above the decoding limit for a link to count as a link
+#define MAP_MAX_AGE 2400      // seconds
+#define MAP_EVERY 450000      // steps between neighbour maps (15 minutes)
+
+// ---- random numbers -------------------------------------------------------------------------------------------------
+
+static uint64_t rng0, rng1;
+static uint64_t random_bits(void) {
+  uint64_t a = rng0, b = rng1;
+  rng0 = b;
+  a ^= a << 23;
+  rng1 = a ^ b ^ (a >> 17) ^ (b >> 26);
+  return rng1 + b;
+}
+static double uniform(void) { return (random_bits() >> 11) * (1.0 / 9007199254740992.0); }
+static double normal(void) {
+  double radius = sqrt(-2 * log(uniform() + 1e-300));
+  return radius * cos(6.283185307179586 * uniform());
+}
+
+// ---- state ----------------------------------------------------------------------------------------------------------
+
+typedef enum { GROUP, DIRECT, ROUTE_RETURN, RECEIPT, ROUTE_BROKEN, HOP_RECEIPT, KINDS } Kind;
+
+typedef struct {
+  Kind kind;
+  int flood;                    // else routed
+  int n, pos;                   // route length; hops done (routed)
+  int attempt, ttl, hops;
+  int reciprocal;               // route return sent back in answer to another one (v1)
+  int detours, route_changed;
+  int src, dst, id, msg;
+  float cost;                   // of the route so far, in expected transmissions
+  short route[MAX_HOPS];
+  int found_n, backup_n;        // the route, and a backup, that a route return reports
+  short found[MAX_HOPS], backup[MAX_HOPS];
+} Packet;
+
+typedef struct { Packet p; double due, queued_at; int priority, tries, copies; } Queued;
+typedef struct { Packet p; double deadline; int tries, used; } Watched;       // sent on; waiting to hear the next hop
+typedef struct { Packet p; int from, on, tries; double start, end; } OnAir;
+typedef struct { int tx; double signal, interference; } Receiving;           // tx is an index in on_air, or -1
+typedef struct { int known, n, has_backup, backup_n; short route[MAX_HOPS], backup[MAX_HOPS]; } Route;
+
+typedef struct {
+  int src, dst, is_group, attempts, floods, finished;
+  int after_event, connected, first_contact, reached;
+  double sent, delivered, confirmed, give_up_at, airtime;
+  double choose_at;             // when the recipient picks the best of the copies it heard; negative = not waiting
+  int has_best, has_second;
+  Packet best, second;
+} Message;
+
+typedef struct {
+  double x, y, noise;
+  int alive, moved, new_firmware, relays_native, id_byte, in_range;
+  Queued queue[QUEUE_SIZE];
+  int queued;
+  Watched watched[MAX_WATCHED];
+  uint8_t *seen;
+  Receiving rx;
+  int sending, backoffs;
+  double next_try, busy_since;
+  double load;                  // airtime heard, fading over a minute
+} Node;
+
+static int count, relays;       // all nodes; nodes 0..relays-1 are repeaters
+static Node nodes[MAX_NODES];
+static double path_gain[MAX_NODES][MAX_NODES], fade[MAX_NODES][MAX_NODES], snr[MAX_NODES][MAX_NODES];    // [from][to]
+static double last_heard[MAX_NODES][MAX_NODES];                                                         // [by][whom]
+static Route routes[MAX_NODES][MAX_NODES];
+static OnAir on_air[MAX_ON_AIR];
+static int on_air_count;
+static Message messages[MAX_MESSAGES];
+static int message_count, next_id = 1;
+static double now, side;                 // side of the square area
+static double symbol, preamble, limit;   // seconds, seconds, dB
+
+static double airtime_by_kind[KINDS];
+static long sent_by_kind[KINDS], dropped, forced, too_many_on_air;
+
+static int is_repeater(int n) { return n < relays; }
+static int seen(int n, int id) { return nodes[n].seen[id >> 3] >> (id & 7) & 1; }
+static void mark_seen(int n, int id) { nodes[n].seen[id >> 3] |= 1 << (id & 7); }
+static double busy_share(int n) { return fmin(nodes[n].load / 60, .8); }
+static double timer_stretch(int n) { return nodes[n].new_firmware ? 1 + (load_timers ? 2 : 0) * busy_share(n) : 1; }
+
+// ---- radio ----------------------------------------------------------------------------------------------------------
+
+static double airtime_of(int bytes) {     // Semtech AN1200.13
+  double symbols = 8 + fmax(ceil((8.0 * bytes - 4 * sf + 28 + 16) / (4.0 * sf)) * cr, 0);
+  return preamble + symbols * symbol;
+}
+static int whole_blocks(int n) { return (n + 15) / 16 * 16; }
+
+static int packet_size(const Packet *p) {
+  if (mode != V2) {
+    int size = 2 + (p->flood ? p->n : p->n - p->pos);    // 1-byte IDs; routed packets drop those already passed
+    switch (p->kind) {
+      case GROUP:        return size + 3 + whole_blocks(5 + 10 + (int)text);     // 8-character name, ": "
+      case DIRECT:       return size + 4 + whole_blocks(5 + (int)text + (p->attempt > 3 ? 2 : 0));
+      case ROUTE_RETURN: return size + 4 + whole_blocks(1 + p->found_n + 1 + (p->reciprocal ? 4 : 6));
+      case RECEIPT:      return size + 6;
+      default:           return size + 8;
+    }
+  }
+  int size = 3 + 2 * p->n;                               // 2-byte IDs; the whole route stays in the packet
+  switch (p->kind) {
+    case GROUP:
+    case DIRECT:       return size + 17 + (int)text;
+    case ROUTE_RETURN: return size + 22 + 2 * p->found_n + (p->backup_n ? 1 + 2 * p->backup_n : 0);
+    case RECEIPT:      return size + 8;
+    case ROUTE_BROKEN: return size + 6;
+    default:           return 3 + 5;
+  }
+}
+static double airtime(const Packet *p) { return airtime_of(packet_size(p)); }
+
+// Transmissions needed on average to cross a link, judged from one reading, which may have been lucky.
+static double link_cost(double signal) {
+  double p = 0.5 * erfc(-(signal - limit) / 3.6 / 1.41421356);
+  return 1 / (p < .05 ? .05 : p);
+}
+// Long-run margin of a link, as repeaters measure it and share it in neighbour maps.
+static double usual_margin(int from, int to) { return path_gain[from][to] - nodes[to].noise - limit; }
+
+static void update_signals(void) {
+  for (int i = 0; i < count; i++)
+    for (int j = 0; j < count; j++) snr[i][j] = i == j ? -999 : path_gain[i][j] + fade[i][j] - nodes[j].noise;
+}
+static double gain_between(int i, int j, double shadowing) {
+  double d = hypot(nodes[i].x - nodes[j].x, nodes[i].y - nodes[j].y) + .02;
+  return limit + LINK_MARGIN - 35 * log10(d) + shadowing;
+}
+static int linked(int a, int b) { return snr[a][b] >= limit + LINK_MARGIN && snr[b][a] >= limit + LINK_MARGIN; }
+
+// ---- queues ---------------------------------------------------------------------------------------------------------
+
+static void enqueue(int n, const Packet *p, double due, int priority, int tries) {
+  Node *node = &nodes[n];
+  if (!node->alive) return;
+  if (node->queued >= QUEUE_SIZE) { dropped++; return; }
+  node->queue[node->queued++] = (Queued){*p, due, now, priority, tries, 0};
+}
+static void unqueue(int n, int i) { nodes[n].queue[i] = nodes[n].queue[--nodes[n].queued]; }
+
+static Packet new_packet(Kind kind, int src, int dst, int msg) {
+  Packet p;
+  memset(&p, 0, sizeof p);
+  p.kind = kind;
+  p.src = src;
+  p.dst = dst;
+  p.msg = msg;
+  p.id = next_id++;
+  if (next_id >= MAX_IDS) next_id = 1;
+  return p;
+}
+static void send_routed(int n, Packet *p, const Route *r, double delay) {
+  p->n = r->n;
+  memcpy(p->route, r->route, sizeof p->route);
+  p->flood = p->pos = 0;
+  enqueue(n, p, now + delay, 0, 0);
+}
+static void send_flood(int n, Packet *p, int priority, double delay) {
+  p->flood = 1;
+  p->ttl = 60;
+  enqueue(n, p, now + delay, priority, 0);
+}
+
+// ---- sender and recipient -------------------------------------------------------------------------------------------
+
+static void set_route(int from, int to, int n, const short *route) {
+  if (no_routes) return;
+  Route *r = &routes[from][to];
+  r->known = 1;
+  r->n = n;
+  memcpy(r->route, route, sizeof r->route);
+}
+static void reversed(short *out, const short *in, int n) {
+  memset(out, 0, MAX_HOPS * sizeof *out);
+  for (int i = 0; i < n; i++) out[i] = in[n - 1 - i];
+}
+
+// Should this attempt use the known route? Forgets a route that is given up on.
+static int use_route(const Message *m, Route *r, int new_timers) {
+  if (!r->known) return 0;
+  if (mode == TODAY || !new_timers) {
+    if (m->attempts <= (policy ? 4 : 3)) return 1;
+  } else if (m->attempts == 1) {
+    return 1;
+  } else if (mode == V2 && m->attempts == 2 && r->has_backup) {
+    r->n = r->backup_n;
+    memcpy(r->route, r->backup, sizeof r->route);
+    r->has_backup = 0;
+    return 1;
+  }
+  r->known = 0;
+  return 0;
+}
+
+static void send_attempt(int msg) {
+  Message *m = &messages[msg];
+  Route *r = &routes[m->src][m->dst];
+  int new_timers = nodes[m->src].new_firmware && timers;
+  m->attempts++;
+  Packet p = new_packet(DIRECT, m->src, m->dst, msg);
+  p.attempt = m->attempts;
+  p.ttl = 60;
+  mark_seen(m->src, p.id);
+
+  if (use_route(m, r, new_timers)) {
+    send_routed(m->src, &p, r, 0);
+    double t = airtime(&p);
+    if (new_timers) m->give_up_at = now + (1.0 + ((mode == V2 ? 10 : 7) * t + .3) * (r->n + 1)) * timer_stretch(m->src);
+    else m->give_up_at = now + timer_scale * (.5 + (6 * t + .25) * (r->n + 1));                  // calcDirectTimeoutMillisFor()
+  } else {
+    send_flood(m->src, &p, 1, 0);
+    double t = airtime(&p);
+    m->floods++;
+    if (new_timers) m->give_up_at = now + (2 + 45 * t) * (1 << (m->floods - 1)) * (.8 + .4 * uniform()) * timer_stretch(m->src);
+    else if (long_flood_timer) m->give_up_at = now + 2 + 45 * t;                                 // an idea that was dropped
+    else m->give_up_at = now + timer_scale * (.5 + 16 * t);                                      // calcFloodTimeoutMillisFor()
+  }
+}
+static int may_try_again(const Message *m) {
+  if (!policy) return m->attempts < max_attempts;
+  // docs/agents/sending_packets.md: a message floods at most twice. After four tries on a known route, only once.
+  int spent_routed_tries = m->attempts - m->floods >= 4;
+  return m->floods < (spent_routed_tries ? 1 : 2);
+}
+
+static void confirm(int msg) {
+  Message *m = &messages[msg];
+  if (m->confirmed < 0) { m->confirmed = now; m->finished = 1; }
+}
+static void send_receipt(int n, int to, int msg) {
+  Packet p = new_packet(RECEIPT, n, to, msg);
+  mark_seen(n, p.id);
+  if (routes[n][to].known) send_routed(n, &p, &routes[n][to], .2);
+  else send_flood(n, &p, 1, .2);
+}
+// Tells 'to' the route its message took, which also confirms the message.
+static void send_route_return(int n, int to, int msg, const Packet *heard, const Packet *second, int reciprocal, int flood, double delay) {
+  Packet p = new_packet(ROUTE_RETURN, n, to, msg);
+  p.reciprocal = reciprocal;
+  p.found_n = heard->n;
+  memcpy(p.found, heard->route, sizeof p.found);
+  if (second) { p.backup_n = second->n; memcpy(p.backup, second->route, sizeof p.backup); }
+  mark_seen(n, p.id);
+  if (flood) send_flood(n, &p, 2, delay);
+  else send_routed(n, &p, &routes[n][to], delay);
+}
+
+static void receive_direct_v1(int n, const Packet *p, double cost, int repeat) {
+  Message *m = &messages[p->msg];
+  int choosy = nodes[n].new_firmware && strong_first;
+  if (repeat) {
+    if (p->flood && nodes[n].new_firmware && m->has_best && m->choose_at > 0 && m->best.id == p->id) {
+      if (cost < m->best.cost) { m->best = *p; m->best.cost = cost; }
+    } else if (nodes[n].new_firmware && !p->flood) {
+      send_receipt(n, p->src, p->msg);       // the last repeater missed the first one
+    }
+    return;
+  }
+  mark_seen(n, p->id);
+  if (!p->flood) { send_receipt(n, p->src, p->msg); return; }
+  if (choosy || !m->has_best) { m->best = *p; m->has_best = 1; }
+  if (choosy) {
+    m->best.cost = cost;
+    m->has_second = 0;
+    m->choose_at = now + .3 + 1.5 * airtime(p);
+  } else {
+    send_route_return(n, p->src, p->msg, p, NULL, 0, 1, .2);
+  }
+}
+static void receive_direct_v2(int n, const Packet *p, double cost, int repeat) {
+  Message *m = &messages[p->msg];
+  if (!p->flood) {
+    if (repeat) return;
+    mark_seen(n, p->id);
+    if (p->route_changed) {                  // it came by a detour: both sides adopt the new route
+      short back[MAX_HOPS];
+      reversed(back, p->route, p->n);
+      set_route(n, p->src, p->n, back);
+      send_route_return(n, p->src, p->msg, p, NULL, 0, 0, .05);
+    } else {
+      send_receipt(n, p->src, p->msg);
+    }
+    return;
+  }
+  Packet copy = *p;
+  copy.cost = cost;
+  mark_seen(n, p->id);
+  if (!m->has_best || m->best.id != p->id) {
+    m->best = copy;
+    m->has_best = 1;
+    m->has_second = 0;
+    m->choose_at = now + (p->ttl <= 3 && p->route_changed ? .3 : .6 + 2 * airtime(p));
+    return;
+  }
+  if (m->choose_at < 0) return;
+  if (cost < m->best.cost) { Packet old = m->best; m->best = copy; copy = old; }
+  int differs = copy.n != m->best.n;
+  for (int i = 0; i < copy.n && !differs; i++) differs = copy.route[i] != m->best.route[i];
+  if (differs && (!m->has_second || copy.cost < m->second.cost)) { m->second = copy; m->has_second = 1; }
+}
+static void choose_route(int msg) {          // the recipient has waited long enough for more copies
+  Message *m = &messages[msg];
+  m->choose_at = -2;
+  if (mode == STAGE1) { send_route_return(m->dst, m->src, msg, &m->best, NULL, 0, 1, .05); return; }
+  short back[MAX_HOPS];
+  reversed(back, m->best.route, m->best.n);
+  set_route(m->dst, m->src, m->best.n, back);
+  send_route_return(m->dst, m->src, msg, &m->best, m->has_second ? &m->second : NULL, 0, m->floods > 1, .05);
+}
+
+static void receive(int n, const Packet *p, double cost) {
+  int repeat = seen(n, p->id);
+  Message *m = &messages[p->msg];
+  switch (p->kind) {
+    case DIRECT:
+      if (m->delivered < 0) m->delivered = now;
+      if (mode == V2) receive_direct_v2(n, p, cost, repeat);
+      else receive_direct_v1(n, p, cost, repeat);
+      break;
+    case ROUTE_RETURN: {
+      if (repeat) break;
+      mark_seen(n, p->id);
+      set_route(n, p->src, p->found_n, p->found);
+      Route *r = &routes[n][p->src];
+      r->has_backup = p->backup_n > 0;
+      if (r->has_backup) { r->backup_n = p->backup_n; memcpy(r->backup, p->backup, sizeof r->backup); }
+      if (p->reciprocal) break;
+      confirm(p->msg);
+      if (p->flood && mode != V2) send_route_return(n, p->src, p->msg, p, NULL, 1, 0, .5);
+      break;
+    }
+    case RECEIPT:
+      mark_seen(n, p->id);
+      confirm(p->msg);
+      break;
+    case ROUTE_BROKEN: {
+      if (repeat) break;
+      mark_seen(n, p->id);
+      if (m->src == n) {
+        if (!m->finished && m->attempts == p->attempt && m->give_up_at > now + .1) m->give_up_at = now + .05;
+        break;
+      }
+      Route *r = &routes[n][m->src];         // the way back is broken: send the confirmation again, as a flood
+      if (!r->known) break;
+      r->known = 0;
+      if (m->confirmed >= 0) break;
+      if (m->has_best) send_route_return(n, m->src, p->msg, &m->best, m->has_second ? &m->second : NULL, 0, 1, .05);
+      else send_receipt(n, m->src, p->msg);
+      break;
+    }
+    default: break;
+  }
+}
+
+// ---- repeaters ------------------------------------------------------------------------------------------------------
+
+static int on_route(const Packet *p, int n) {
+  for (int i = 0; i < p->n; i++) if (p->route[i] == n) return 1;
+  return 0;
+}
+static int recently_heard(int by, int whom) { return now - last_heard[by][whom] <= MAP_MAX_AGE; }
+
+// The repeater that best joins 'from' and 'to', by the weaker of its two links, or -1.
+static int find_middle(int from, int to, int avoid, const Packet *p, double better_than, int asker) {
+  int best = -1;
+  for (int b = 0; b < relays; b++) {
+    if (b == from || b == to || b == avoid || !nodes[b].new_firmware || !recently_heard(asker, b)) continue;
+    int other = asker == to ? from : to;
+    if (is_repeater(other) && asker == from ? !recently_heard(other, b) : !recently_heard(b, other)) continue;
+    if (on_route(p, b)) continue;
+    double margin = fmin(usual_margin(from, b), usual_margin(b, to));
+    if (margin > better_than) { better_than = margin; best = b; }
+  }
+  return best;
+}
+
+static double relay_window(int n, const Packet *p) {
+  double t = airtime(p);
+  if (!nodes[n].new_firmware || !scale_wait) return 2.5 * t;
+  return t * fmax(2.0, 0.6 * nodes[n].in_range) * (direct_first && p->kind != GROUP ? 1 : 1 + 2 * busy_share(n));
+}
+static int copies_to_cancel(int n) {
+  int in_range = nodes[n].in_range;
+  if (!nodes[n].new_firmware || !cancel || in_range <= 5) return 999;
+  return in_range <= 10 ? 3 : 2;
+}
+
+static void hop_receipt(int n, const Packet *p, int to) {
+  Packet r = *p;
+  r.kind = HOP_RECEIPT;
+  r.dst = to;
+  r.src = n;
+  enqueue(n, &r, now + .03 + uniform() * .05, 0, 0);
+}
+
+static void hear_routed(int n, const Packet *p, int from) {
+  if (p->dst == n && mode == V2) {
+    int repeat = seen(n, p->id);
+    receive(n, p, 0);
+    if ((p->kind != DIRECT || repeat) && p->pos >= p->n) hop_receipt(n, p, from);
+    return;
+  }
+  if (p->dst == n && (p->kind == RECEIPT || p->pos >= p->n)) { receive(n, p, 0); return; }
+  if (p->pos >= p->n || !is_repeater(n)) return;
+
+  int next = p->route[p->pos];
+  if (mode == V2 ? next != n : nodes[next].id_byte != nodes[n].id_byte) return;      // v1 matches on a 1-byte ID
+  if (seen(n, p->id)) {
+    if (mode == V2) hop_receipt(n, p, from);
+    return;
+  }
+  mark_seen(n, p->id);
+  Packet on = *p;
+  on.pos++;
+  int quick = mode == V2 || (nodes[n].new_firmware && hop_retry);
+  double wait = quick ? .02 + uniform() * .3 * airtime(&on) : uniform() * 1.5 * airtime(&on);
+  enqueue(n, &on, now + wait, 0, 0);
+}
+
+static void hear_flood(int n, const Packet *p, int from, double signal) {
+  Node *node = &nodes[n];
+  int choosy = mode == STAGE1 && node->new_firmware && strong_first;
+  if (map_routes && node->new_firmware && is_repeater(from) && is_repeater(n)) signal = .35 * signal + .65 * (usual_margin(from, n) + limit);
+  double cost = mode == V2 ? p->cost + (float)link_cost(signal) : link_cost(signal) + .5 * p->n;    // v1 packets carry no cost
+
+  if (p->dst == n && p->kind != GROUP) { receive(n, p, cost); return; }
+  if (seen(n, p->id)) {
+    for (int i = 0; i < node->queued; i++) {
+      Queued *q = &node->queue[i];
+      if (q->p.id != p->id || !q->p.flood) continue;
+      q->copies++;
+      if (q->copies >= copies_to_cancel(n)) {
+        unqueue(n, i);
+      } else if ((mode == V2 || (choosy && q->p.cost - cost > .5)) && cost < q->p.cost && p->n < MAX_HOPS - 1) {
+        memcpy(q->p.route, p->route, sizeof q->p.route);      // a better copy: pass that one on instead
+        q->p.route[p->n] = n;
+        q->p.n = p->n + 1;
+        q->p.cost = cost;
+      }
+      break;
+    }
+    return;
+  }
+  mark_seen(n, p->id);
+  if (p->kind == GROUP && !is_repeater(n)) messages[p->msg].reached++;
+  if (!is_repeater(n) || p->n >= MAX_HOPS - 1 || !node->relays_native) return;
+  if (mode == V2 && p->ttl <= 1) return;
+
+  Packet on = *p;
+  if (map_routes && node->new_firmware && is_repeater(from) && on.n > 0 && on.route[on.n - 1] == from && on.n < MAX_HOPS - 3
+      && usual_margin(from, n) < 7) {
+    int middle = find_middle(from, n, -1, &on, usual_margin(from, n) + 3, n);     // this link is usually weak: record a way round it
+    if (middle >= 0) {
+      on.route[on.n++] = middle;
+      if (mode == V2) cost = p->cost + link_cost(usual_margin(from, middle) + limit) + link_cost(usual_margin(middle, n) + limit);
+    }
+  }
+  on.route[on.n++] = n;
+  on.cost = cost;
+  on.hops++;
+  if (on.ttl) on.ttl--;
+
+  double window = relay_window(n, &on), extra = 0;
+  if ((choosy || mode == V2) && strong_first) extra = fmin(fmax((6 - (signal - limit)) / 6, 0), 1) * window * .6;   // weak copies wait longer
+  double load = node->load / 60;
+  if (node->new_firmware && thin && on.kind == GROUP && load > .05 && on.hops > 1 && uniform() < (load - .05) / .95 * 1.5) return;
+  int priority = node->new_firmware && direct_first ? (on.kind == GROUP ? 10 + on.hops : 1) : on.hops;
+  enqueue(n, &on, now + extra + uniform() * window, priority, 0);
+}
+
+static void hear(int n, const OnAir *tx, double signal) {
+  const Packet *p = &tx->p;
+  Node *node = &nodes[n];
+  last_heard[n][tx->from] = now;
+  node->load += tx->end - tx->start;
+
+  if (node->new_firmware && hop_retry) {      // does this show that something we sent on has arrived?
+    for (int i = 0; i < MAX_WATCHED; i++) {
+      Watched *w = &node->watched[i];
+      if (!w->used) continue;
+      int same = p->id == w->p.id;
+      if ((same && (p->flood || p->pos > w->p.pos || (p->kind == HOP_RECEIPT && p->dst == n)))
+          || (w->p.pos >= w->p.n && w->p.kind == DIRECT && (p->kind == RECEIPT || p->kind == ROUTE_RETURN) && p->msg == w->p.msg && tx->from == w->p.dst))
+        w->used = 0;
+    }
+    if (!p->flood)
+      for (int i = 0; i < node->queued; i++) {
+        Queued *q = &node->queue[i];
+        if (q->p.id == p->id && !q->p.flood && p->pos > q->p.pos && q->tries > 0) unqueue(n, i--);
+      }
+  }
+  if (p->kind == HOP_RECEIPT) return;
+  if (p->flood) hear_flood(n, p, tx->from, signal);
+  else hear_routed(n, p, tx->from);
+}
+
+static double time_to_answer(int n, const Packet *p, int tries) {
+  double t = airtime(p), wait;
+  if (p->pos >= p->n) {
+    wait = .2 + airtime_of(mode == V2 ? 14 : 12) + .35;
+  } else {
+    int quick = mode == V2 || (hop_retry && nodes[p->route[p->pos]].new_firmware);
+    wait = (quick ? .3 : 1.5) * t + t + .15 + .25;
+  }
+  return (wait * (1 + .6 * tries) + uniform() * t) * timer_stretch(n);
+}
+static void sent_on(int n, const Packet *p, int tries) {       // watch for the next hop, or repeat blindly if it will be silent
+  if (!nodes[n].new_firmware || !hop_retry || !nodes[n].alive || p->flood || p->kind == HOP_RECEIPT) return;
+  int last_link = p->pos >= p->n;
+  if (last_link && (p->kind == RECEIPT || (p->kind != DIRECT && mode != V2))) {
+    if (tries < 1) enqueue(n, p, now + .25 + uniform() * .3, 0, 1);
+    return;
+  }
+  double wait = time_to_answer(n, p, tries);
+  for (int i = 0; i < MAX_WATCHED; i++) {
+    Watched *w = &nodes[n].watched[i];
+    if (w->used) continue;
+    *w = (Watched){*p, now + wait, tries, 1};
+    return;
+  }
+}
+
+static void report_broken_route(int n, const Packet *p) {
+  Message *m = &messages[p->msg];
+  int last_link = p->pos >= p->n;
+  if (n == p->src) {
+    if (m->src != n) {
+      Packet e = new_packet(ROUTE_BROKEN, n, n, p->msg);
+      receive(n, &e, 0);
+    } else if (!m->finished && m->attempts == p->attempt && m->give_up_at > now + .1 && !(last_link && is_repeater(n))) {
+      m->give_up_at = now + .05;
+    }
+    return;
+  }
+  int me = -1;
+  for (int i = 0; i < p->n && i <= p->pos; i++) if (p->route[i] == n) me = i;
+  if (me < 0) return;
+  Packet e = new_packet(ROUTE_BROKEN, n, p->src, p->msg);
+  e.attempt = p->attempt;
+  e.n = me;
+  reversed(e.route, p->route, me);
+  mark_seen(n, e.id);
+  enqueue(n, &e, now, 0, 0);
+}
+
+static void no_answer(int n, Watched *w) {
+  Packet p = w->p;
+  w->used = 0;
+  if (w->tries < 2) { enqueue(n, &p, now, 0, w->tries + 1); return; }
+  if (p.kind == HOP_RECEIPT) return;
+
+  int last_link = p.pos >= p.n;
+  if (detour && !last_link && p.detours < 2) {
+    int after = p.pos + 1 < p.n ? p.route[p.pos + 1] : p.dst;        // the hop after the silent one
+    if (is_repeater(after) || mode == V2) {
+      int middle = find_middle(n, after, p.route[p.pos], &p, 3, n);
+      if (middle >= 0) {
+        p.route[p.pos] = middle;
+        p.detours++;
+        p.route_changed = 1;
+        enqueue(n, &p, now, 0, 0);
+        return;
+      }
+    }
+  }
+  if (mode != V2) return;
+  if (last_link && p.kind == DIRECT && is_repeater(n)) {             // the person is not where they were: small local flood
+    Packet local = p;
+    local.flood = local.route_changed = local.hops = 1;
+    local.ttl = 3;
+    local.id = next_id++;
+    local.cost = local.n;
+    local.pos = 0;
+    mark_seen(n, local.id);
+    enqueue(n, &local, now, 0, 0);
+    return;                                                          // the sender's own timer covers the rest
+  }
+  if (p.kind == DIRECT || p.kind == RECEIPT || p.kind == ROUTE_RETURN) report_broken_route(n, &p);
+}
+
+// ---- transmitting ---------------------------------------------------------------------------------------------------
+
+static double power(double db) { return pow(10, db / 10); }
+static double interference_at(int n, int except_a, int except_b) {
+  double sum = 0;
+  for (int i = 0; i < MAX_ON_AIR; i++)
+    if (on_air[i].on && i != except_a && i != except_b) sum += power(snr[on_air[i].from][n]);
+  return sum;
+}
+
+static int channel_busy(int n) {
+  Node *node = &nodes[n];
+  if (node->rx.tx >= 0 && now - on_air[node->rx.tx].start > 8 * symbol) return 1;       // receiving a packet
+  if (!node->new_firmware || !sense || !on_air_count) return 0;
+  for (int i = 0; i < MAX_ON_AIR; i++)
+    if (on_air[i].on && now - on_air[i].start > 3 * symbol && snr[on_air[i].from][n] >= limit + 6 && uniform() < sense_prob) return 1;
+  return 0;
+}
+
+static void transmit(int n, const Queued *q) {
+  int slot = 0;
+  while (on_air[slot].on) slot++;
+  double t = airtime(&q->p);
+  on_air[slot] = (OnAir){q->p, n, 1, q->tries, now, now + t};
+  on_air_count++;
+  nodes[n].sending = 1;
+  nodes[n].rx.tx = -1;
+  airtime_by_kind[q->p.kind] += t;
+  sent_by_kind[q->p.kind]++;
+  messages[q->p.msg].airtime += t;
+
+  for (int j = 0; j < count; j++) {
+    Receiving *rx = &nodes[j].rx;
+    if (j == n || nodes[j].sending || !nodes[j].alive) continue;
+    double signal = snr[n][j] + FAST_FADE * normal();
+    double as_interference = power(signal);
+    if (signal < limit - 15) continue;
+    if (rx->tx >= 0) {
+      if (now - on_air[rx->tx].start < preamble * .7 && signal > rx->signal + 6 && signal >= limit) {
+        *rx = (Receiving){slot, signal, power(rx->signal)};           // much stronger, and early enough to take over
+      } else {
+        rx->interference = fmax(rx->interference, as_interference + interference_at(j, slot, rx->tx));
+      }
+    } else if (signal >= limit) {
+      *rx = (Receiving){slot, signal, interference_at(j, slot, -1)};
+    }
+  }
+}
+
+static void try_to_send(int n) {
+  Node *node = &nodes[n];
+  if (!node->queued || node->sending || now < node->next_try) return;
+  int best = -1;
+  for (int i = 0; i < node->queued; i++) {
+    Queued *q = &node->queue[i];
+    if (node->new_firmware && q->p.kind == GROUP && now - q->queued_at > group_max_age) { unqueue(n, i--); dropped++; continue; }
+    if (q->due <= now && (best < 0 || q->priority < node->queue[best].priority)) best = i;
+  }
+  if (best < 0) return;
+  if (channel_busy(n)) {
+    if (node->busy_since == 0) node->busy_since = now;
+    if (node->new_firmware && scale_wait && backoff) {
+      if (node->backoffs < 2) node->backoffs++;
+      node->next_try = now + .02 + uniform() * .25 * (1 << node->backoffs);
+      return;
+    }
+    if (now - node->busy_since <= 4) { node->next_try = now + .12 * (1 + (int)(uniform() * 3)); return; }   // getCADFailRetryDelay()
+    forced++;                                                                                              // getCADFailMaxDuration()
+  }
+  node->busy_since = 0;
+  node->backoffs = 0;
+  if (on_air_count == MAX_ON_AIR) { too_many_on_air++; return; }
+  Queued q = node->queue[best];
+  unqueue(n, best);
+  transmit(n, &q);
+}
+
+static void finish_transmissions(void) {
+  if (!on_air_count) return;
+  for (int k = 0; k < MAX_ON_AIR; k++) {
+    OnAir *tx = &on_air[k];
+    if (!tx->on || now < tx->end) continue;
+    tx->on = 0;
+    on_air_count--;
+    nodes[tx->from].sending = 0;
+    for (int n = 0; n < count; n++) {
+      if (nodes[n].rx.tx != k) continue;
+      Receiving rx = nodes[n].rx;
+      nodes[n].rx.tx = -1;
+      if (!nodes[n].alive || rx.signal < limit) continue;
+      if (rx.interference > 0 && rx.signal - 10 * log10(rx.interference) < capture) continue;     // lost in a collision
+      hear(n, tx, rx.signal);
+    }
+    sent_on(tx->from, &tx->p, tx->tries);
+  }
+}
+
+// ---- the network and what happens in it -----------------------------------------------------------------------------
+
+static int connected(int a, int b) {                 // could a packet get from a to b at all?
+  int reached[MAX_NODES] = {0}, todo[MAX_NODES], first = 0, last = 0;
+  todo[last++] = a;
+  reached[a] = 1;
+  while (first < last) {
+    int n = todo[first++];
+    if (n == b) return 1;
+    if (!is_repeater(n) && n != a) continue;
+    for (int j = 0; j < count; j++)
+      if (!reached[j] && nodes[j].alive && linked(n, j)) { reached[j] = 1; todo[last++] = j; }
+  }
+  return 0;
+}
+static int hears_a_repeater(int n) {
+  for (int j = 0; j < relays; j++) if (nodes[j].alive && linked(n, j)) return 1;
+  return 0;
+}
+
+static int build_network(void) {
+  count = relays + (int)people;
+  for (int i = 0; i < count; i++) {
+    nodes[i].seen = calloc(MAX_IDS / 8 + 1, 1);
+    nodes[i].alive = 1;
+    nodes[i].rx.tx = -1;
+    nodes[i].noise = noise_spread * normal();
+  }
+  // repeaters: random places until the average number of neighbours is right and all are connected
+  side = sqrt(relays * 3.1 / neighbours);
+  for (int tries = 0;; tries++) {
+    if (tries > 400000) return 0;
+    for (int i = 0; i < relays; i++) { nodes[i].x = uniform() * side; nodes[i].y = uniform() * side; }
+    for (int i = 0; i < relays; i++)
+      for (int j = i + 1; j < relays; j++) path_gain[i][j] = path_gain[j][i] = gain_between(i, j, 6 * normal());
+    double total = 0;
+    for (int i = 0; i < relays; i++)
+      for (int j = 0; j < relays; j++)
+        if (j != i && path_gain[i][j] - nodes[j].noise >= limit + LINK_MARGIN && path_gain[j][i] - nodes[i].noise >= limit + LINK_MARGIN) total++;
+    double average = total / relays;
+    if (fabs(average - neighbours) < neighbours * .08) {
+      int all = count, ok = 1;
+      count = relays;
+      update_signals();
+      for (int i = 1; i < relays && ok; i++) ok = connected(0, i);
+      count = all;
+      if (ok) break;
+    }
+    side *= average > neighbours ? 1.004 : .996;
+  }
+  // people: anywhere that hears at least one repeater
+  for (int i = relays; i < count; i++) {
+    do {
+      nodes[i].x = uniform() * side;
+      nodes[i].y = uniform() * side;
+      for (int j = 0; j < i; j++) path_gain[i][j] = path_gain[j][i] = gain_between(i, j, 6 * normal()) - 3;
+      for (int j = 0; j < i; j++) {
+        snr[i][j] = path_gain[i][j] - nodes[j].noise;
+        snr[j][i] = path_gain[j][i] - nodes[i].noise;
+      }
+    } while (!hears_a_repeater(i));
+  }
+  update_signals();
+  for (int i = 0; i < count; i++) nodes[i].id_byte = random_bits() % 254;
+  for (int i = 0; i < count; i++) {
+    nodes[i].new_firmware = mode == TODAY ? 0 : mode == V2 ? 1 : uniform() < upgraded;
+    nodes[i].relays_native = !is_repeater(i) || uniform() < native_ready;
+  }
+  for (int i = 0; i < count; i++) {
+    for (int j = 0; j < relays; j++) if (j != i && nodes[j].relays_native && snr[j][i] >= limit + 1) nodes[i].in_range++;
+    for (int j = 0; j < count; j++) last_heard[i][j] = snr[j][i] >= limit + 1 ? 0 : NEVER;
+  }
+  return 1;
+}
+
+static void event(void) {
+  for (int i = 0; i < relays; i++)
+    if (uniform() < fail_share) {
+      nodes[i].alive = 0;
+      nodes[i].queued = 0;
+      for (int w = 0; w < MAX_WATCHED; w++) nodes[i].watched[w].used = 0;
+    }
+  for (int i = relays; i < count; i++) {
+    if (uniform() >= move_share) continue;
+    double x = nodes[i].x, y = nodes[i].y;
+    nodes[i].moved = 1;
+    for (int tries = 0; tries < 500; tries++) {
+      double angle = uniform() * 6.2832, distance = .5 + uniform() * 1.0;       // 1 is about the usual range of a link
+      nodes[i].x = x + distance * cos(angle);
+      nodes[i].y = y + distance * sin(angle);
+      if (nodes[i].x < 0 || nodes[i].y < 0 || nodes[i].x > side || nodes[i].y > side) { tries++; continue; }
+      for (int j = 0; j < count; j++) if (j != i) path_gain[i][j] = path_gain[j][i] = gain_between(i, j, 6 * normal()) - 3;
+      update_signals();
+      if (hears_a_repeater(i)) break;
+    }
+  }
+  update_signals();
+}
+
+static void share_neighbour_maps(void) {      // costs airtime in reality, about 1 to 3% of today's traffic; not modelled
+  for (int i = 0; i < relays; i++)
+    for (int j = 0; j < relays; j++)
+      if (i != j && nodes[i].alive && nodes[j].alive && nodes[j].new_firmware && snr[j][i] >= limit) last_heard[i][j] = now;
+}
+static void drift_signals(void) {
+  double keep = exp(-10 / 300.), change = slow_fade * sqrt(1 - keep * keep);
+  for (int i = 0; i < count; i++)
+    for (int j = i + 1; j < count; j++) fade[i][j] = fade[j][i] = keep * fade[i][j] + change * normal();
+  update_signals();
+}
+
+static Message *new_message(int src, int dst, int is_group) {
+  Message *m = &messages[message_count++];
+  m->src = src;
+  m->dst = dst;
+  m->is_group = is_group;
+  m->sent = now;
+  m->delivered = m->confirmed = m->choose_at = -1;
+  return m;
+}
+static void send_group_message(void) {
+  int from = relays + (int)(uniform() * people);
+  Message *m = new_message(from, -1, 1);
+  Packet p = new_packet(GROUP, from, -1, m - messages);
+  mark_seen(from, p.id);
+  send_flood(from, &p, 1, 0);
+}
+static void send_direct_message(int pair, int after_event) {
+  int a = relays + 2 * pair, b = a + 1;
+  if (uniform() < .5) { int c = a; a = b; b = c; }
+  Message *m = new_message(a, b, 0);
+  m->after_event = after_event;
+  m->connected = connected(a, b);
+  m->first_contact = !routes[a][b].known;
+  send_attempt(m - messages);
+}
+
+static void print_results(double busy) {
+  double reach = 0, group_airtime = 0, total = 0;
+  int groups = 0, listed = 0;
+  printf("{\"messages\":[");
+  for (int i = 0; i < message_count; i++) {
+    const Message *m = &messages[i];
+    if (m->is_group) {
+      reach += m->reached / (people - 1);
+      group_airtime += m->airtime;
+      groups++;
+      continue;
+    }
+    // after_event, connected, first_contact, delivery time, confirmation time (-1 = never), attempts, floods, airtime, sent at,
+    // how many of the two people moved, repeaters crossed by the first flood (-1 = none), last timeout
+    printf("%s[%d,%d,%d,%.2f,%.2f,%d,%d,%.2f,%.1f,%d,%d,%.2f]", listed++ ? "," : "", m->after_event, m->connected, m->first_contact,
+           m->delivered < 0 ? -1 : m->delivered - m->sent, m->confirmed < 0 ? -1 : m->confirmed - m->sent, m->attempts, m->floods, m->airtime,
+           m->sent, m->after_event ? nodes[m->src].moved + nodes[m->dst].moved : 0, m->has_best ? m->best.n : -1, m->give_up_at - m->sent);
+  }
+  for (int k = 0; k < KINDS; k++) total += airtime_by_kind[k];
+  printf("],\"group_reach\":%.5f,\"group_airtime\":%.4f,\"groups\":%d,\"channel_busy\":%.4f,\"airtime\":%.2f,\"hours\":%.2f,"
+         "\"dropped\":%ld,\"forced\":%ld,\"overflow\":%ld,\"transmissions\":[%ld,%ld,%ld,%ld,%ld,%ld]}\n",
+         groups ? reach / groups : 0, groups ? group_airtime / groups : 0, groups, busy, total, hours, dropped, forced, too_many_on_air,
+         sent_by_kind[0], sent_by_kind[1], sent_by_kind[2], sent_by_kind[3], sent_by_kind[4], sent_by_kind[5]);
+}
+
+int main(int argc, char **argv) {
+  int known_options = sizeof options / sizeof *options;
+  for (int i = 1; i < argc; i++) {
+    char *eq = strchr(argv[i], '=');
+    int o = 0;
+    while (eq && o < known_options && (strlen(options[o].name) != (size_t)(eq - argv[i]) || strncmp(options[o].name, argv[i], eq - argv[i]))) o++;
+    if (!eq || o == known_options) { fprintf(stderr, "unknown option: %s\n", argv[i]); return 2; }
+    *options[o].value = atof(eq + 1);
+  }
+  if (repeaters + people > MAX_NODES) { fprintf(stderr, "at most %d nodes\n", MAX_NODES); return 2; }
+
+  rng0 = (uint64_t)seed * 0x9E3779B97F4A7C15ULL + 7;
+  rng1 = ((uint64_t)seed + 99) ^ 0xD1B54A32D192ED03ULL;
+  for (int i = 0; i < 30; i++) random_bits();
+  relays = repeaters;
+  symbol = pow(2, sf) / 62500;
+  limit = sf == 7 ? -7.5 : sf == 8 ? -10 : -12.5;
+  preamble = ((sf <= 8 ? 32 : 16) + 4.25) * symbol;
+  if (!build_network()) { fprintf(stderr, "no connected network found for this density\n"); return 1; }
+
+  double end = hours * 3600, next_group = 1 + uniform() * 60 / fmax(group_rate, 1e-9), next_direct = 2, next_drift = 10;
+  double busy = 0;
+  long samples = 0, map_steps = 0;
+  int happened = 0, turn = 0, pairs = people / 2;
+
+  for (now = 0; now < end + 150; now += STEP) {
+    long step = (long)(now / STEP + .5);
+    if (!happened && now >= event_at) { happened = 1; event(); }
+    if (detour && mode != TODAY && map_steps++ % MAP_EVERY == 0) share_neighbour_maps();
+    if (slow_fade > 0 && now >= next_drift) { next_drift = now + 10; drift_signals(); }
+    if (group_rate > 0 && now >= next_group && now < end && message_count < MAX_MESSAGES) {
+      send_group_message();
+      next_group = now - log(uniform() + 1e-300) * 60 / group_rate;
+    }
+    if (direct_rate > 0 && now >= next_direct && now < end && message_count < MAX_MESSAGES) {
+      send_direct_message(turn++ % pairs, happened);
+      next_direct = now + 60 / direct_rate * (.5 + uniform());
+    }
+    finish_transmissions();
+
+    if (step % 5 == 0) {                 // every 10 ms
+      for (int n = 0; n < count; n++)
+        for (int i = 0; i < MAX_WATCHED; i++)
+          if (nodes[n].watched[i].used && now >= nodes[n].watched[i].deadline) no_answer(n, &nodes[n].watched[i]);
+      for (int i = message_count > 400 ? message_count - 400 : 0; i < message_count; i++) {
+        Message *m = &messages[i];
+        if (m->is_group) continue;
+        if (m->choose_at > 0 && now >= m->choose_at) {
+          choose_route(i);
+          if (mode == STAGE1) continue;
+        }
+        if (!m->finished && now >= m->give_up_at) {
+          if (may_try_again(m)) send_attempt(i);
+          else m->finished = 2;
+        }
+      }
+      for (int n = 0; n < count; n++) nodes[n].load *= 1 - 5 * STEP / 60;
+    }
+    if (step % 100 == 0 && now < end) {  // how busy is the channel, as repeaters hear it?
+      for (int n = 0; n < relays; n++) {
+        int hears = nodes[n].sending;
+        for (int k = 0; k < MAX_ON_AIR && !hears; k++) hears = on_air[k].on && snr[on_air[k].from][n] >= limit;
+        busy += hears;
+      }
+      samples += relays;
+    }
+    for (int n = 0; n < count; n++) try_to_send(n);
+  }
+  print_results(samples ? busy / samples : 0);
+  return 0;
+}

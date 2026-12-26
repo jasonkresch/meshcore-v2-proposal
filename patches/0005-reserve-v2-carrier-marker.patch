@@ -1,0 +1,18 @@
+diff --git a/docs/number_allocations.md b/docs/number_allocations.md
+index 741b9bff..dee179b0 100644
+--- a/docs/number_allocations.md
++++ b/docs/number_allocations.md
+@@ -26,3 +26,13 @@ Once you have a working app/project, you need to be able to demonstrate it exist
+ | FF00 - FFFF     | -reserved for testing/dev-  |                                                                   |
+ 
+ (add rows, inside the range 0100 - FEFF for custom apps)
++
++# Group Data Carrier
++
++A `PAYLOAD_TYPE_GRP_DATA` payload normally starts with the channel hash, so every value of the first byte is possible.
++The value below marks a version 2 packet carried inside a version 1 packet, so that repeaters which drop newer versions still
++relay it. A node that knows a channel with the same hash checks the MAC first, and ignores the packet when it does not match.
++
++| First payload byte | Meaning                                               |
++|--------------------|-------------------------------------------------------|
++| F2                 | version 2 header byte, then the version 2 packet body |

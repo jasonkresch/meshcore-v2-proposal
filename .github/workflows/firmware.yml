@@ -1,0 +1,27 @@
+# Compiles real firmware with all patches applied, for one board of each kind. Start it by hand from the Actions tab.
+name: Firmware builds
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        env: [Heltec_v3_repeater, Heltec_v3_companion_radio_ble, RAK_4631_repeater, RAK_4631_companion_radio_ble]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install platformio
+      - run: |
+          git clone --quiet https://github.com/meshcore-dev/MeshCore.git MeshCore
+          cd MeshCore
+          git checkout --quiet "$(cat ../patches/BASE)"
+          for p in ../patches/*.patch; do git apply "$p"; done
+      - working-directory: MeshCore
+        env:
+          PLATFORMIO_BUILD_FLAGS: -D ADAPTIVE_RELAY -D RELAY_NEWER_VERSIONS -D ADV_CAPABILITIES=0x0011
+        run: pio run -e ${{ matrix.env }}
