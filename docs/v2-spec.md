@@ -66,6 +66,7 @@ The first byte is part of the encrypted text. Its low half says what follows. It
 | 2, 3 | request, response: same contents as version 1 after its timestamp |
 | 4 | route return: path length byte (as in the header, or `FF` to keep the present route), IDs, path length byte of the backup route (0 if there is none), IDs, counter of the message being confirmed (4, or `FFFFFFFF` for none) |
 | 5 | signed text: Ed25519 signature (64) over the associated data and text, then the text |
+| 6 | key renewal ([section 7](#7-key-renewal)): epoch (1), public key (32), then a first byte and content as in this table |
 
 There is no padding. A message takes 17 bytes on top of its text, or 21 with the time. Version 1 takes between 9 and 24, and 16.5 on average.
 
@@ -91,7 +92,9 @@ output = HKDF-SHA256(salt, secret, info = "group", 48 bytes)
          bytes 32-33  channel hint
 ```
 
-**Protecting past messages.** As an option, two contacts may include a fresh X25519 public key in a message from time to time. Once each has confirmed the other's, `shared` becomes the result of the fresh exchange combined with the long-term one, and the old temporary keys are erased. How exactly is still open, see [section 9](#9-open-questions).
+If `shared` is all zeros, the other public key is invalid and must be refused ([RFC 7748](https://www.rfc-editor.org/rfc/rfc7748#section-6.1)).
+
+Keys should be replaced from time to time, see [section 7](#7-key-renewal).
 
 ## 4. Encryption
 
@@ -107,6 +110,8 @@ ciphertext = plaintext XOR AES-CTR(encryption key, start)
 To open a packet, decrypt, compute the tag again, and compare all 8 bytes in constant time. If they differ, discard everything.
 
 SIV was chosen because it forgives mistakes. If a counter is ever used twice, an observer learns only whether the two messages were identical. With the more common choices, ChaCha20-Poly1305 and AES-GCM, the same mistake can reveal text or allow forgeries, and radios that lose power at random moments do make this kind of mistake. SIV also needs nothing but AES encryption, which most of these chips have in hardware.
+
+The short tag and the way the counter mode starts are not as in RFC 5297. The [review notes](crypto-review.md) explain why, compare the alternatives, and list the known weaknesses.
 
 The ChaCha20-Poly1305 design in [#1677](https://github.com/meshcore-dev/MeshCore/pull/1677) could take the place of this section without changing the rest of the plan.
 
@@ -132,7 +137,25 @@ If exactly the same packet arrives twice, the last repeater missed the first hop
 
 [`mcv2_replay.h`](../reference/cpp/mcv2_replay.h) implements both sides.
 
-## 7. Delivery
+## 7. Key renewal
+
+**Not implemented yet.** With the keys of section 3 alone, whoever steals a device's long-term key can read everything that was ever recorded from it. This section is a proposal for changing that. It works without the user doing anything, and without both radios being on at the same time.
+
+A contact's keys belong to an *epoch*, which starts at 0 with the `shared` of section 3.
+
+1. **Offer.** Ann's radio makes a fresh X25519 key pair and puts the public key into one of her next messages that has room for it: content type 6, epoch (1), public key (32), then ordinary content. It does so soon after first contact, and later after 30 days or 1,000 messages. It never sends a packet just for this, and repeats the same public key in later messages until step 4.
+2. **Answer.** Ben's radio makes its own pair and puts that public key into his next message or route return in the same way. The highest bit of the epoch byte says "I have yours". If both make an offer at once, each offer is the answer to the other one.
+3. **New keys.** Both compute `shared' = HKDF(salt = shared, secret = X25519(fresh keys), info = "MeshCore v2 epoch" | epoch)` and derive the keys of section 3 from it. Because the old `shared` goes in too, an attacker needs both.
+4. **Switch.** Each side sends under the new keys once it knows that the other can compute them: after a public key with "I have yours", or after anything that arrives under the new keys. Until then it sends under the old ones, and accepts both.
+5. **Forget.** Each side erases the old keys, and its fresh private key, when the other has used the new ones and 64 more messages or 7 days have passed.
+
+**If the other side is offline,** nothing happens. Without an answer, both go on with the present keys, which either can still read, and the offer is repeated with a later message. A message that is on its way during the switch is tried with the old keys as well.
+
+**If storage is lost,** the device only has its long-term key. It writes in epoch 0, with a new offer. The recipient accepts that if the counter is ahead of the last one of epoch 0, tells the user that this contact has started over, and begins a new exchange. Somebody who has stolen the long-term key could do the same. Then the user sees the notice, and older messages stay protected.
+
+**Still open.** Flash storage keeps old copies of files until their pages are needed again, so erasing a key takes more than deleting a file. One way is to encrypt the stored keys with another key that sits in a flash page of its own, which can really be erased.
+
+## 8. Delivery
 
 Times are for the default radio settings. `t` is the packet's airtime.
 
@@ -150,7 +173,7 @@ Times are for the default radio settings. `t` is the packet's airtime.
 
 **Limits.** The sender follows the project's rule that a message floods the network at most twice.
 
-## 8. Inside a version 1 packet
+## 9. Inside a version 1 packet
 
 Until an area is ready, version 2 travels in a version 1 "group data" packet, which every existing repeater passes on:
 
@@ -165,10 +188,10 @@ Until an area is ready, version 2 travels in a version 1 "group data" packet, wh
 - The largest version 1 payload leaves room for 166 bytes of plaintext. That is enough for the 160 characters that MeshCore apps allow, with the time.
 - Repeaters that thin out group traffic ([patch 0002](../patches)) should look at the inner type, so that private messages are not treated as group messages.
 
-## 9. Open questions
+## 10. Open questions
 
 1. Is an 8-byte tag right? It allows one forgery in 2^64 tries, for 8 bytes in every message.
-2. How should temporary keys be exchanged and confirmed when messages get lost?
+2. Is the [key renewal](#7-key-renewal) right, and how can old keys be erased for good?
 3. What should a device do that has lost its record of the counters it has *received*?
 4. Should "to" and "from" be hidden? They let an observer link messages. Hiding them costs either bytes or many trial decryptions.
 5. How are lost or stolen keys revoked?

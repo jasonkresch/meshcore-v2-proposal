@@ -36,7 +36,7 @@ Repeaters send this about twice an hour, at random intervals. For 80 repeaters t
 
 The map gets used in two ways. When all retries have failed, the repeater looks for a *detour*: a neighbour that hears it, and that is heard by the hop after the silent one, with more than 3 dB to spare on both links. It writes that neighbour into the path in place of the silent repeater and sends the packet there. Version 1 repeaters accept this, because they recognise repeats by the payload and don't look at the path. A repeater that failed to answer three times is dropped from the map until it is heard from again.
 
-The map also helps to pick *better first routes*. If a flood arrives over a link that is usually weak (under 7 dB) and some neighbour joins both ends at least 3 dB better, the repeater adds that neighbour to the recorded path.
+The model also uses the map to pick *better first routes*: if a flood arrives over a link that is usually weak (under 7 dB) and some neighbour joins both ends at least 3 dB better, the repeater adds that neighbour to the recorded path. This turned out to bring nothing measurable, so the prototype leaves it out.
 
 [`mcv2_neighbour_map.h`](../reference/cpp/mcv2_neighbour_map.h) has the encoding and the search for a detour, with tests.
 
@@ -51,6 +51,47 @@ While a flood waits in the send queue, count the further copies that arrive. Onc
 | more than 10 | 2 further copies |
 
 A node with only a few neighbours may be somebody's only link, so it always relays. [Patch 0001](../patches) does this, and [#4178](https://github.com/meshcore-dev/MeshCore/issues/4178) asks for the same thing.
+
+Used by itself, this rule has a serious gap, which the next section closes.
+
+## People who hear only one repeater
+
+Many people put a repeater on their roof and carry a small radio in the house below it. Others live where the network is thin, miles from the only repeater they hear. In both cases that repeater may stand high up and hear dozens of others, so the rule above lets it cancel often. The others have relayed the message, but these people can't hear them.
+
+The averages hide this. The table shows a network where 15% of people hear nobody but the repeater above their own house:
+
+<!-- table: homes -->
+| On a busy network | Group messages that reach them, sparse | Dense | That reach people in general, sparse | Dense | Direct messages never confirmed, sparse | Dense |
+|---|---:|---:|---:|---:|---:|---:|
+| Today's firmware | 79% | 79% | 79% | 77% | 24% | 22% |
+| Cancelling without regard for them | 62% | 46% | 81% | 79% | 4.8% | 7.3% |
+| Relays everything if somebody depends on it | 85% | 88% | 85% | 88% | 2.4% | 1.1% |
+| Quiet copy if somebody depends on it | 84% | 87% | 85% | 89% | 2.1% | 0.9% |
+| Quiet copy from every repeater | 84% | 85% | 85% | 87% | 3.1% | 1.9% |
+<!-- end -->
+
+Without regard for them, cancelling leaves these people **worse off than today's firmware does**. So a repeater must know whether anybody depends on it, and act accordingly.
+
+**How it finds out**
+
+- *New companions say so.* If 9 out of 10 relays that a companion hears come from the same repeater, it tells that repeater about twice a day, with a packet of up to 8 bytes that nobody relays: `B0`, its own ID (2 bytes), how well it hears the repeater in dB above the weakest signal it can decode (1), the length of the repeater's ID (1), and that ID (1 to 3). The packet is not signed. Forging one only makes a repeater relay as much as it does today.
+- *Older companions are noticed.* When a repeater hears a person's own transmission, and within a minute no other repeater relays it at first hand, that person probably depends on it. Two such packets are enough, if they are more than half of what was heard from that person. This is forgotten after 7 days. Group messages don't say who sent them, so only adverts and direct messages count.
+
+**What it does then**, in place of cancelling, thinning out or dropping a stale relay:
+
+| Who depends on it | What it sends |
+|---|---|
+| Somebody with less than 16 dB to spare | the normal relay, at full power |
+| Only people with more to spare | a copy that is just strong enough for the weakest of them, with 10 dB in reserve |
+| Nobody that it knows of | a copy with the least power, −9 dBm on the SX126x, for silent listeners close by |
+
+The copies with little power go out after everything else. They use the transmitter as long as a normal relay would, but from afar they are hardly noticed. At −9 dBm, a radio 30 m away behind 20 dB of roof and walls still has about 37 dB to spare. By the usual rules of thumb, the same signal reaches a few hundred metres to a kilometre among houses, an eighth of the normal range. Between hilltops in line of sight it can still be heard for miles, but it seldom drowns out anything there.
+
+Changing the power takes one short command to the radio before a packet and another one after it.
+
+**Owners decide.** `set relay.cancel` takes `auto` (the rules above, and the default), `off` (never leave out a relay), `quiet` (always a copy with the least power) or `on` (cancel, whoever may miss it).
+
+This matters for more than chat. Adverts are floods too, and without somebody's advert you don't have the key to write to them.
 
 ## Adapt to neighbours and traffic
 
@@ -68,7 +109,7 @@ Patches 0001 and 0002 cover the first three of these, except for the load factor
 
 The sender's timer for a flood is 0.5 s + 16`t` today, whether the recipient is one hop away or seven. Make it 2 s + 45`t`, doubled for the second try. On a known route, wait 1 s + (7`t` + 0.3 s) for each link. Stretch both by 1 + 2 × load.
 
-Once repeaters retry each hop themselves, a single failed attempt on a known route is reason enough to look for a new one.
+Once repeaters retry each hop themselves, a single failed attempt on a known route is reason enough to look for a new one. In the model, flooding after the first failure instead of the third cuts the share of messages that are never confirmed from about 7% to 2% in a sparse network. Where there is only one route, though, a flood is less likely to get through than a routed packet with its retries. So the prototype takes turns: known route, flood, known route, flood. It floods a message at most twice, as the project's rules ask.
 
 ## Better routes without a map
 
@@ -104,6 +145,24 @@ The table shows what each change does by itself when added to today's firmware, 
 <!-- end -->
 
 Hop retries with the neighbour map come first. They help more than any other single step, and they need nothing else.
+
+The [prototype firmware](https://github.com/jasonkresch/MeshCore/tree/v2-prototype) combines them with the parts of the second set that turned out to matter most. This is what the model says about it, step by step. The last two rows of the prototype use the waiting times of #2670, which are longer than those proposed above:
+
+<!-- table: prototype -->
+| Busy network | Confirmed in 30 s, sparse | Dense | Never confirmed, sparse | Dense | Airtime, sparse | Dense |
+|---|---:|---:|---:|---:|---:|---:|
+| *Today's firmware* | 55% | 63% | 19% | 18% | 100% | 100% |
+| Hop retries, cancelling, priorities | 57% | 78% | 8.9% | 2.2% | 76% | 48% |
+| + retry timers | 58% | 83% | 1.6% | 0.2% | 74% | 45% |
+| + detours from neighbour maps | 59% | 85% | 0.7% | 0.1% | 75% | 44% |
+| + dropping stale group relays: **the prototype** | 58% | 91% | 2.2% | 0.2% | 74% | 34% |
+| The prototype with `set cad on` | 59% | 93% | 1.2% | 0.1% | 69% | 30% |
+| *All of stage 1* | 63% | 94% | 0.4% | 0% | 65% | 25% |
+<!-- end -->
+
+The retry timers do more for reliability than anything else that was still missing. They live in the companions, not in the repeaters.
+
+The airtime in this table leaves out the quiet copies for [people who hear only one repeater](#people-who-hear-only-one-repeater). If every repeater sends them, transmitters are on about as long as today, but most of that is at a hundredth to a thousandth of the power.
 
 The congestion changes belong together as a second set: cancelling, scaled waits, channel sensing, priorities and timers. Scaled waits give repeaters time to hear each other's copies, but without cancelling they are just waits, and delivery gets much worse. Channel sensing alone slows dense networks down too, so turning on `set cad on` everywhere is not a fix.
 

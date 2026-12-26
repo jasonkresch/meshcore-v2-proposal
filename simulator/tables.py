@@ -63,6 +63,33 @@ def patches(t):
     return grid(["Busy network", "Never confirmed", "Confirmed in 30 s", "Group reach", "Airtime"], rows)
 
 
+HOME_NAMES = {"today": "Today's firmware", "nothing special": "Cancelling without regard for them", "relays all": "Relays everything if somebody depends on it",
+              "quiet copy": "Quiet copy if somebody depends on it", "quiet copy from all": "Quiet copy from every repeater"}
+
+
+def homes(t):
+    rows = []
+    for key, name in HOME_NAMES.items():
+        a, b = (t["homes", f"{n}/0.15/{key}"] for n in (8, 25))
+        rows.append([name, *(share(x["group_reach_homes"]) for x in (a, b)), *(share(x["group_reach"]) for x in (a, b)), *(pct(x["never_confirmed"]) for x in (a, b))])
+    return grid(["On a busy network", "Group messages that reach them, sparse", "Dense", "That reach people in general, sparse", "Dense", "Direct messages never confirmed, sparse", "Dense"], rows)
+
+
+PROTOTYPE_NAMES = [("*Today's firmware*", "load", "5/0"), ("Hop retries, cancelling, priorities", "prototype", "as built"), ("+ retry timers", "prototype", "+timers"),
+                   ("+ detours from neighbour maps", "prototype", "+timers+detours"),
+                   ("+ dropping stale group relays: **the prototype**", "prototype", "pr2670 waits, alternating"),
+                   ("The prototype with `set cad on`", "prototype", "pr2670 waits, alternating+cad"), ("*All of stage 1*", "load", "5/1")]
+
+
+def prototype(t):
+    rows = []
+    for name, group, key in PROTOTYPE_NAMES:
+        a, b = (t[group, f"{n}/{key}"] for n in (8, 25))
+        rows.append([name, share(a["confirmed_in_30s"]), share(b["confirmed_in_30s"]), pct(a["never_confirmed"]), pct(b["never_confirmed"]),
+                     *(share(x["airtime_per_hour_s"] / t["load", f"{n}/5/0"]["airtime_per_hour_s"]) for x, n in ((a, 8), (b, 25)))])
+    return grid(["Busy network", "Confirmed in 30 s, sparse", "Dense", "Never confirmed, sparse", "Dense", "Airtime, sparse", "Dense"], rows)
+
+
 def switching():
     out = subprocess.run([str(summarise.ex.HERE / "switching")], capture_output=True, text=True, check=True).stdout
     (summarise.ex.HERE / "results/switching.csv").write_text(out)
@@ -82,7 +109,7 @@ def switching():
 
 if __name__ == "__main__":
     t = summarise.table()
-    tables = dict(main=main_table(t), parts=parts(t), patches=patches(t), switching=switching())
+    tables = dict(main=main_table(t), parts=parts(t), patches=patches(t), switching=switching(), homes=homes(t), prototype=prototype(t))
     for path in (ROOT / "README.md", ROOT / "docs/stage-1.md", ROOT / "docs/stage-2.md", ROOT / "patches/README.md"):
         text = path.read_text()
         new = re.sub(r"(<!-- table: (\w+) -->\n).*?(\n<!-- end -->)", lambda m: m[1] + tables[m[2]] + m[3], text, flags=re.S)

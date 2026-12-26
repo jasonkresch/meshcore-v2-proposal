@@ -37,6 +37,8 @@ def summary(results, group=""):
             confirmed_in_30s=sum(c <= 30 for c in confirmed) / len(ms),
             receipt_median_s=percentile(confirmed, .5), receipt_95th_s=percentile(confirmed, .95),
             attempts=st.mean(m[ATTEMPTS] for m in ms), floods=st.mean(m[FLOODS] for m in ms), airtime_per_direct_s=st.mean(m[AIRTIME] for m in ms))
+    if "group_reach_homes" in results[0]:
+        row["group_reach_homes"] = st.mean(r["group_reach_homes"] for r in results)
     row.update(group_reach=st.mean(r["group_reach"] for r in results), airtime_per_group_s=st.mean(r["group_airtime"] for r in results),
                airtime_per_hour_s=st.mean(r["airtime"] / r["hours"] for r in results), channel_busy=st.mean(r["channel_busy"] for r in results))
     return row

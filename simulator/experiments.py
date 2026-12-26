@@ -32,10 +32,27 @@ PARTS = {
 ASSUMPTIONS = {
     "fade0": dict(slow_fade=0), "fade6": dict(slow_fade=6), "sir1": dict(capture=1), "sir6": dict(capture=6), "noise4": dict(noise_spread=4),
     "loud": dict(strong_share=.25, strong_gain=8),
-    "cad50": dict(sense_prob=.5), "sf7": dict(sf=7), "cr8": dict(cr=8), "nr160": dict(repeaters=140), "tmo2": dict(timer_scale=2),
+    "cad50": dict(sense_prob=.5), "poisson": dict(poisson=1), "bursts": dict(poisson=1, chat=.7), "sf7": dict(sf=7), "cr8": dict(cr=8), "nr160": dict(repeaters=140), "tmo2": dict(timer_scale=2),
 }
 # Patches 0001 and 0002 as written: no channel sensing (that is `set cad on`), and today's busy-channel rules
 PATCHES = dict(OFF, cancel=1, scale_wait=1, backoff=0, direct_first=1, thin=1)
+# The prototype firmware, and what is still missing from it, added step by step
+PROTOTYPE = dict(PATCHES, hop_retry=1)
+STEPS = {
+    "as built": {}, "+maps": dict(detour=1, map_routes=1), "+maps+timers": dict(detour=1, map_routes=1, timers=1, load_timers=1),
+    "+timers": dict(timers=1, load_timers=1), "+timers+detours": dict(timers=1, load_timers=1, detour=1),
+    "+timers+detours+cad": dict(timers=1, load_timers=1, detour=1, sense=1, backoff=1),
+    "+timers+detours+strong": dict(timers=1, load_timers=1, detour=1, strong_first=1),
+    "+timers+detours+cad+strong": dict(timers=1, load_timers=1, detour=1, sense=1, backoff=1, strong_first=1),
+    "+timers+detours+cad+age": dict(timers=1, load_timers=1, detour=1, sense=1, backoff=1, group_max_age=6),
+    "+timers+age": dict(timers=1, load_timers=1, group_max_age=6),
+    "+timers+detours+backoff": dict(timers=1, load_timers=1, detour=1, backoff=1),
+    **{f"pr2670 waits, {k} on route{name}": dict(timers=1, load_timers=1, detour=1, group_max_age=6, pr2670_waits=1, route_tries=k, **more)
+       for k in (1, 2, 3) for name, more in (("", {}), ("+cad", dict(sense=1, backoff=1)))},
+    **{f"pr2670 waits, alternating{name}": dict(timers=1, load_timers=1, detour=1, group_max_age=6, pr2670_waits=1, alternate=1, **more)
+       for name, more in (("", {}), ("+cad", dict(sense=1, backoff=1)))},
+    "+maps+timers+cad": dict(detour=1, map_routes=1, timers=1, load_timers=1, sense=1, backoff=1),
+}
 
 
 def experiments():
@@ -61,6 +78,16 @@ def experiments():
             yield "patches", f"{n}/{rate}/0001+0002", 10, dict(PATCHES, neighbours=n, group_rate=rate, mode=STAGE1, policy=1)
             yield "patches", f"{n}/{rate}/0001+0002+cad", 10, dict(PATCHES, neighbours=n, group_rate=rate, mode=STAGE1, policy=1, sense=1)
             yield "patches", f"{n}/{rate}/0001+0002 on half", 10, dict(PATCHES, neighbours=n, group_rate=rate, mode=STAGE1, policy=1, upgraded=.5)
+        for step, more in STEPS.items():
+            if step.startswith("pr2670"):
+                yield "prototype", f"{n}/fail/{step}", 10, dict(dict(PROTOTYPE, **more), neighbours=n, mode=STAGE1, fail_share=.15, event_at=7200, direct_rate=2)
+            yield "prototype", f"{n}/{step}", 10, dict(dict(PROTOTYPE, **more), neighbours=n, group_rate=5, mode=STAGE1)
+        # people who depend on one repeater, their own, which may stand high up and hear many others
+        final = dict(PROTOTYPE, timers=1, load_timers=1, detour=1, group_max_age=6, pr2670_waits=1)
+        for name, o in {"today": dict(mode=TODAY), "nothing special": dict(final, mode=STAGE1), "relays all": dict(final, mode=STAGE1, home_copy=1),
+                        "quiet copy": dict(final, mode=STAGE1, home_copy=2), "quiet copy from all": dict(final, mode=STAGE1, home_copy=3)}.items():
+            for share in (0, .15, .5):
+                yield "homes", f"{n}/{share}/{name}", 8, dict(o, neighbours=n, group_rate=5, homes=share)
     for name, change in ASSUMPTIONS.items():
         for mode in (TODAY, STAGE1, V2):
             yield "assumptions", f"{name}/{mode}", 6, dict(dict(neighbours=SPARSE, group_rate=5, mode=mode), **change)

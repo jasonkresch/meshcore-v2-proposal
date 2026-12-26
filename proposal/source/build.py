@@ -79,6 +79,7 @@ def assumptions_table():
     names = [("load", "8/5", "<b>As used above</b>"), ("policy", "8/5", "December 2026 retry rules"), ("assumptions", "fade0", "No slow fading"),
              ("assumptions", "fade6", "Twice the slow fading"), ("assumptions", "sir1", "Collisions easier to survive"),
              ("assumptions", "sir6", "Collisions harder to survive"), ("assumptions", "noise4", "Links more lopsided"),
+             ("assumptions", "bursts", "Bursts, when people answer each other"),
              ("assumptions", "loud", "1 in 4 repeaters 8 dB louder"), ("assumptions", "cad50", "Channel sensing half as reliable"),
              ("assumptions", "sf7", "Faster US setting (SF7)"), ("assumptions", "cr8", "Slower UK/EU setting (CR 4/8)"),
              ("assumptions", "nr160", "140 repeaters instead of 80"), ("assumptions", "tmo2", "Today’s timers twice as long")]
@@ -86,6 +87,26 @@ def assumptions_table():
     for group, name, title in names:
         columns = [ROWS[group, f"{name}/{mode}"] for mode in (0, 1, 2)]
         html += f"<tr><td>{title}</td>{cells(percent(c['confirmed_in_30s']) for c in columns)}{cells(pct(c['never_confirmed']) for c in columns)}</tr>"
+    return html
+
+
+def homes_table():
+    html = ""
+    for key, name in (("today", "Today’s firmware"), ("nothing special", "Cancelling without regard for them"), ("relays all", "Full relay if somebody depends on it"),
+                      ("quiet copy", "Quiet copy if somebody depends on it"), ("quiet copy from all", "Quiet copy from every repeater")):
+        a, b = (ROWS["homes", f"{n}/0.15/{key}"] for n in (SPARSE, DENSE))
+        html += f"<tr><td>{name}</td>{cells(percent(x['group_reach_homes']) for x in (a, b))}{cells(pct(x['never_confirmed']) for x in (a, b))}</tr>"
+    return html
+
+
+def prototype_table():
+    html = ""
+    for name, group, key in (("Today’s firmware", "load", "5/0"), ("Hop retries, cancelling, priorities", "prototype", "as built"), ("+ retry timers", "prototype", "+timers"),
+                             ("+ detours", "prototype", "+timers+detours"), ("<b>+ no stale group relays: the prototype</b>", "prototype", "pr2670 waits, alternating"),
+                             ("All of Stage 1", "load", "5/1")):
+        a, b = (ROWS[group, f"{n}/{key}"] for n in (SPARSE, DENSE))
+        html += (f"<tr><td>{name}</td>{cells(pct(x['never_confirmed']) for x in (a, b))}{cells(percent(x['confirmed_in_30s']) for x in (a, b))}"
+                 + cells(percent(x["airtime_per_hour_s"] / ROWS["load", f"{n}/5/0"]["airtime_per_hour_s"]) for x, n in ((a, SPARSE), (b, DENSE))) + "</tr>")
     return html
 
 
@@ -133,7 +154,7 @@ def main():
     page_file = HERE / "filled.html"
     page_file.write_text(html)
     footer = ('<div style="font-family:Liberation Sans,Arial;font-size:8px;color:#777;width:100%;padding:0 .85in;display:flex;justify-content:space-between">'
-              "<span>MeshCore: a path to version 2 · Draft 4 · Independent community proposal</span>"
+              "<span>MeshCore: a path to version 2 · Draft 5 · Independent community proposal</span>"
               '<span><span class="pageNumber"></span> / <span class="totalPages"></span></span></div>')
     from playwright.sync_api import sync_playwright
     chrome = os.environ.get("CHROME") or shutil.which("google-chrome") or shutil.which("chromium")

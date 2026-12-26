@@ -6,9 +6,9 @@ This repository proposes a way to do that. It starts with fixes that work on tod
 
 > **This is a draft for discussion.** It is a community proposal, not a MeshCore project. It rests on reading the firmware source and on simulation. **None of it has been tried on radios**, and no cryptographer has reviewed the version 2 design. The analysis, code and text were produced with an AI model, Claude, by Anthropic.
 
-The [proposal (PDF, 14 pages)](proposal/MeshCore-v2-migration-proposal.pdf) makes the whole case. This page is the short version.
+The [proposal (PDF, 15 pages)](proposal/MeshCore-v2-migration-proposal.pdf) makes the whole case. This page is the short version.
 
-There is also a [prototype firmware](https://github.com/jasonkresch/MeshCore/tree/v2-prototype) for the RAK4631, for testing on your own radios. Secure private messages, the relaying changes and the groundwork for version 2 add fewer than 1,200 lines to the firmware ([see them](https://github.com/jasonkresch/MeshCore/compare/v2-base...v2-prototype)). It also includes the hop retries of [#2670](https://github.com/meshcore-dev/MeshCore/pull/2670). Neighbour maps, detours and native version 2 are still to be written.
+There is also a [prototype firmware](https://github.com/jasonkresch/MeshCore/tree/v2-prototype) for the RAK4631, for testing on your own radios. It can be [installed from the browser](https://jasonkresch.github.io/MeshCore/). About 2,000 added lines ([see them](https://github.com/jasonkresch/MeshCore/compare/v2-base...v2-prototype)), a fifth of them comments, bring secure private messages, better retries, detours around silent repeaters and fewer needless relays. It also includes the hop retries of [#2670](https://github.com/meshcore-dev/MeshCore/pull/2670). The table below shows [where each idea stands](#where-each-idea-stands).
 
 ## What goes wrong today
 
@@ -78,12 +78,28 @@ Every node decides for itself, based on what it hears. There's no server, no vot
 
 Version 1 is never switched off automatically.
 
+## Where each idea stands
+
+"Prototype" is the [test firmware for the RAK4631](https://github.com/jasonkresch/MeshCore/blob/v2-prototype/docs/v2_test_guide.md). It has been tested on a PC, together with the message code of v1.19, but not yet on radios.
+
+| Idea | What it is for | Simulated | Prototype |
+|---|---|---|---|
+| [Hop retries](docs/stage-1.md#hop-retries) | A lost packet is sent again where it got lost | yes | yes, by Florian Sager ([#2670](https://github.com/meshcore-dev/MeshCore/pull/2670)) |
+| [Retry timers](docs/stage-1.md#retry-timers) that know distance and traffic, and a new route after the first failure | Most of the messages that hop retries can't save are confirmed in the end | yes | yes |
+| [Neighbour maps and detours](docs/stage-1.md#neighbour-map) | A silent repeater is bypassed without a new flood | yes | yes |
+| [Cancelling needless relays](docs/stage-1.md#cancel-needless-relays), [direct messages first, fewer group relays when busy, none that are stale](docs/stage-1.md#adapt-to-neighbours-and-traffic) | Less airtime | yes | yes |
+| [Regard for people who hear only one repeater](docs/stage-1.md#people-who-hear-only-one-repeater): repeaters learn who depends on them, and send copies with just enough power | Without it, cancelling would harm people indoors and at the edge of the network | yes | yes |
+| [Secure private messages](docs/v2-spec.md#9-inside-a-version-1-packet) inside version 1 packets | Encryption, receipts and replay protection as soon as both people have updated | yes | yes |
+| [Capability bits](docs/stage-2.md#capability-bits), [passing on newer versions](docs/v2-spec.md#1-rules-for-every-version-after-1) | The groundwork for switching over | | yes |
+| [Key renewal](docs/v2-spec.md#7-key-renewal), automatic and without both being online | A stolen key no longer opens old messages | | not yet |
+| Secure group channels, native version 2, [switching over by area](docs/stage-2.md#when-an-area-switches-over) | The rest of version 2 | yes | not yet. The rules for switching exist as tested sample code |
+
 ## What's in this repository
 
 | Folder | Contents | State |
 |---|---|---|
-| [`proposal/`](proposal) | The full proposal as a PDF for sharing, and its source | Draft 3 |
-| [`docs/`](docs) | A guide to stages 1 and 2, and the version 2 specification | Draft |
+| [`proposal/`](proposal) | The full proposal as a PDF for sharing, and its source | Draft 5 |
+| [`docs/`](docs) | A guide to stages 1 and 2, the version 2 specification, and [review notes on its cryptography](docs/crypto-review.md) | Draft |
 | [`patches/`](patches) | Five small patches for MeshCore's `dev` branch | Tested on a PC, and built for two boards. Not yet run on one |
 | [`reference/`](reference) | Version 2 in Python and C++, with test vectors, plus counters, neighbour maps and the switch-over rules | Tested on a PC. Not reviewed |
 | [`tests/`](tests) | Tests that run MeshCore's own packet code, including six old releases | Passing |
@@ -104,8 +120,8 @@ make -C simulator && simulator/meshsim mode=1 seed=1    # one simulated network
 - If you run a repeater, tell us how many others it hears and how busy the channel is. Real numbers would replace the model's guesses.
 - If you have a few spare radios, try the hop retries in [#2670](https://github.com/meshcore-dev/MeshCore/pull/2670), or patches 0001 and 0002, with some old firmware in the mix. Please use a frequency your local mesh doesn't.
 - If you write firmware, look for packets that old releases treat differently from what the tests here say, and for ways to trick the switch-over rules.
-- If you know cryptography, [sections 3 to 6 of the specification](docs/v2-spec.md#3-keys) need a critical reader.
-- If you maintain MeshCore, three small reservations would keep this path open even if everything else changes: the [capability bits](docs/stage-2.md#capability-bits), the [carrier marker](docs/v2-spec.md#8-inside-a-version-1-packet), and the [rules for later versions](docs/v2-spec.md#1-rules-for-every-version-after-1).
+- If you know cryptography, [sections 3 to 7 of the specification](docs/v2-spec.md#3-keys) need a critical reader. The [review notes](docs/crypto-review.md) list every departure from a standard and every known weakness, to save you time.
+- If you maintain MeshCore, three small reservations would keep this path open even if everything else changes: the [capability bits](docs/stage-2.md#capability-bits), the [carrier marker](docs/v2-spec.md#9-inside-a-version-1-packet), and the [rules for later versions](docs/v2-spec.md#1-rules-for-every-version-after-1).
 
 Please don't open pull requests on MeshCore straight from this repository. The project asks for an issue first, for small changes, and for somebody who has read the code and tried it. [patches/README.md](patches/README.md#before-you-open-a-pull-request) has the details.
 
@@ -113,7 +129,7 @@ If you've found a security problem in MeshCore itself, please [report it private
 
 ## Where this comes from
 
-It began with [@jasonkresch](https://github.com/jasonkresch) asking about MeshCore's use of ECB mode, its 2-byte integrity check and its back-off on busy channels. Later questions led to the idea of shipping version 2 switched off until enough repeaters support it, and to the neighbour maps.
+It began with [@jasonkresch](https://github.com/jasonkresch) asking about MeshCore's use of ECB mode, its 2-byte integrity check and its back-off on busy channels. Later questions led to the idea of shipping version 2 switched off until enough repeaters support it, to the neighbour maps, and to the quiet copies for people who hear only one repeater.
 
 It builds on work by others:
 
