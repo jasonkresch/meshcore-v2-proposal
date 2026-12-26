@@ -8,7 +8,7 @@ This repository proposes a way to do that. It starts with fixes that work on tod
 
 > **Correction, 26 December 2026.** The results below come from evenly spread networks. Real ones have a few hubs and many repeaters with only one or two links. On networks like that, the first design of stage 1, which is in the prototype firmware, **reaches fewer people than today's firmware**. A revised design does better than today there too, but it's only simulated so far. See [Networks shaped like real ones](docs/real-networks.md), which also lists the cases where version 2 is or could be worse.
 
-The [proposal (PDF, 16 pages)](proposal/MeshCore-v2-migration-proposal.pdf) makes the whole case. This page is the short version.
+The [proposal (PDF, 17 pages)](proposal/MeshCore-v2-migration-proposal.pdf) makes the whole case. This page is the short version.
 
 There is also a [prototype firmware](https://github.com/jasonkresch/MeshCore/tree/v2-prototype) for the RAK4631, for testing on your own radios. It can be [installed from the browser](https://jasonkresch.github.io/MeshCore/). About 2,000 added lines ([see them](https://github.com/jasonkresch/MeshCore/compare/v2-base...v2-prototype)), a fifth of them comments, bring secure private messages, better retries, detours around silent repeaters and fewer needless relays. It also includes the hop retries of [#2670](https://github.com/meshcore-dev/MeshCore/pull/2670). The table below shows [where each idea stands](#where-each-idea-stands).
 
@@ -47,7 +47,7 @@ Stage 1 accounts for most of the gain in reliability and airtime, so there is no
 |---|---|---|---|
 | What ships | Hop retries, neighbour maps, fewer needless relays, better timers | Reading version 2, passing on unknown versions, capability bits in adverts | Nothing new. Areas switch on by themselves |
 | Works with old nodes | Yes, from the first upgrade | Yes | Yes. Version 1 is still relayed |
-| If you run a repeater | Update when it suits you. Each one helps | Update, and decide whether your repeater may take part in stage 3 | Nothing to do. You can opt out at any time |
+| If you run a repeater | Update when it suits you | Update, and decide whether your repeater may take part in stage 3 | Nothing to do. You can opt out at any time |
 | If you carry a radio | Fewer lost messages, nothing to learn | Private messages become secure once both of you have updated | Faster recovery after changes |
 | Move on when | Field tests with old repeaters in the mix show a gain | The cryptography has been reviewed, and two independent implementations agree | Each area meets its own threshold |
 | Details | [docs/stage-1.md](docs/stage-1.md) | [docs/stage-2.md](docs/stage-2.md) | [docs/v2-spec.md](docs/v2-spec.md) |
@@ -100,7 +100,7 @@ Version 1 is never switched off automatically.
 
 | Folder | Contents | State |
 |---|---|---|
-| [`proposal/`](proposal) | The full proposal as a PDF for sharing, and its source | Draft 5 |
+| [`proposal/`](proposal) | The full proposal as a PDF for sharing, and its source | Draft 6 |
 | [`docs/`](docs) | A guide to stages 1 and 2, the version 2 specification, and [review notes on its cryptography](docs/crypto-review.md) | Draft |
 | [`patches/`](patches) | Five small patches for MeshCore's `dev` branch | Tested on a PC, and built for two boards. Not yet run on one |
 | [`reference/`](reference) | Version 2 in Python and C++, with test vectors, plus counters, neighbour maps and the switch-over rules | Tested on a PC. Not reviewed |

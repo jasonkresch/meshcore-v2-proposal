@@ -58,7 +58,7 @@ The first design fails for two reasons:
 ## Where it is still worse than today
 
 - **During the changeover, quick confirmations drop.** With a quarter or half of the nodes upgraded, 39% and 40% of messages are confirmed within 30 seconds on a hub network, against 44% today. Fewer are lost altogether (37% and 32%, against 40%).
-- **Group messages take longer,** by about 1 to 4 seconds on average.
+- **Group messages take longer,** by up to 4 seconds on average.
 - **Dense, even networks gain less** than with the first design.
 
 ## Other cases that need care
