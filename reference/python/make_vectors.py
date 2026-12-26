@@ -26,7 +26,7 @@ case("group keys", secret=channel, mac=group.mac, enc=group.enc, hint=group.thir
 
 texts = [b"", b"yes", b"exactly 15 char", b"exactly 16 chars", b"On my way, there in ten minutes.", b"x" * 133]
 for counter, text in zip([0, 1, 2, 65_536, 1_000_000, 0xFFFFFFFF], texts):
-    plain = b"\x00" + text                            # first byte: 0 = text
+    plain = m.first_byte(m.TEXT) + text
     sealed = m.seal(keys, m.MESSAGE, bob[:2], alice[:2], counter, plain)
     assert m.open_sealed(keys, m.MESSAGE, sealed) == (counter, plain)
     path = [b"\x11\x22", b"\x33\x44"]
@@ -34,6 +34,11 @@ for counter, text in zip([0, 1, 2, 65_536, 1_000_000, 0xFFFFFFFF], texts):
          counter=counter.to_bytes(4, "little"), plaintext=plain, sealed=sealed,
          native=m.native_frame(m.MESSAGE, m.FLOOD, path, sealed, b"\x18"), carrier=m.carrier_frame(m.MESSAGE, m.FLOOD, path, sealed))
     case("receipt", key=keys.third, counter=counter.to_bytes(4, "little"), receipt=m.receipt(keys, counter))
+again = m.first_byte(m.TEXT, back=1) + texts[2]       # the third message once more: new counter, so a different packet
+sealed = m.seal(keys, m.MESSAGE, bob[:2], alice[:2], 3, again)
+case("sealed", kind=[m.MESSAGE], mac=keys.mac, enc=keys.enc, to=bob[:2], sender=alice[:2], counter=(3).to_bytes(4, "little"),
+     plaintext=again, sealed=sealed, native=m.native_frame(m.MESSAGE, m.FLOOD, path, sealed, b"\x18"),
+     carrier=m.carrier_frame(m.MESSAGE, m.FLOOD, path, sealed))
 sealed = m.seal(group, m.GROUP, group.third[:2], alice[:2], 7, b"\x00Anyone near the lake?")
 case("sealed", kind=[m.GROUP], mac=group.mac, enc=group.enc, to=group.third[:2], sender=alice[:2], counter=(7).to_bytes(4, "little"),
      plaintext=b"\x00Anyone near the lake?", sealed=sealed, native=m.native_frame(m.GROUP, m.FLOOD, [], sealed),

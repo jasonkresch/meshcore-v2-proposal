@@ -1,8 +1,8 @@
 diff --git a/examples/simple_repeater/MyMesh.cpp b/examples/simple_repeater/MyMesh.cpp
-index 409f85c7..81f9d5d1 100644
+index 409f85c7..994a9a5e 100644
 --- a/examples/simple_repeater/MyMesh.cpp
 +++ b/examples/simple_repeater/MyMesh.cpp
-@@ -680,8 +680,25 @@ int MyMesh::calcRxDelay(float score, uint32_t air_time) const {
+@@ -680,8 +680,27 @@ int MyMesh::calcRxDelay(float score, uint32_t air_time) const {
  
  uint32_t MyMesh::getRetransmitDelay(const mesh::Packet *packet) {
    uint32_t t = (_radio->getEstAirtimeFor(packet->getPathByteLen() + packet->payload_len + 2) * _prefs.tx_delay_factor);
@@ -15,6 +15,8 @@ index 409f85c7..81f9d5d1 100644
  }
 +
 +#if defined(ADAPTIVE_RELAY) && MAX_NEIGHBOURS
++// Repeaters heard directly in the past 3 days, which spans at least one of their adverts at the default interval of 47 hours.
++// Zero after a restart, so that the node behaves as it does today until it knows its surroundings.
 +int MyMesh::countRecentNeighbours() const {
 +  uint32_t now = rtc_clock.getCurrentTime();
 +  int n = 0;
@@ -64,7 +66,7 @@ index 0185f6cc..30f3f14d 100644
    return pkt;
  }
 diff --git a/src/Mesh.cpp b/src/Mesh.cpp
-index 7af1d965..f7ef5b50 100644
+index 7af1d965..6717c7aa 100644
 --- a/src/Mesh.cpp
 +++ b/src/Mesh.cpp
 @@ -110,6 +110,7 @@ DispatcherAction Mesh::onRecvPacket(Packet* pkt) {
@@ -75,10 +77,12 @@ index 7af1d965..f7ef5b50 100644
  
    DispatcherAction action = ACTION_RELEASE;
  
-@@ -331,6 +332,24 @@ DispatcherAction Mesh::onRecvPacket(Packet* pkt) {
+@@ -331,6 +332,26 @@ DispatcherAction Mesh::onRecvPacket(Packet* pkt) {
    return action;
  }
  
++// Counts copies of a flood that we are still waiting to relay.  After a few, everybody in our range has probably heard it
++// from someone else.  Works before the duplicate check, which would discard these copies.
 +void Mesh::cancelRedundantRelay(const Packet* pkt) {
 +  uint8_t limit = getRelayCancelCopies();
 +  if (limit == 0) return;

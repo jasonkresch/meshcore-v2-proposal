@@ -13,13 +13,14 @@ index 8094909c..2b6e7cb4 100644
    void logRxRaw(float snr, float rssi, const uint8_t raw[], int len) override;
  
 diff --git a/src/Dispatcher.cpp b/src/Dispatcher.cpp
-index 0185f6cc..2c7f5894 100644
+index 0185f6cc..65244889 100644
 --- a/src/Dispatcher.cpp
 +++ b/src/Dispatcher.cpp
-@@ -53,6 +53,15 @@ void Dispatcher::updateTxBudget() {
+@@ -53,6 +53,16 @@ void Dispatcher::updateTxBudget() {
    }
  }
  
++// A running total of the airtime heard, which fades with a time constant of one minute.  Needs no history of packets.
 +float Dispatcher::getChannelLoad() const {
 +  return channel_load * expf(-(float)(_ms->getMillis() - last_load_update) / 60000.0f);
 +}
@@ -32,7 +33,7 @@ index 0185f6cc..2c7f5894 100644
  int Dispatcher::calcRxDelay(float score, uint32_t air_time) const {
    return (int) ((pow(10, 0.85f - score) - 1.0) * air_time);
  }
-@@ -237,6 +246,7 @@ void Dispatcher::checkRecv() {
+@@ -237,6 +247,7 @@ void Dispatcher::checkRecv() {
      }
      #endif
      logRx(pkt, pkt->getRawLength(), score);   // hook for custom logging
@@ -76,7 +77,7 @@ index dadef878..f7b30302 100644
    uint32_t getNumSentDirect() const { return n_sent_direct; }
    uint32_t getNumRecvFlood() const { return n_recv_flood; }
 diff --git a/src/Mesh.cpp b/src/Mesh.cpp
-index 7af1d965..1893d31c 100644
+index 7af1d965..f6eeb787 100644
 --- a/src/Mesh.cpp
 +++ b/src/Mesh.cpp
 @@ -1,4 +1,5 @@
@@ -90,9 +91,9 @@ index 7af1d965..1893d31c 100644
      packet->setPathHashCount(n + 1);
  
 +    if (isThinningGroupFloods()) {
-+      if (!isGroupFlood(packet)) return ACTION_RETRANSMIT_DELAYED(1, getRetransmitDelay(packet));
-+      if (n > 0 && _rng->nextInt(0, 1000) < groupRelayDropPerMille(getChannelLoad())) return ACTION_RELEASE;
-+      return ACTION_RETRANSMIT_DELAYED(10 + n, getRetransmitDelay(packet));
++      // n == 0: we heard the sender itself, and may be the only repeater that did, so never thin those out
++      if (n > 0 && isGroupFlood(packet) && _rng->nextInt(0, 1000) < groupRelayDropPerMille(getChannelLoad())) return ACTION_RELEASE;
++      return ACTION_RETRANSMIT_DELAYED(isUrgentFlood(packet) ? 1 : 10 + n, getRetransmitDelay(packet));
 +    }
 +
      uint32_t d = getRetransmitDelay(packet);
@@ -115,16 +116,26 @@ index 22bb5c6d..3a2c0e29 100644
     * \returns  number of milliseconds delay to apply to retransmitting the given packet.
     */
 diff --git a/src/helpers/RoutingPolicy.h b/src/helpers/RoutingPolicy.h
-index 225e5cd4..3348dafb 100644
+index 225e5cd4..11b5c0db 100644
 --- a/src/helpers/RoutingPolicy.h
 +++ b/src/helpers/RoutingPolicy.h
-@@ -44,6 +44,21 @@ inline ReplyRoute chooseReplyRoute(bool inbound_is_flood, bool have_supplied_pat
+@@ -44,6 +44,31 @@ inline ReplyRoute chooseReplyRoute(bool inbound_is_flood, bool have_supplied_pat
    return REPLY_ROUTE_FLOOD;
  }
  
++// The type numbers below are those of version 1.  A later version may use the same number for something else.
 +inline bool isGroupFlood(const Packet* packet) {
 +  uint8_t type = packet->getPayloadType();
-+  return packet->isRouteFlood() && (type == PAYLOAD_TYPE_GRP_TXT || type == PAYLOAD_TYPE_GRP_DATA);
++  return packet->isRouteFlood() && packet->getPayloadVer() == PAYLOAD_VER_1
++    && (type == PAYLOAD_TYPE_GRP_TXT || type == PAYLOAD_TYPE_GRP_DATA);
++}
++
++/**
++ * \returns  true if somebody is waiting for this flood: a direct message, request, receipt or route.
++ *           Group messages, adverts and anything unknown can wait.
++ */
++inline bool isUrgentFlood(const Packet* packet) {
++  return packet->getPayloadVer() == PAYLOAD_VER_1 && packet->getPayloadType() != PAYLOAD_TYPE_ADVERT && !isGroupFlood(packet);
 +}
 +
 +/**

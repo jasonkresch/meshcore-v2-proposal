@@ -1,6 +1,11 @@
 #!/usr/bin/env python3
-"""Fills the result tables in the Markdown files, between <!-- table: name --> and <!-- end -->."""
+"""Fills in the result tables of the Markdown files, between <!-- table: name --> and <!-- end -->.
+
+Also runs switching.c, which takes about 10 seconds, and keeps its output in results/switching.csv.
+"""
+import csv
 import re
+import subprocess
 
 import summarise
 
@@ -58,10 +63,27 @@ def patches(t):
     return grid(["Busy network", "Never confirmed", "Confirmed in 30 s", "Group reach", "Airtime"], rows)
 
 
+def switching():
+    out = subprocess.run([str(summarise.ex.HERE / "switching")], capture_output=True, text=True, check=True).stdout
+    (summarise.ex.HERE / "results/switching.csv").write_text(out)
+    found = {(r["rule"], int(r["repeaters_heard"]), int(r["v2_arrives_percent"])): r for r in csv.DictReader(out.splitlines())}
+    rows = []
+    for heard in (15, 40, 80):
+        for arrives in (100, 90, 70):
+            row = [f"{heard}", f"{arrives}%"]
+            for rule in ("proposal draft 2", "proposed"):
+                r = found[rule, heard, arrives]
+                row.append(f"{float(r['time_on_percent']):.0f}%")
+            often = float(r["time_on_percent"]) >= 5
+            rows.append(row + [r["median_days_until_on"] if often else "rarely on", r["fallbacks_per_year_on"] if often else ""])
+    return grid(["Repeaters heard", "Version 2 gets through, against version 1", "Time switched on: 7 days, 95%, 85%", "Time switched on: 28 days, 90%, 75%",
+                 "Days until on (median)", "Falls back, times a year"], rows)
+
+
 if __name__ == "__main__":
     t = summarise.table()
-    tables = dict(main=main_table(t), parts=parts(t), patches=patches(t))
-    for path in (ROOT / "README.md", ROOT / "docs/stage-1.md", ROOT / "patches/README.md"):
+    tables = dict(main=main_table(t), parts=parts(t), patches=patches(t), switching=switching())
+    for path in (ROOT / "README.md", ROOT / "docs/stage-1.md", ROOT / "docs/stage-2.md", ROOT / "patches/README.md"):
         text = path.read_text()
         new = re.sub(r"(<!-- table: (\w+) -->\n).*?(\n<!-- end -->)", lambda m: m[1] + tables[m[2]] + m[3], text, flags=re.S)
         path.write_text(new)

@@ -4,55 +4,73 @@
 
 namespace mcv2 {
 
+// Capability bits in signed adverts, as in patches/0004
+const uint16_t CAP_VERSION_MASK = 0x000F, CAP_RELAYS_NEWER = 0x0010, CAP_V2_IN_V1 = 0x0020, CAP_V2_NATIVE_OK = 0x0040;
+
+// Does a repeater count towards version 2 in its area? It has to understand version 2. One that merely passes on versions it
+// does not know leaves its link out of the route cost and the hop list, which makes routes through it look too good.
+inline bool readyForNative(uint16_t caps) { return (caps & CAP_VERSION_MASK) >= 2 && (caps & CAP_V2_NATIVE_OK); }
+
 enum class Area : uint8_t { DORMANT, TRIAL, ON };
 
-struct DayReport {
+struct Report {
   int repeaters_seen;        // distinct repeaters whose ID appeared in the paths of received packets, past 7 days
-  int repeaters_ready;       // of those, how many advertise ADV_CAP_RELAYS_NEWER and ADV_CAP_V2_NATIVE_OK
-  int plain_adverts;         // trial: adverts sent as version 1 that arrived, past 7 days
-  int native_adverts;        // trial: adverts sent as version 2 that arrived, past 7 days
+  int repeaters_ready;       // of those, how many are readyForNative()
+  int plain_adverts;         // adverts sent as version 1 that arrived, past 28 days or since the trial began
+  int native_adverts;        // the same for adverts sent as version 2
 };
 
-// One advert in four is sent as version 2 during a trial, so one third as many should arrive.
+// During a trial, one advert in four is sent as version 2, so one third as many of those should arrive.
 const int NATIVE_ADVERT_EVERY = 4;
 
+// Each node runs this for itself. Repeaters send an advert only every 47 hours, so evidence comes in slowly, and chance alone
+// moves the counts a lot. That is why arrivals are judged over 28 days, with a wide gap between turning on and off, and why
+// one bad day changes nothing. simulator/switching.c shows what happens with shorter windows and tighter limits: areas that
+// work perfectly never turn on, or keep switching back and forth.
 class AreaSwitch {
   Area state_ = Area::DORMANT;
-  int good_days_ = 0;
+  int days_ = 0;                // days in a row that spoke for the next change of state
   bool owner_allows_ = true;
 
-  static int percent(long part, long whole) { return whole > 0 ? 100 * part / whole : 0; }
+  void enter(Area a) { state_ = a; days_ = 0; }
 
 public:
-  static const int MIN_REPEATERS = 3, MIN_NATIVE_ADVERTS = 50, DAYS = 7;
-  static const int START_TRIAL = 60, STOP_TRIAL = 50, TURN_ON = 95, TURN_OFF = 85;    // percent
+  static const int DAYS = 7;                                  // for every change of state except to DORMANT
+  static const int MIN_REPEATERS = 3, MIN_NATIVE_ADVERTS = 30;
+  static const int START_TRIAL = 60, STOP_TRIAL = 50;         // percent of repeaters ready
+  static const int TURN_ON = 90, TURN_OFF = 75;               // native arrivals as a percentage of what plain adverts achieve
 
   Area state() const { return state_; }
 
   void setOwnerAllows(bool allows) {
     owner_allows_ = allows;
-    if (!allows) { state_ = Area::DORMANT; good_days_ = 0; }
+    if (!allows) enter(Area::DORMANT);
   }
+  bool ownerAllows() const { return owner_allows_; }
 
   // Call once a day.
-  void update(const DayReport& r) {
+  void update(const Report& r) {
     if (!owner_allows_) return;
-    int ready = r.repeaters_seen >= MIN_REPEATERS ? percent(r.repeaters_ready, r.repeaters_seen) : 0;
-    int arriving = percent((long)r.native_adverts * (NATIVE_ADVERT_EVERY - 1), r.plain_adverts);
+    int ready = r.repeaters_seen >= MIN_REPEATERS ? 100L * r.repeaters_ready / r.repeaters_seen : 0;
+    if (ready < STOP_TRIAL) { enter(Area::DORMANT); return; }
 
-    if (ready < STOP_TRIAL) { state_ = Area::DORMANT; good_days_ = 0; return; }
-    bool good = false;
+    // Without plain adverts there is nothing to compare with, so such a day speaks for neither side.
+    bool comparable = r.plain_adverts > 0;
+    long arriving = comparable ? 100L * r.native_adverts * (NATIVE_ADVERT_EVERY - 1) / r.plain_adverts : 0;
+
     switch (state_) {
-      case Area::DORMANT: good = ready >= START_TRIAL; break;
-      case Area::TRIAL:   good = arriving >= TURN_ON && r.native_adverts >= MIN_NATIVE_ADVERTS; break;
-      case Area::ON:
-        if (arriving < TURN_OFF && r.native_adverts + r.plain_adverts >= MIN_NATIVE_ADVERTS) state_ = Area::TRIAL;
+      case Area::DORMANT:
+        days_ = ready >= START_TRIAL ? days_ + 1 : 0;
+        if (days_ >= DAYS) enter(Area::TRIAL);
         break;
-    }
-    good_days_ = good ? good_days_ + 1 : 0;
-    if (good_days_ >= DAYS) {
-      state_ = state_ == Area::DORMANT ? Area::TRIAL : Area::ON;
-      good_days_ = 0;
+      case Area::TRIAL:
+        days_ = comparable && r.native_adverts >= MIN_NATIVE_ADVERTS && arriving >= TURN_ON ? days_ + 1 : 0;
+        if (days_ >= DAYS) enter(Area::ON);
+        break;
+      case Area::ON:
+        days_ = comparable && arriving < TURN_OFF ? days_ + 1 : 0;
+        if (days_ >= DAYS) enter(Area::TRIAL);
+        break;
     }
   }
 };
@@ -60,17 +78,20 @@ public:
 enum class SendAs : uint8_t { V1, V2_IN_V1, V2_NATIVE };
 
 struct Recipient {
-  bool reads_v2;              // from the contact's signed advert
+  uint16_t caps;              // from the contact's signed advert; 0 if it has none
   bool has_sent_v2;           // it has sent a valid version 2 message before
   bool route_known;
-  bool route_all_ready;       // every repeater on the route advertises both capabilities
+  bool route_all_ready;       // every repeater on the route is readyForNative()
 };
 
 // 'attempt' counts from 0. A native attempt that is not confirmed is repeated inside a version 1 packet.
-inline SendAs chooseFormat(const Recipient& r, Area area, int attempt) {
-  if (!r.reads_v2 && !r.has_sent_v2) return SendAs::V1;       // never fall back to version 1 for somebody who has used version 2
-  bool native_ok = r.route_known ? r.route_all_ready : area == Area::ON;
-  return native_ok && attempt == 0 ? SendAs::V2_NATIVE : SendAs::V2_IN_V1;
+inline SendAs chooseFormat(const Recipient& to, const AreaSwitch& here, int attempt) {
+  // Never fall back to version 1 for somebody who has used version 2. Otherwise an attacker could bring that about by
+  // getting rid of version 2 packets.
+  if (!(to.caps & CAP_V2_IN_V1) && !to.has_sent_v2) return SendAs::V1;
+  bool way_is_ready = to.route_known ? to.route_all_ready : here.state() == Area::ON;
+  bool native = attempt == 0 && way_is_ready && here.ownerAllows() && (to.caps & CAP_VERSION_MASK) >= 2;
+  return native ? SendAs::V2_NATIVE : SendAs::V2_IN_V1;
 }
 
 }  // namespace mcv2

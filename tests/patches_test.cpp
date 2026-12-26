@@ -42,14 +42,23 @@ int main() {
     check(r.Parts::radio.sent.size() == 2 && ((r.Parts::radio.sent[0][0] >> PH_TYPE_SHIFT) & PH_TYPE_MASK) == TEXT,
           "a direct message from far away goes before a group message from nearby");
 
-    auto relayed_share = [&](int type, int hops, int heard_per_minute) {
+    FakeRepeater busy_with_advert;
+    busy_with_advert.thin_groups = true;
+    busy_with_advert.hear(with_path(junk(PUB_KEY_SIZE + 4 + SIGNATURE_SIZE + 10), PAYLOAD_TYPE_ADVERT, {}));
+    busy_with_advert.hear(with_path(junk(36), TEXT, {1, 2, 3, 4, 5}));
+    busy_with_advert.wait(5000);
+    busy_with_advert.wait(5000);
+    check(busy_with_advert.Parts::radio.sent.size() == 2
+          && ((busy_with_advert.Parts::radio.sent[0][0] >> PH_TYPE_SHIFT) & PH_TYPE_MASK) == TEXT, "and before an advert");
+
+    auto relayed_share = [&](int type, int hops, int heard_per_minute, int version = 0) {
       FakeRepeater n;
-      n.thin_groups = true;
+      n.thin_groups = n.relay_newer = true;
       int relayed = 0;
       for (int i = 0; i < 600; i++) {
         n.wait(60000 / heard_per_minute);
         int before = n.Parts::radio.sent.size() + n.waiting();
-        n.hear(with_path(junk(35), type, Bytes(hops, 0x33)));
+        n.hear(frame(version, type, FLOOD, hops, Bytes(hops, 0x33), junk(35)));
         relayed += n.Parts::radio.sent.size() + n.waiting() > before;
       }
       return relayed / 600.0;
@@ -60,6 +69,7 @@ int main() {
     check(busy > 0.3 && busy < 0.6, "busy channel: about half of them relayed");
     check(relayed_share(TEXT, 2, 60) == 1, "busy channel: every direct message still relayed");
     check(relayed_share(GROUP, 0, 60) == 1, "busy channel: messages straight from the sender still relayed");
+    check(relayed_share(GROUP, 2, 60, 1) == 1, "a version 2 packet with the same type number is not taken for a group message");
   }
 
   printf(" 0003 relay newer versions\n");
@@ -75,6 +85,10 @@ int main() {
     check(r.waiting() == 1, "same packet with an updated hop field: recognised, not relayed again");
     r.hear(frame(1, 0, FLOOD, 0x41, {0x10, 0x11}, other));
     check(r.waiting() == 2, "different packet: relayed");
+    Bytes trace_like = junk(50);     // version 1 uses type 9 for traces, and adds their path length to the hash
+    r.hear(frame(1, PAYLOAD_TYPE_TRACE, FLOOD, 0x41, {0x10, 0x11}, trace_like));
+    r.hear(frame(1, PAYLOAD_TYPE_TRACE, FLOOD, 0x42, {0x10, 0x11, 0x20, 0x21}, trace_like));
+    check(r.waiting() == 3, "a type number that is special in version 1: repeats still recognised");
     r.wait(5000);
     check(r.Parts::radio.sent[0][1] == 0x42 && r.Parts::radio.sent[0][4] == 0xA1 && r.Parts::radio.sent[0][5] == 0xB2, "own 2-byte ID added to the path");
 

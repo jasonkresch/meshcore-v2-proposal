@@ -101,6 +101,15 @@ static void replay() {
   ReplayWindow restarted(w.highest());
   check(!restarted.accept(100) && !restarted.accept(50) && restarted.accept(101), "receiver restart: old messages refused, the next one accepted");
 
+  // attempts at one message: the first is lost, the second arrives, the third arrives too, the first turns up late
+  ReplayWindow a(10);
+  bool shown = a.accept(11) && a.firstTime(11, 1);
+  bool again = a.accept(12) && a.firstTime(12, 2);
+  check(shown && !again && !a.accept(10), "several attempts at a message: shown once");
+  check(a.accept(13) && a.firstTime(13, 0), "the next message is shown");
+  ReplayWindow early;
+  check(early.accept(2) && !early.firstTime(2, 5), "a repeat that points before counter 0: not shown");
+
   SendCounter s;
   uint32_t c = 0, save = 0, flash = 0, writes = 0;
   bool needs;
@@ -111,64 +120,85 @@ static void replay() {
   check(c == 199 && first > c && first - c <= SAVE_EVERY && writes == 4, "sender restart: never repeats a counter, one flash write per 64 messages");
   SendCounter last(0xFFFFFFF0);
   check(!last.next(c, needs, save), "stops instead of wrapping around");
+  check(SendCounter::afterLoss(1798300000) > 90000000, "counters lost: starts far ahead of anything used before");
 }
 
 static void neighbourMap() {
-  NodeId me{{1, 0}}, dead{{2, 0}}, next{{3, 0}}, good{{4, 0}}, weak{{5, 0}}, used{{6, 0}};
-  uint8_t body[128];
-  Link heard[] = {{me, 12}, {next, 9}}, out[MAX_LINKS];
+  NodeId me{{1, 0}}, dead{{2, 0}}, next{{3, 0}}, good{{4, 0}}, weak{{5, 0}}, used{{6, 0}}, loud{{7, 0}}, old_next{{8, 0}};
+  uint8_t body[MAP_HEAD_SIZE + MAX_LINKS * LINK_SIZE];
+  Link heard[] = {{me, 12, 10}, {next, 9, NOT_REPORTED}}, out[MAX_LINKS];
   NodeId from;
   uint32_t time;
   int len = encodeMap(body, good, 123456, heard, 2);
-  check(len == 14 && decodeMap(body, len, from, time, out) == 2 && from == good && time == 123456 && out[1].id == next && out[1].margin == 9, "map survives encoding");
+  check(len == 16 && decodeMap(body, len, from, time, out) == 2 && from == good && time == 123456 && out[0].out == 10 && out[1].id == next
+        && out[1].in == 9 && out[1].out == NOT_REPORTED, "map survives encoding");
   check(decodeMap(body, len - 1, from, time, out) == -1, "cut-off map: refused");
+  body[1] = MAX_LINKS + 1;
+  check(decodeMap(body, sizeof(body), from, time, out) == -1, "map that claims too many links: refused");
 
-  NeighbourMap<8> m;
-  Link next_hears[] = {{dead, 20}, {good, 8}, {weak, 4}, {used, 15}}, hears_me[] = {{me, 12}}, hears_me_weakly[] = {{me, 2}};
-  m.store(next, 1000, next_hears, 4);
-  m.store(dead, 1000, hears_me, 1);
-  m.store(good, 1000, hears_me, 1);
-  m.store(weak, 1000, hears_me_weakly, 1);
-  m.store(used, 1000, hears_me, 1);
+  // Only maps from repeaters in range are known. 'next' is out of range, so nothing here comes from 'next' itself.
+  NeighbourMaps<8> m;
+  Link good_map[] = {{me, 12, 12}, {next, 5, 8}}, weak_map[] = {{me, 2, 9}, {next, 9, 9}}, used_map[] = {{me, 20, 20}, {next, 20, 20}};
+  Link loud_map[] = {{me, 15, 25}, {next, 1, 2}};     // hears me well, but 'next' hardly hears it
+  m.store(good, 1000, good_map, 2);
+  m.store(weak, 1000, weak_map, 2);
+  m.store(used, 1000, used_map, 2);
+  m.store(loud, 1000, loud_map, 2);
+  m.store(dead, 1000, used_map, 2);
   NodeId route[] = {used, me, dead, next}, best;
   check(m.findDetour(me, dead, next, route, 4, 1100, best) && best == good, "detour picks the best repeater not already on the route");
-  check(!m.findDetour(me, dead, next, route, 4, 1000 + 3600, best), "old maps are not used");
-  check(m.margin(good, next, 1100) == 8 && m.margin(next, good, 1100) == NO_SIGNAL, "links are known in each direction separately");
+  check(!m.findDetour(me, dead, next, route, 4, 1000 + 2*3600, best), "old maps are not used");
+  m.store(good, 1200, good_map, decodeMap(body, 3, from, time, out));
+  check(m.findDetour(me, dead, next, route, 4, 1300, best), "storing a malformed map changes nothing");
+  m.forget(good);
+  check(!m.findDetour(me, dead, next, route, 4, 1300, best), "links are judged by the direction the packet will take");
+
+  Link next_is_old[] = {{me, 12, 12}, {old_next, 7, NOT_REPORTED}}, next_is_old_and_weak[] = {{me, 12, 12}, {old_next, 6, NOT_REPORTED}};
+  m.store(weak, 1300, next_is_old_and_weak, 2);
+  check(!m.findDetour(me, dead, old_next, route, 4, 1400, best), "hop after it runs old firmware: only the opposite direction is known, so allow for a difference");
+  m.store(good, 1300, next_is_old, 2);
+  check(m.findDetour(me, dead, old_next, route, 4, 1400, best) && best == good, "and take it if there is margin to spare");
 }
 
 static void activation() {
   AreaSwitch s;
-  DayReport few{80, 40, 0, 0}, many{80, 52, 0, 0};
-  for (int i = 0; i < 30; i++) s.update(few);
-  check(s.state() == Area::DORMANT, "50% ready: stays dormant");
-  for (int i = 0; i < 6; i++) s.update(many);
-  s.update(few);
-  for (int i = 0; i < 6; i++) s.update(many);
-  check(s.state() == Area::DORMANT, "65% ready, but not for 7 days in a row: stays dormant");
-  s.update(many);
-  check(s.state() == Area::TRIAL, "65% ready for 7 days: trial");
-  DayReport hill{80, 60, 210, 40}, too_few{80, 60, 60, 20}, good{80, 60, 210, 69}, bad{80, 60, 210, 50}, exodus{80, 30, 210, 69};
-  for (int i = 0; i < 10; i++) s.update(hill);
-  check(s.state() == Area::TRIAL, "75% ready but too few native adverts arrive: stays in trial");
-  for (int i = 0; i < 10; i++) s.update(too_few);
-  check(s.state() == Area::TRIAL, "fewer than 50 native adverts counted: stays in trial");
-  for (int i = 0; i < 7; i++) s.update(good);
-  check(s.state() == Area::ON, "native adverts arrive as often as plain ones for 7 days: on");
-  s.update(bad);
-  check(s.state() == Area::TRIAL, "arrivals drop: back to trial");
-  s.update(exodus);
-  check(s.state() == Area::DORMANT, "fewer than half ready: dormant");
-  s.setOwnerAllows(false);
-  for (int i = 0; i < 30; i++) s.update(many);
-  check(s.state() == Area::DORMANT, "owner says no: stays dormant");
+  auto days = [&](int n, Report r) { while (n--) s.update(r); return s.state(); };
+  const Report half{80, 40, 0, 0}, most{80, 52, 0, 0};
+  check(days(30, half) == Area::DORMANT, "50% ready: stays dormant");
+  days(6, most);
+  s.update(half);
+  check(days(6, most) == Area::DORMANT, "65% ready, but not for 7 days in a row: stays dormant");
+  check(days(1, most) == Area::TRIAL, "65% ready for 7 days: trial");
 
-  Recipient old{false, false, true, true}, friend_{true, true, true, true}, behind_old{true, true, true, false}, first{true, false, false, false};
-  Recipient claims_old{false, true, true, true};
-  check(chooseFormat(old, Area::ON, 0) == SendAs::V1, "contact cannot read v2: v1");
-  check(chooseFormat(friend_, Area::DORMANT, 0) == SendAs::V2_NATIVE && chooseFormat(friend_, Area::DORMANT, 1) == SendAs::V2_IN_V1, "route fully ready: native first, then inside v1");
-  check(chooseFormat(behind_old, Area::ON, 0) == SendAs::V2_IN_V1, "an old repeater on the route: inside v1");
-  check(chooseFormat(first, Area::TRIAL, 0) == SendAs::V2_IN_V1 && chooseFormat(first, Area::ON, 0) == SendAs::V2_NATIVE, "no route yet: decided by the area");
-  check(chooseFormat(claims_old, Area::ON, 0) != SendAs::V1, "contact has used v2 before: never back to v1");
+  const Report hill{80, 60, 600, 120}, too_few{80, 60, 80, 27}, none{80, 60, 0, 40}, good{80, 60, 600, 190}, middling{80, 60, 600, 160}, bad{80, 60, 600, 140};
+  check(days(30, hill) == Area::TRIAL, "75% ready but native adverts arrive 60% as often: stays in trial");
+  check(days(30, too_few) == Area::TRIAL, "fewer than 30 native adverts counted: stays in trial");
+  check(days(30, none) == Area::TRIAL, "no plain adverts to compare with: stays in trial");
+  check(days(6, good) == Area::TRIAL && days(1, good) == Area::ON, "native adverts arrive as often as plain ones for 7 days: on");
+  check(days(30, middling) == Area::ON, "80% as often: stays on");
+  days(6, bad);
+  check(days(1, good) == Area::ON && days(6, bad) == Area::ON, "70% as often for less than 7 days in a row: stays on");
+  check(days(30, none) == Area::ON, "nothing to compare with: stays on");
+  check(days(7, bad) == Area::TRIAL, "70% as often for 7 days: back to trial");
+  check(days(1, {80, 30, 600, 190}) == Area::DORMANT, "fewer than half ready: dormant at once");
+  AreaSwitch refused;
+  refused.setOwnerAllows(false);
+  for (int i = 0; i < 30; i++) refused.update(most);
+  check(refused.state() == Area::DORMANT, "owner says no: stays dormant");
+
+  AreaSwitch on;
+  for (int i = 0; i < 7; i++) on.update(most);
+  for (int i = 0; i < 7; i++) on.update(good);
+  const uint16_t FULL = 2 | CAP_V2_IN_V1 | CAP_V2_NATIVE_OK, CARRIER_ONLY = 1 | CAP_V2_IN_V1;
+  check(readyForNative(FULL) && !readyForNative(1 | CAP_RELAYS_NEWER | CAP_V2_NATIVE_OK) && !readyForNative(2), "a repeater counts if it reads version 2 and its owner agrees");
+  const Recipient old{0, false, true, true}, new_{FULL, true, true, true}, behind_old{FULL, true, true, false}, stranger{FULL, false, false, false};
+  check(chooseFormat(old, on, 0) == SendAs::V1, "contact cannot read v2: v1");
+  check(chooseFormat(new_, s, 0) == SendAs::V2_NATIVE && chooseFormat(new_, s, 1) == SendAs::V2_IN_V1, "route fully ready: native first, then inside v1, even in a dormant area");
+  check(chooseFormat(new_, refused, 0) == SendAs::V2_IN_V1, "own owner says no: never native");
+  check(chooseFormat({CARRIER_ONLY, true, true, true}, on, 0) == SendAs::V2_IN_V1, "contact reads v2 only inside v1: inside v1");
+  check(chooseFormat(behind_old, on, 0) == SendAs::V2_IN_V1, "an old repeater on the route: inside v1");
+  check(chooseFormat(stranger, s, 0) == SendAs::V2_IN_V1 && chooseFormat(stranger, on, 0) == SendAs::V2_NATIVE, "no route yet: decided by the area");
+  check(chooseFormat({0, true, true, true}, on, 0) != SendAs::V1, "contact has used v2 before: never back to v1");
 }
 
 int main(int argc, char** argv) {

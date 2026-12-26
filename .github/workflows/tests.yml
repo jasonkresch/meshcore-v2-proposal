@@ -20,5 +20,5 @@ jobs:
         run: |
           git clone --quiet https://github.com/meshcore-dev/MeshCore.git "$RUNNER_TEMP/MeshCore"
           tests/run.sh "$RUNNER_TEMP/MeshCore"
-      - name: Simulator runs
-        run: make -C simulator CFLAGS="-O2 -Wall" && simulator/meshsim hours=0.2 mode=1 seed=1 | python3 -m json.tool > /dev/null
+      - name: Simulators run
+        run: make -C simulator CFLAGS="-O2 -Wall" && simulator/meshsim hours=0.2 mode=1 seed=1 | python3 -m json.tool > /dev/null && simulator/switching > /dev/null

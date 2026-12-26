@@ -1,9 +1,11 @@
 CFLAGS ?= -O3 -march=native -Wall
 
-meshsim: meshsim.c
+all: meshsim switching
+
+%: %.c
 	$(CC) $(CFLAGS) $< -o $@ -lm
 
 clean:
-	rm -f meshsim
+	rm -f meshsim switching
 
-.PHONY: clean
+.PHONY: all clean

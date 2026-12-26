@@ -18,7 +18,7 @@ class Sealing(unittest.TestCase):
             self.assertEqual(m.s2v(KEYS.mac, associated, text), standard[:16])
 
     def test_every_changed_bit_is_noticed(self):
-        sealed = m.seal(KEYS, m.MESSAGE, BOB[:2], ALICE[:2], 5, b"\x00meet at the bridge")
+        sealed = m.seal(KEYS, m.MESSAGE, BOB[:2], ALICE[:2], 5, m.first_byte(m.TEXT) + b"meet at the bridge")
         for i in range(len(sealed) * 8):
             bad = bytearray(sealed)
             bad[i // 8] ^= 1 << i % 8
@@ -43,6 +43,13 @@ class Sealing(unittest.TestCase):
         self.assertEqual(a, b)
         keystream_a, keystream_c = m._xor(a[8:-8], b"\x00same text"), m._xor(c[8:-8], b"\x00same tex!")
         self.assertNotEqual(keystream_a, keystream_c)
+
+    def test_a_repeat_looks_like_a_new_packet(self):
+        first = m.seal(KEYS, m.MESSAGE, BOB[:2], ALICE[:2], 5, m.first_byte(m.TEXT) + b"hello")
+        again = m.seal(KEYS, m.MESSAGE, BOB[:2], ALICE[:2], 6, m.first_byte(m.TEXT, back=1) + b"hello")
+        self.assertNotEqual(first[-8:], again[-8:])               # the bytes by which repeaters recognise a packet
+        counter, text = m.open_sealed(KEYS, m.MESSAGE, again)
+        self.assertEqual((counter - (text[0] >> 4), text[0] & 15, text[1:]), (5, m.TEXT, b"hello"))
 
     def test_overhead(self):
         self.assertEqual(len(m.seal(KEYS, m.MESSAGE, BOB[:2], ALICE[:2], 1, b"\x00" + b"x" * 30)), 30 + 17)

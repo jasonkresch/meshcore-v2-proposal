@@ -19,6 +19,19 @@ RECEIPT_TAG_SIZE = 4
 V1_GROUP_DATA = 0x06
 CARRIER_MARKER = 0xF2                      # proposed; to be agreed
 
+# low half of the first plaintext byte: what follows it
+TEXT, TIMED_TEXT, REQUEST, RESPONSE, ROUTES, SIGNED_TEXT = range(6)
+
+
+def first_byte(content: int, back: int = 0) -> bytes:
+    """back is 0 for a first attempt. For a repeat, it says how many counters ago the first attempt was made.
+
+    Every attempt needs a new counter: repeaters recognise a packet by its tag, and would drop one that is sealed again under
+    the same counter, because it is byte for byte the same.
+    """
+    assert 0 <= back <= 15
+    return bytes([back << 4 | content])
+
 
 # ---- keys ------------------------------------------------------------------------------------------
 

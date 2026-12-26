@@ -1,118 +1,122 @@
 # MeshCore: a path to version 2
 
-A proposal, with working material, for making [MeshCore](https://github.com/meshcore-dev/MeshCore) more reliable now and more secure later, **without a day on which everybody has to upgrade**.
+[MeshCore](https://github.com/meshcore-dev/MeshCore) runs on repeaters that sit on rooftops and hilltops, and on radios in people's pockets. Nobody can update all of those on the same day, so any improvement has to work alongside the old firmware for months or years.
 
-> **Status: draft for discussion.** This is an independent community proposal, not a MeshCore project. Everything here comes from reading the firmware source and from simulation. **Nothing has been tested on radios**, and the cryptography has not been reviewed. The analysis, documents and code were produced with an AI model (Claude, by Anthropic).
+This repository proposes a way to do that. It starts with fixes that work on today's network, then prepares for a more secure version 2, and finally lets each area switch over once enough of its repeaters are ready.
 
-Start with the [12-page proposal (PDF)](proposal/MeshCore-v2-migration-proposal.pdf), or read on for the short version.
+> **This is a draft for discussion.** It is a community proposal, not a MeshCore project. It rests on reading the firmware source and on simulation. **None of it has been tried on radios**, and no cryptographer has reviewed the version 2 design. The analysis, code and text were produced with an AI model, Claude, by Anthropic.
 
-## Why
+The [proposal (PDF, 13 pages)](proposal/MeshCore-v2-migration-proposal.pdf) makes the whole case. This page is the short version.
 
-MeshCore's core idea is sound: flood once, learn a route, then use it. The problems are in the details.
+## What goes wrong today
 
-- **Delivery.** One lost hop loses the message. Every repeater repeats every flood. Waiting times ignore how busy the channel is. The first route to arrive is kept, even if it is fragile.
-- **Security.** Weak encryption with a 2-byte check, receipts that can confirm a guess about a message's text, and little protection against replays.
-- **Upgrading.** Repeaters throw away packets of a newer version, which makes every other protocol fix hard to roll out.
+MeshCore floods the first message to somebody, learns the route it took, and sends later messages along that route. For slow radios that share one channel, that's a sound design. It gets into trouble when conditions are less than ideal.
 
-Most delivery problems can be fixed without changing a single packet. The security problems need a new format, but today's repeaters can already carry it.
+If a single hop on the route fails, the message is lost and no repeater notices. Every repeater that hears a flood repeats it, even if ten neighbours already have. The random wait before relaying is the same whether there are two repeaters in range or thirty, and whether the channel is quiet or jammed. And the first route that arrives is the one that gets used, however weak its links are.
+
+Then there is security. Messages are encrypted with AES in ECB mode and carry a 2-byte integrity check. There is little protection against replayed packets, and a delivery receipt can confirm a guess about what a message said. Much of this has been discussed in public, starting with [#259](https://github.com/meshcore-dev/MeshCore/issues/259).
+
+The delivery problems can mostly be fixed without changing a single packet. The security problems need a new packet format, and that runs into one more obstacle: repeaters throw away any packet with a version number they don't know. Fortunately, today's repeaters will carry a version 2 message without noticing, if it travels inside a version 1 packet.
 
 ## What it could bring
 
 ![Share of direct messages confirmed within 30 seconds, for today's firmware, stage 1 and version 2](docs/figures/confirmed-in-30s.png)
 
-On a busy simulated network of 80 repeaters:
+These are the results for a busy simulated network of 80 repeaters:
 
 <!-- table: main -->
 |  | Sparse: today | Stage 1 | Version 2 | Dense: today | Stage 1 | Version 2 |
 |---|---:|---:|---:|---:|---:|---:|
 | Never confirmed to the sender | 19% | 0.4% | 0.2% | 18% | 0% | 0% |
-| Confirmed within 30 s | 55% | 65% | 80% | 63% | 94% | 97% |
-| People reached by a group message | 80% | 90% | 91% | 80% | 93% | 94% |
-| Airtime of all nodes, against today | 100% | 65% | 62% | 100% | 24% | 22% |
+| Confirmed within 30 s | 55% | 63% | 78% | 63% | 94% | 96% |
+| People reached by a group message | 80% | 90% | 90% | 80% | 93% | 94% |
+| Airtime of all nodes, against today | 100% | 65% | 63% | 100% | 25% | 23% |
 <!-- end -->
 
-Under the stricter retry rules that MeshCore documented in December 2026, today's firmware leaves more messages unconfirmed (27% in the sparse network, against 2.4% for stage 1), and the order stays the same.
+MeshCore tightened its retry rules in December 2026. Under those, today's firmware leaves more messages unconfirmed, 27% in the sparse network against 1.6% for stage 1, and the ranking stays the same.
 
-Most of the gain in reliability and airtime comes from stage 1. Version 2 adds security, and recovers faster when repeaters vanish or people move. Expect less in the field than in a model. [How this was simulated](simulator/README.md).
+Stage 1 accounts for most of the gain in reliability and airtime, so there is no reason to wait for version 2 before starting on it. Version 2 adds the security, and it recovers faster when a repeater disappears or somebody moves. Real networks are messier than a model, so expect smaller gains in the field. The [simulator's README](simulator/README.md) lists what the model covers and what it leaves out.
 
 ## The upgrade path
 
 | | Stage 1: compatible fixes | Stage 2: version 2, switched off | Stage 3: version 2, area by area |
 |---|---|---|---|
-| **What ships** | Hop retries, neighbour map, fewer needless relays, better timers | Reading version 2, relaying unknown versions, capability bits in adverts | Nothing new. Areas switch on by themselves |
-| **Works with old nodes** | Yes, from the first upgrade | Yes | Yes. Version 1 is still relayed |
-| **Repeater owners** | Update when convenient. Each upgraded repeater helps | Update, and choose whether the repeater may take part in stage 3 | Nothing to do. Can opt out at any time |
-| **People with a radio** | Fewer lost messages. Nothing to learn | Private messages become secure once both people have updated | Faster recovery after changes |
-| **Security** | Small improvements | Strong for private messages, and for groups where everybody has updated | The same |
-| **Next stage when** | Field tests with old repeaters in the mix show a gain | The cryptography is reviewed, and two independent implementations agree | Each area meets its own threshold |
-| **Details** | [docs/stage-1.md](docs/stage-1.md) | [docs/stage-2.md](docs/stage-2.md) | [docs/v2-spec.md](docs/v2-spec.md) |
+| What ships | Hop retries, neighbour maps, fewer needless relays, better timers | Reading version 2, passing on unknown versions, capability bits in adverts | Nothing new. Areas switch on by themselves |
+| Works with old nodes | Yes, from the first upgrade | Yes | Yes. Version 1 is still relayed |
+| If you run a repeater | Update when it suits you. Each one helps | Update, and decide whether your repeater may take part in stage 3 | Nothing to do. You can opt out at any time |
+| If you carry a radio | Fewer lost messages, nothing to learn | Private messages become secure once both of you have updated | Faster recovery after changes |
+| Move on when | Field tests with old repeaters in the mix show a gain | The cryptography has been reviewed, and two independent implementations agree | Each area meets its own threshold |
+| Details | [docs/stage-1.md](docs/stage-1.md) | [docs/stage-2.md](docs/stage-2.md) | [docs/v2-spec.md](docs/v2-spec.md) |
 
-### One private message, at each stage
+### Following one message through the stages
 
-Ann writes to Ben. Three repeaters are between them, and the second one is out of order.
+Ann writes to Ben. There are three repeaters between them, and the middle one has just lost power.
 
-| | What happens |
-|---|---|
-| **Today** | The message stops at the first repeater, and nobody notices. Ann's radio waits, tries the same route up to three more times, then floods the whole network. |
-| **Stage 1** | The first repeater hears no echo and sends again, twice. Its neighbour map shows another repeater that reaches the third one, so it sends the message that way. The packet is ordinary version 1, and all three can be a mix of old and new. |
-| **Stage 2** | The same, but the text is sealed with version 2 inside a version 1 packet. Old repeaters pass it on unread. Ben's receipt proves that he got it, and tells listeners nothing. |
-| **Stage 3** | The message travels as native version 2. Ben's radio reports the detour back, so both sides use the working route next time. If a native message is lost, the radio repeats it inside version 1. |
+**Today**, the first repeater sends the message on and forgets about it. Nobody hears it. Ann's radio waits, tries the same dead route up to three more times, and then floods the whole network.
 
-### How an area switches on
+**In stage 1**, the first repeater notices that it never heard the message being passed on. It tries twice more, then looks at its neighbour map, finds another repeater that can reach the third one, and sends the message that way. The packet is still plain version 1. The third repeater, and Ben's radio, can be running old firmware.
+
+**In stage 2**, the same thing happens, but Ann and Ben have both updated. The text is now sealed with version 2 inside a version 1 packet, which old repeaters pass on without looking inside. Ben's receipt proves that he got the message and tells an eavesdropper nothing.
+
+**In stage 3**, the message travels as a version 2 packet from the start. Ben's radio also reports the detour back, so both sides use the working route next time. If the packet gets lost anyway, Ann's radio sends the message again inside version 1.
+
+### How an area switches over
 
 ```mermaid
 stateDiagram-v2
     direction LR
     Dormant --> Trial: 60% of repeaters ready for 7 days
-    Trial --> On: test packets arrive 95% as often for 7 days
-    On --> Trial: below 85%
+    Trial --> On: version 2 adverts arrive 90% as often as version 1
+    On --> Trial: below 75% for 7 days
     Trial --> Dormant: below 50% ready
     On --> Dormant: below 50% ready
 ```
 
-Every node decides for its own area, from what it hears. There is no server, vote or common date. Only repeaters that really relay traffic are counted, and the trial measures whether version 2 gets through before anything depends on it. The [rules](docs/stage-2.md#the-threshold-for-an-area) and [sample code](reference/cpp/mcv2_activation.h) are here.
+Every node decides for itself, based on what it hears. There's no server, no vote and no agreed date. Repeaters only count if they are seen relaying real traffic, and before anything relies on version 2, a trial measures whether it actually gets through. In a small area, where a node hears fewer than about 15 repeaters, there is too little evidence to go by. Those areas mostly stay in the trial, and version 2 messages keep travelling inside version 1 packets, at a cost of one byte each. The [rules](docs/stage-2.md#when-an-area-switches-over) and the [model behind them](simulator/switching.c) are here.
 
 Version 1 is never switched off automatically.
 
-## What is in this repository
+## What's in this repository
 
 | Folder | Contents | State |
 |---|---|---|
-| [`proposal/`](proposal) | The proposal as a PDF, for sharing | Draft 2 |
-| [`docs/`](docs) | What each stage changes, in enough detail to implement it, and the version 2 specification | Draft |
-| [`patches/`](patches) | Five small patches for MeshCore's `dev` branch | Core parts tested on a PC. Not built for a board or run on a radio |
-| [`reference/`](reference) | Version 2 in Python and C++, test vectors, and sample code for counters, neighbour maps and switching on | Tested on a PC. Not reviewed |
-| [`tests/`](tests) | Checks that run MeshCore's real packet code, including six old releases | Passing |
-| [`simulator/`](simulator) | The model, all experiments, raw results and charts | Not checked against a real mesh |
+| [`proposal/`](proposal) | The full proposal as a PDF for sharing, and its source | Draft 3 |
+| [`docs/`](docs) | A guide to stages 1 and 2, and the version 2 specification | Draft |
+| [`patches/`](patches) | Five small patches for MeshCore's `dev` branch | Core parts tested on a PC. Not yet built for a board |
+| [`reference/`](reference) | Version 2 in Python and C++, with test vectors, plus counters, neighbour maps and the switch-over rules | Tested on a PC. Not reviewed |
+| [`tests/`](tests) | Tests that run MeshCore's own packet code, including six old releases | Passing |
+| [`simulator/`](simulator) | The network model, every experiment, and the raw results | Not yet compared with a real mesh |
 
-Run the checks:
+To run the checks yourself:
 
 ```
 git clone https://github.com/meshcore-dev/MeshCore.git
-tests/run.sh MeshCore                                   # old firmware and patches
+tests/run.sh MeshCore                                   # old firmware, and the patches
 make -C reference/cpp test                              # C++ sample code
 (cd reference/python && python3 -m unittest)            # Python sample code; needs: pip install cryptography
 make -C simulator && simulator/meshsim mode=1 seed=1    # one simulated network
 ```
 
-## How to help
+## How you can help
 
-- **Repeater owners:** how many repeaters does yours hear, and how busy is the channel? Real values would replace the model's guesses.
-- **Testers:** try hop retries ([#2670](https://github.com/meshcore-dev/MeshCore/pull/2670)) and patches 0001 and 0002 on a small test network that includes old repeaters. Use a frequency the local mesh does not use.
-- **Developers:** look for packets that old firmware treats differently than claimed, and for ways to trick the switch-on rules.
-- **Cryptographers:** please review [sections 3 to 6 of the specification](docs/v2-spec.md#3-keys).
-- **MeshCore maintainers:** three small reservations would keep the path open, even if the rest changes: the [capability bits](docs/stage-2.md#capability-field), the [carrier marker](docs/v2-spec.md#8-inside-a-version-1-packet), and the [rules for every later version](docs/v2-spec.md#1-rules-for-every-version-after-1).
+- If you run a repeater, tell us how many others it hears and how busy the channel is. Real numbers would replace the model's guesses.
+- If you have a few spare radios, try the hop retries in [#2670](https://github.com/meshcore-dev/MeshCore/pull/2670), or patches 0001 and 0002, with some old firmware in the mix. Please use a frequency your local mesh doesn't.
+- If you write firmware, look for packets that old releases treat differently from what the tests here say, and for ways to trick the switch-over rules.
+- If you know cryptography, [sections 3 to 6 of the specification](docs/v2-spec.md#3-keys) need a critical reader.
+- If you maintain MeshCore, three small reservations would keep this path open even if everything else changes: the [capability bits](docs/stage-2.md#capability-bits), the [carrier marker](docs/v2-spec.md#8-inside-a-version-1-packet), and the [rules for later versions](docs/v2-spec.md#1-rules-for-every-version-after-1).
 
-Please do not open pull requests on MeshCore straight from here. The project asks for an issue first, small changes, and a person who has read and tried the code. See [patches/README.md](patches/README.md#before-opening-a-pull-request).
+Please don't open pull requests on MeshCore straight from this repository. The project asks for an issue first, for small changes, and for somebody who has read the code and tried it. [patches/README.md](patches/README.md#before-you-open-a-pull-request) has the details.
 
-Found a security problem in MeshCore itself? Please [report it privately](SECURITY.md).
+If you've found a security problem in MeshCore itself, please [report it privately](SECURITY.md).
 
-## Earlier work this builds on
+## Where this comes from
 
-- Security discussion in [#259](https://github.com/meshcore-dev/MeshCore/issues/259), and version 2 drafts in [#1450](https://github.com/meshcore-dev/MeshCore/pull/1450) and [#1677](https://github.com/meshcore-dev/MeshCore/pull/1677)
-- Hop retries in [#1342](https://github.com/meshcore-dev/MeshCore/issues/1342), [#2670](https://github.com/meshcore-dev/MeshCore/pull/2670) and [#2980](https://github.com/meshcore-dev/MeshCore/pull/2980), and cancelling relays in [#4178](https://github.com/meshcore-dev/MeshCore/issues/4178)
+It began with [@jasonkresch](https://github.com/jasonkresch) asking about MeshCore's use of ECB mode, its 2-byte integrity check and its back-off on busy channels. Later questions led to the idea of shipping version 2 switched off until enough repeaters support it, and to the neighbour maps.
+
+It builds on work by others:
+
+- the security discussion in [#259](https://github.com/meshcore-dev/MeshCore/issues/259), and the version 2 drafts in [#1450](https://github.com/meshcore-dev/MeshCore/pull/1450) and [#1677](https://github.com/meshcore-dev/MeshCore/pull/1677)
+- hop retries in [#1342](https://github.com/meshcore-dev/MeshCore/issues/1342), [#2670](https://github.com/meshcore-dev/MeshCore/pull/2670) and [#2980](https://github.com/meshcore-dev/MeshCore/pull/2980), and relay cancelling in [#4178](https://github.com/meshcore-dev/MeshCore/issues/4178)
 - [UMSH](https://umsh.dev/docs/protocol/meshcore-comparison.html), a separate protocol that began as a "MeshCore 2.0" idea
 
-## Licence
-
-[MIT](LICENSE), the same as MeshCore.
+The licence is [MIT](LICENSE), the same as MeshCore's.

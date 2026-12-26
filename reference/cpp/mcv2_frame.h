@@ -1,7 +1,10 @@
 // MeshCore version 2: keys, sealing, receipts and the version 1 carrier. See docs/v2-spec.md.
 //
 // DRAFT. Not reviewed by a cryptographer. For study, not for protecting real messages.
-// Uses the AES128 and SHA256 classes of the Crypto library that MeshCore already links. No heap, about 400 bytes of stack.
+// Uses the AES128 and SHA256 classes of the Crypto library that MeshCore already links. Allocates nothing on the heap.
+//
+// Sending:    messageKeys() once per contact and direction, then seal(), then a native frame or wrapCarrier().
+// Receiving:  unwrapCarrier() if it came inside version 1, then open(), then ReplayWindow in mcv2_replay.h, then receipt().
 #pragma once
 #include <AES.h>
 #include <SHA256.h>
@@ -21,6 +24,17 @@ const int OVERHEAD = HEAD_SIZE + TAG_SIZE;
 const int RECEIPT_SIZE = 8;
 const int MAX_TEXT = 160;                  // plaintext, including its first type byte
 
+// Low half of the first plaintext byte: what follows it
+enum Content : uint8_t { TEXT = 0, TIMED_TEXT = 1, REQUEST = 2, RESPONSE = 3, ROUTES = 4, SIGNED_TEXT = 5 };
+
+// The first plaintext byte. 'back' is 0 for a first attempt; for a repeat, how many counters ago the first attempt was made.
+//
+// Every attempt needs a new counter. Repeaters recognise a packet by its tag, so one sealed again under the same counter would
+// be byte for byte the same, and every repeater that saw the first would drop it.
+inline uint8_t firstByte(Content content, uint8_t back = 0) { return back << 4 | content; }
+inline Content contentOf(uint8_t first_byte) { return (Content)(first_byte & 0x0F); }
+inline uint8_t attemptsBack(uint8_t first_byte) { return first_byte >> 4; }
+
 struct Keys {
   uint8_t mac[16];      // integrity tag
   uint8_t enc[16];      // encryption
@@ -29,6 +43,7 @@ struct Keys {
 
 namespace detail {
 
+// HKDF-SHA256 (RFC 5869), written out for exactly 48 bytes of output
 inline void hkdf(Keys& out, const uint8_t salt[32], const uint8_t* secret, size_t secret_len, const uint8_t* info, size_t info_len) {
   uint8_t prk[32], t1[32], n = 1;
   SHA256 sha;
@@ -51,6 +66,7 @@ inline void hkdf(Keys& out, const uint8_t salt[32], const uint8_t* secret, size_
   sha.finalizeHMAC(prk, 32, out.third, 16);
 }
 
+// Multiplication by x in GF(2^128), as CMAC and S2V need it
 inline void doubleBlock(uint8_t b[16]) {
   uint8_t carry = b[0] >> 7;
   for (int i = 0; i < 15; i++) b[i] = b[i] << 1 | b[i + 1] >> 7;
@@ -59,7 +75,8 @@ inline void doubleBlock(uint8_t b[16]) {
 
 inline void xorInto(uint8_t* dest, const uint8_t* src, size_t len) { while (len--) *dest++ ^= *src++; }
 
-// AES-CMAC of 'data', with 'tail_mask' XORed into its last 16 bytes when given (len must then be 16 or more)
+// AES-CMAC (RFC 4493) of 'data', with 'tail_mask' XORed into its last 16 bytes when given (len must then be 16 or more).
+// S2V needs that XOR, and doing it here saves a second copy of the message.
 inline void cmac(const AES128& aes, uint8_t out[16], const uint8_t* data, size_t len, const uint8_t* tail_mask = NULL) {
   uint8_t subkey[16] = {0}, last[16] = {0};
   AES128& cipher = const_cast<AES128&>(aes);    // the Crypto library's encryptBlock() is not const
@@ -107,6 +124,8 @@ inline void ctr(const uint8_t key[16], const uint8_t tag[TAG_SIZE], const uint8_
   AES128 aes;
   aes.setKey(key, 16);
   uint8_t start[16], stream[16];
+  // The tag alone nearly always differs between messages. Counter and sender make sure of it, because 8 bytes are too few to
+  // rule out a chance match over the life of a busy channel.
   memcpy(start, tag, TAG_SIZE);
   memcpy(&start[8], &head[4], 4);     // counter
   memcpy(&start[12], &head[2], 2);    // from
@@ -168,7 +187,8 @@ inline int seal(const Keys& keys, Kind kind, const uint8_t to[2], const uint8_t 
   return len + OVERHEAD;
 }
 
-// Returns the length of the text, or 0 if the frame was forged, damaged or meant for other keys.
+// Returns the length of the text, or 0 if the frame was forged, damaged or meant for other keys. 'text' needs room for MAX_TEXT
+// bytes. SIV has to decrypt before it can check, so nothing may look at 'text' unless this returns more than 0.
 inline int open(const Keys& keys, Kind kind, const uint8_t* sealed, size_t sealed_len, uint32_t& counter, uint8_t* text) {
   if (sealed_len <= (size_t)OVERHEAD || sealed_len > (size_t)(OVERHEAD + MAX_TEXT)) return 0;
   size_t len = sealed_len - OVERHEAD;
@@ -185,7 +205,8 @@ inline int open(const Keys& keys, Kind kind, const uint8_t* sealed, size_t seale
   return len;
 }
 
-// 'keys' are those the message was sent with, so sender and recipient can both compute this.
+// 'keys' are those the message was sent with, so sender and recipient can both compute this. The sender keeps the counters of
+// all its attempts at a message, and takes a receipt for any of them.
 inline void receipt(const Keys& keys, uint32_t counter, uint8_t dest[RECEIPT_SIZE]) {
   AES128 aes;
   aes.setKey(keys.third, 16);

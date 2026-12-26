@@ -18,7 +18,7 @@ SEEDS_FROM = 101                         # settings were tuned on other seeds
 SPARSE, DENSE = 8, 25                    # neighbours per repeater
 TODAY, STAGE1, V2 = 0, 1, 2
 
-# Stage 1 with everything switched off, to add one part at a time
+# Stage 1 with everything switched off, which behaves like today's firmware. PARTS then adds one thing at a time.
 OFF = dict(cancel=0, scale_wait=0, sense=0, direct_first=0, thin=0, group_max_age=1e9, hop_retry=0, detour=0, map_routes=0,
            strong_first=0, timers=0, load_timers=0)
 PARTS = {
@@ -28,8 +28,10 @@ PARTS = {
     "flow": dict(sense=1, cancel=1, scale_wait=1, direct_first=1, thin=1, group_max_age=6),
     "flowtimer": dict(sense=1, cancel=1, scale_wait=1, direct_first=1, thin=1, group_max_age=6, timers=1, load_timers=1),
 }
+# What if the model is wrong about something? Each of these changes one assumption for all three kinds of firmware.
 ASSUMPTIONS = {
     "fade0": dict(slow_fade=0), "fade6": dict(slow_fade=6), "sir1": dict(capture=1), "sir6": dict(capture=6), "noise4": dict(noise_spread=4),
+    "loud": dict(strong_share=.25, strong_gain=8),
     "cad50": dict(sense_prob=.5), "sf7": dict(sf=7), "cr8": dict(cr=8), "nr160": dict(repeaters=140), "tmo2": dict(timer_scale=2),
 }
 # Patches 0001 and 0002 as written: no channel sensing (that is `set cad on`), and today's busy-channel rules
@@ -65,6 +67,7 @@ def experiments():
 
 
 def key(options):
+    """The options as the simulator reads them, always in the same order. Also identifies a run in results/raw.jsonl.gz."""
     return " ".join(f"{k}={float(v):g}" for k, v in sorted(options.items()))
 
 

@@ -1,4 +1,6 @@
 // What does an existing repeater do with packets it has never seen before?
+//
+// The upgrade path rests on the answers. If any of these fail for a release that is still in use, stage 2 needs another carrier.
 #include "fake_node.h"
 #include "carrier_frame.inc"   // a real v2 message in a v1 carrier, from reference/python
 
@@ -26,6 +28,17 @@ int main() {
     r.hear(frame(0, PAYLOAD_TYPE_ADVERT, FLOOD, 0, {}, body));
     check(r.advert_ok && r.advert_name == "Hilltop North" && r.advert_feature1 == 0x0032, "advert with capability bits: read correctly");
     check(r.forwarded() > 0, "advert with capability bits: forwarded");
+  }
+  {
+    // stage 1 neighbour map: version 1's control type, with a sub-type that nobody uses yet
+    FakeRepeater r;
+    Bytes map = junk(8 + 4*24 + 64);
+    map[0] = 0xA0;
+    r.hear(frame(0, 0x0B, ROUTED, 0, {}, map));
+    r.wait(5000);
+    check(r.forwarded() == 0, "neighbour map: ignored, and not passed on");
+    r.hear(frame(0, TEXT, FLOOD, 0, {}, junk(36)));
+    check(r.forwarded() == 1, "and the next packet is handled as usual");
   }
   {
     // a hop retry, or a detour around a repeater that did not answer, changes only the route

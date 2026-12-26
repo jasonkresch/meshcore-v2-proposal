@@ -61,20 +61,22 @@ index dadef878..f14f7494 100644
  
    virtual void logRx(Packet* packet, int len, float score) { }   // hooks for custom logging
 diff --git a/src/Mesh.cpp b/src/Mesh.cpp
-index 7af1d965..7f77e37f 100644
+index 7af1d965..9f05cd8c 100644
 --- a/src/Mesh.cpp
 +++ b/src/Mesh.cpp
-@@ -38,7 +38,23 @@ int Mesh::searchChannelsByHash(const uint8_t* hash, GroupChannel channels[], int
+@@ -38,7 +38,25 @@ int Mesh::searchChannelsByHash(const uint8_t* hash, GroupChannel channels[], int
    return 0;  // not found
  }
  
 +DispatcherAction Mesh::relayNewerVersion(Packet* pkt) {
-+  // uses only the route, which keeps the same layout in every version
++  // Uses only the route, which keeps the same layout in every version.  Repeats are recognised by the last 8 bytes, see
++  // Packet::getIdBytes(): a node that does know the version may have updated what comes before them.
 +  if (pkt->isRouteFlood()) {
 +    if (filterRecvFloodPacket(pkt) || _tables->wasSeen(pkt)) return ACTION_RELEASE;
 +    _tables->markSeen(pkt);
 +    return routeRecvPacket(pkt);
 +  }
++  // no hops left: meant for whoever hears it, so not ours to pass on
 +  if (pkt->getPathHashCount() == 0 || !self_id.isHashMatch(pkt->path, pkt->getPathHashSize())
 +    || !allowPacketForward(pkt) || _tables->wasSeen(pkt)) return ACTION_RELEASE;
 +  _tables->markSeen(pkt);
@@ -101,11 +103,15 @@ index 22bb5c6d..b861af9f 100644
    /**
     * \brief    Called _before_ the packet is dispatched to the on..Recv() methods.
 diff --git a/src/Packet.cpp b/src/Packet.cpp
-index aad3e2f4..334d74d1 100644
+index aad3e2f4..2b9ffd85 100644
 --- a/src/Packet.cpp
 +++ b/src/Packet.cpp
-@@ -45,7 +45,9 @@ void Packet::calculatePacketHash(uint8_t* hash) const {
-   if (t == PAYLOAD_TYPE_TRACE) {
+@@ -42,10 +42,12 @@ void Packet::calculatePacketHash(uint8_t* hash) const {
+   SHA256 sha;
+   uint8_t t = getPayloadType();
+   sha.update(&t, 1);
+-  if (t == PAYLOAD_TYPE_TRACE) {
++  if (t == PAYLOAD_TYPE_TRACE && getPayloadVer() == PAYLOAD_VER_1) {   // a newer version may use this type number for something else
      sha.update(&path_len, sizeof(path_len));   // CAVEAT: TRACE packets can revisit same node on return path
    }
 -  sha.update(payload, payload_len);

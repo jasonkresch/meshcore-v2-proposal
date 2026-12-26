@@ -1,4 +1,7 @@
 // A MeshCore repeater with a fake radio and clock, built from the real firmware sources.
+//
+// Only the edges are fake. Parsing, duplicate checks, routing and the send queue are MeshCore's own code, so a test that passes
+// here says something about real repeaters. It says nothing about timing on the air, or about the board support code.
 #pragma once
 #include <Arduino.h>
 #include <Mesh.h>
@@ -95,9 +98,11 @@ struct FakeRepeater : Parts, mesh::Mesh {
   bool isRelayingNewerVersions() const override { return relay_newer; }
 #endif
 
+  // Hands the repeater one received packet. Relays wait in its queue until the clock moves on, see wait().
   void hear(const Bytes& raw) { Parts::radio.incoming = raw; loop(); }
   void wait(unsigned long ms) { Parts::millis.now += ms; loop(); loop(); }
   int waiting() { return Parts::pool.QUEUE_LENGTH; }
+  // Packets it has decided to pass on, sent or not
   int forwarded() { return waiting() + Parts::radio.sent.size(); }
 };
 
