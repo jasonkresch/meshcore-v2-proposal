@@ -26,7 +26,11 @@ Firmware with all five patches also builds for the Heltec V3 and the RAK4631, bo
 
 That firmware has not been run yet. The few lines in `examples/simple_repeater` that switch the changes on are not covered by the tests on a PC, so they have only been compiled and read.
 
-There are two known gaps. Patch 0003 has no limit on the airtime that unknown versions may use. And if 0001 and 0003 are used together, floods of a newer version are passed on but not cancelled when enough neighbours have relayed them.
+There are three known gaps:
+
+- Patch 0001 needs the repeater's neighbour list. Six Ikoka repeater builds don't define `MAX_NEIGHBOURS`, and there it does nothing.
+- Patch 0003 has no limit on the airtime that unknown versions may use.
+- If 0001 and 0003 are used together, floods of a newer version are passed on, but not cancelled when enough neighbours have relayed them.
 
 ## Effect in the simulator
 

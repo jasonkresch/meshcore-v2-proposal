@@ -25,11 +25,11 @@ jobs:
         env:
           PLATFORMIO_BUILD_FLAGS: -D ADAPTIVE_RELAY -D RELAY_NEWER_VERSIONS -D ADV_CAPABILITIES=0x0011
         run: pio run -e ${{ matrix.env }}
-      # These functions exist only if the build options above took effect
+      # MyMesh has these functions only if the build options above took effect. They are virtual, so the linker keeps them.
       - name: The patched code is in the firmware
         if: endsWith(matrix.env, '_repeater')
         working-directory: MeshCore
         run: |
-          for name in countRecentNeighbours _ZNK6MyMesh21isThinningGroupFloodsEv _ZNK6MyMesh23isRelayingNewerVersionsEv; do
+          for name in _ZNK6MyMesh20getRelayCancelCopiesEv _ZNK6MyMesh21isThinningGroupFloodsEv _ZNK6MyMesh23isRelayingNewerVersionsEv; do
             grep -aq "$name" .pio/build/${{ matrix.env }}/firmware.elf && echo "found $name" || { echo "missing $name"; exit 1; }
           done
