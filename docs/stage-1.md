@@ -52,7 +52,7 @@ While a flood waits in the send queue, count the further copies that arrive. Onc
 
 A node with only a few neighbours may be somebody's only link, so it always relays. [Patch 0001](../patches) does this, and [#4178](https://github.com/meshcore-dev/MeshCore/issues/4178) asks for the same thing.
 
-Used by itself, this rule has a serious gap, which the next section closes.
+Used by itself, this rule has two serious gaps. The next section closes the first one. The second is that small repeaters around a hub may hear nobody else. The [revised design](real-networks.md#the-revised-design) therefore replaces this table.
 
 ## People who hear only one repeater
 

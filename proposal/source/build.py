@@ -90,6 +90,26 @@ def assumptions_table():
     return html
 
 
+def hubs(network, kind):
+    return ROWS["hubs", f"hubs, {network}/{kind}"]
+
+
+def cover_table():
+    html = ""
+    for name, value in (("People reached by a group message", lambda x, t: percent(x["group_reach"])), ("Private messages confirmed within 30 s", lambda x, t: percent(x["confirmed_in_30s"])),
+                        ("Private messages never confirmed", lambda x, t: percent(x["never_confirmed"])), ("Airtime of all nodes", lambda x, t: percent(x["airtime_per_hour_s"] / t["airtime_per_hour_s"]))):
+        html += f"<tr><td>{name}</td>" + "".join(cells(value(hubs(n, k), hubs(n, "today")) for k in ("today", "revised")) for n in ("quiet", "medium", "busy")) + "</tr>"
+    return html
+
+
+def hubs_table():
+    html = ""
+    for name, field, form in (("People reached by a group message", "group_reach", percent), ("People who lose more than 5 points", "lose_over_5_points", percent),
+                              ("Confirmed within 30 s", "confirmed_in_30s", percent), ("Never confirmed", "never_confirmed", percent), ("Group message takes", "group_delay_s", lambda v: f"{v:.1f} s")):
+        html += f"<tr><td>{name}</td>" + "".join(cells("–" if k == "today" and field.startswith("lose") else form(hubs(n, k)[field]) for k in ("today", "prototype", "revised")) for n in ("quiet", "busy")) + "</tr>"
+    return html
+
+
 def homes_table():
     html = ""
     for key, name in (("today", "Today’s firmware"), ("nothing special", "Cancelling without regard for them"), ("relays all", "Full relay if somebody depends on it"),
@@ -154,7 +174,7 @@ def main():
     page_file = HERE / "filled.html"
     page_file.write_text(html)
     footer = ('<div style="font-family:Liberation Sans,Arial;font-size:8px;color:#777;width:100%;padding:0 .85in;display:flex;justify-content:space-between">'
-              "<span>MeshCore: a path to version 2 · Draft 5 · Independent community proposal</span>"
+              "<span>MeshCore: a path to version 2 · Draft 6 · Independent community proposal</span>"
               '<span><span class="pageNumber"></span> / <span class="totalPages"></span></span></div>')
     from playwright.sync_api import sync_playwright
     chrome = os.environ.get("CHROME") or shutil.which("google-chrome") or shutil.which("chromium")

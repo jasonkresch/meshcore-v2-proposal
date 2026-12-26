@@ -90,6 +90,22 @@ def prototype(t):
     return grid(["Busy network", "Confirmed in 30 s, sparse", "Dense", "Never confirmed, sparse", "Dense", "Airtime, sparse", "Dense"], rows)
 
 
+HUBS_NAMES = {"hubs, quiet": "Hubs, quiet (0.5 group messages a minute)", "hubs, medium": "Hubs, medium (2)", "hubs, busy": "Hubs, busy (5)",
+              "hubs, homes": "Hubs, 15% of people below their own repeater", "hubs, bursts": "Hubs, people answering in bursts",
+              "even 4": "Even, 4 neighbours", "even 8": "Even, 8 neighbours, busy", "even 25": "Even, 25 neighbours, busy"}
+
+
+def hubs(t):
+    rows = []
+    for key, name in HUBS_NAMES.items():
+        x = [t["hubs", f"{key}/{kind}"] for kind in ("today", "prototype", "revised", "chance")]
+        rows.append([name, " / ".join(share(r["group_reach"]) for r in x[:3]), " / ".join(share(r["lose_over_5_points"]) for r in (x[3], *x[1:3])),
+                     " / ".join(share(r["confirmed_in_30s"]) for r in x[:3]), " / ".join(share(r["never_confirmed"]) for r in x[:3]),
+                     " / ".join(f"{r['group_delay_s']:.1f}" for r in x[:3]) + " s", " / ".join(share(r["airtime_per_hour_s"] / x[0]["airtime_per_hour_s"]) for r in x[1:3])])
+    return grid(["Network", "Group messages reach: today / first / revised", "People who lose over 5 points: by chance / first / revised", "Confirmed in 30 s: today / first / revised",
+                 "Never confirmed: today / first / revised", "Group message takes: today / first / revised", "Airtime against today: first / revised"], rows)
+
+
 def switching():
     out = subprocess.run([str(summarise.ex.HERE / "switching")], capture_output=True, text=True, check=True).stdout
     (summarise.ex.HERE / "results/switching.csv").write_text(out)
@@ -109,8 +125,8 @@ def switching():
 
 if __name__ == "__main__":
     t = summarise.table()
-    tables = dict(main=main_table(t), parts=parts(t), patches=patches(t), switching=switching(), homes=homes(t), prototype=prototype(t))
-    for path in (ROOT / "README.md", ROOT / "docs/stage-1.md", ROOT / "docs/stage-2.md", ROOT / "patches/README.md"):
+    tables = dict(main=main_table(t), parts=parts(t), patches=patches(t), switching=switching(), homes=homes(t), prototype=prototype(t), hubs=hubs(t))
+    for path in (ROOT / "README.md", ROOT / "docs/stage-1.md", ROOT / "docs/stage-2.md", ROOT / "docs/real-networks.md", ROOT / "patches/README.md"):
         text = path.read_text()
         new = re.sub(r"(<!-- table: (\w+) -->\n).*?(\n<!-- end -->)", lambda m: m[1] + tables[m[2]] + m[3], text, flags=re.S)
         path.write_text(new)

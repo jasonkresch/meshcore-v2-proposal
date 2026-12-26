@@ -6,7 +6,9 @@ This repository proposes a way to do that. It starts with fixes that work on tod
 
 > **This is a draft for discussion.** It is a community proposal, not a MeshCore project. It rests on reading the firmware source and on simulation. **None of it has been tried on radios**, and no cryptographer has reviewed the version 2 design. The analysis, code and text were produced with an AI model, Claude, by Anthropic.
 
-The [proposal (PDF, 15 pages)](proposal/MeshCore-v2-migration-proposal.pdf) makes the whole case. This page is the short version.
+> **Correction, 26 December 2026.** The results below come from evenly spread networks. Real ones have a few hubs and many repeaters with only one or two links. On networks like that, the first design of stage 1, which is in the prototype firmware, **reaches fewer people than today's firmware**. A revised design does better than today there too, but it's only simulated so far. See [Networks shaped like real ones](docs/real-networks.md), which also lists the cases where version 2 is or could be worse.
+
+The [proposal (PDF, 16 pages)](proposal/MeshCore-v2-migration-proposal.pdf) makes the whole case. This page is the short version.
 
 There is also a [prototype firmware](https://github.com/jasonkresch/MeshCore/tree/v2-prototype) for the RAK4631, for testing on your own radios. It can be [installed from the browser](https://jasonkresch.github.io/MeshCore/). About 2,000 added lines ([see them](https://github.com/jasonkresch/MeshCore/compare/v2-base...v2-prototype)), a fifth of them comments, bring secure private messages, better retries, detours around silent repeaters and fewer needless relays. It also includes the hop retries of [#2670](https://github.com/meshcore-dev/MeshCore/pull/2670). The table below shows [where each idea stands](#where-each-idea-stands).
 
@@ -24,7 +26,7 @@ The delivery problems can mostly be fixed without changing a single packet. The 
 
 ![Share of direct messages confirmed within 30 seconds, for today's firmware, stage 1 and version 2](docs/figures/confirmed-in-30s.png)
 
-These are the results for a busy simulated network of 80 repeaters:
+These are the results for a busy, evenly spread network of 80 simulated repeaters. [Networks with hubs](docs/real-networks.md) give smaller gains:
 
 <!-- table: main -->
 |  | Sparse: today | Stage 1 | Version 2 | Dense: today | Stage 1 | Version 2 |
@@ -87,7 +89,7 @@ Version 1 is never switched off automatically.
 | [Hop retries](docs/stage-1.md#hop-retries) | A lost packet is sent again where it got lost | yes | yes, by Florian Sager ([#2670](https://github.com/meshcore-dev/MeshCore/pull/2670)) |
 | [Retry timers](docs/stage-1.md#retry-timers) that know distance and traffic, and a new route after the first failure | Most of the messages that hop retries can't save are confirmed in the end | yes | yes |
 | [Neighbour maps and detours](docs/stage-1.md#neighbour-map) | A silent repeater is bypassed without a new flood | yes | yes |
-| [Cancelling needless relays](docs/stage-1.md#cancel-needless-relays), [direct messages first, fewer group relays when busy, none that are stale](docs/stage-1.md#adapt-to-neighbours-and-traffic) | Less airtime | yes | yes |
+| [Cancelling needless relays](docs/stage-1.md#cancel-needless-relays), [direct messages first, fewer group relays when busy, none that are stale](docs/stage-1.md#adapt-to-neighbours-and-traffic) | Less airtime | yes | yes, but harmful around hubs. [To be replaced](docs/real-networks.md#the-revised-design) |
 | [Regard for people who hear only one repeater](docs/stage-1.md#people-who-hear-only-one-repeater): repeaters learn who depends on them, and send copies with just enough power | Without it, cancelling would harm people indoors and at the edge of the network | yes | yes |
 | [Secure private messages](docs/v2-spec.md#9-inside-a-version-1-packet) inside version 1 packets | Encryption, receipts and replay protection as soon as both people have updated | yes | yes |
 | [Capability bits](docs/stage-2.md#capability-bits), [passing on newer versions](docs/v2-spec.md#1-rules-for-every-version-after-1) | The groundwork for switching over | | yes |

@@ -8,8 +8,8 @@ import experiments as ex
 AFTER, CONNECTED, FIRST, DELIVERED, CONFIRMED, ATTEMPTS, FLOODS, AIRTIME, SENT, MOVED, HOPS, TIMEOUT = range(12)
 
 
-def runs(done, seeds, options):
-    return [done[k] for s in range(seeds) if (k := ex.key(dict(options, seed=ex.SEEDS_FROM + s))) in done]
+def runs(done, seeds, options, first=ex.SEEDS_FROM):
+    return [done[k] for s in range(seeds) if (k := ex.key(dict(options, seed=first + s))) in done]
 
 
 def percentile(values, p):
@@ -48,9 +48,16 @@ def table():
     done = ex.load_finished()
     rows = {}
     for group, name, seeds, options in ex.experiments():
-        results = runs(done, seeds, options)
+        results = runs(done, seeds, options, ex.FIRST_SEED.get(group, ex.SEEDS_FROM))
         if results:
             rows[group, name] = summary(results, group)
+            if "people" in results[0]:                  # compare every person with the same person on today's firmware
+                got = [share for r in results for share in r["people"]]
+                before = got if name.endswith("/today") else today
+                today = before
+                change = [a - b for a, b in zip(got, before)]
+                rows[group, name].update(group_delay_s=st.mean(r["group_delay"] for r in results), worst_change=min(change),
+                                         lose_over_5_points=sum(c < -.05 for c in change) / len(change))
     return rows
 
 
@@ -68,7 +75,7 @@ def late_receipts(neighbours):
 
 if __name__ == "__main__":
     rows = table()
-    fields = ["group", "name"] + list(rows["load", "8/2/0"])
+    fields = ["group", "name"] + list(dict.fromkeys(k for row in rows.values() for k in row))
     with open(ex.HERE / "results/summary.csv", "w", newline="") as f:
         out = csv.DictWriter(f, fields)
         out.writeheader()

@@ -17,7 +17,7 @@ python3 figures.py          # draws docs/figures; needs matplotlib
 python3 ../proposal/source/build.py     # builds the PDF; needs playwright and Chrome
 ```
 
-All 1,306 runs are in `results/`. The settings of stage 1 and version 2 were tuned on other random networks than the ones reported here, so the results aren't flattered by that.
+All runs are in `results/`. The settings of stage 1 and version 2 were tuned on other random networks than the ones reported here, so the results aren't flattered by that.
 
 `switching.c` is a second, much smaller model. It asks whether the [rules for switching an area over](../docs/stage-2.md#when-an-area-switches-over) can work at all, given how few adverts a node hears.
 
@@ -28,10 +28,13 @@ All 1,306 runs are in `results/`. The settings of stage 1 and version 2 were tun
 - **Lopsided links.** Every place has its own noise level, so the two directions of a link differ by about 2 dB on average, and by more than 5 dB on one link in 20. In one variation (`loud`), a quarter of the repeaters also transmit 8 dB louder than the rest.
 - **Today's firmware.** Delays, timers, busy-channel rules, 1-byte IDs, queue size and duplicate handling are taken from the v1.19 source.
 - **Senders.** Up to 4 tries, of which the last is a flood (`policy=0`, from the FAQ). With `policy=1`, from `docs/agents/sending_packets.md`, a sender makes 4 tries on a known route and then floods once, or floods at most twice if it has no route.
+- **Hubs.** With `terrain`, some repeaters stand much better than others, which gives a few hubs and many repeaters with few links, [as in real networks](../docs/real-networks.md). With `per_person=1`, the output shows how each person fares, and `salt` repeats a network with other random events.
+- **People who hear only one repeater** (`homes`), quiet copies (`home_copy`), and bursts of answers (`poisson`, `chat`).
 - **Neighbour maps.** They are sent as real packets, and a repeater only uses what it has been told.
 
 ## What it leaves out
 
+- Requests, logins and telemetry, which together with adverts make up more than half of the airtime in two real networks.
 - Adverts, duty-cycle limits, regions, real terrain, battery use, and other networks on the same frequency.
 - What the phone apps really do, since that isn't in the firmware source.
 - The limit of 160 entries in the firmware's list of packets it has seen.
@@ -41,4 +44,4 @@ All 1,306 runs are in `results/`. The settings of stage 1 and version 2 were tun
 
 Up to a point. The airtime formula gives 56.58 ms for the usual reference case (SF7, 125 kHz, 20 bytes), as published. The ranking of today's firmware, stage 1 and version 2 stays the same when the assumptions change; see the `assumptions` rows in `results/summary.csv`. Hop retries help in the model as they did in [#2670](https://github.com/meshcore-dev/MeshCore/pull/2670)'s hardware test, where they raised delivery over weak links from 81 to 96 out of 100, though the model is more optimistic than that test.
 
-What nobody has done yet is compare it with a real mesh. Traffic and neighbour counts from real repeaters would help more than anything else.
+**It has been wrong once already.** Evenly spread networks hid that the first design of stage 1 does harm around hubs. Neighbour counts from real networks brought that to light, and [real links and real traffic](../docs/real-networks.md#what-would-make-this-solid) would help more than anything else.

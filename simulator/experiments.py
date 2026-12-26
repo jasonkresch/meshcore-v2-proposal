@@ -55,8 +55,30 @@ STEPS = {
 }
 
 
+# The prototype firmware as it is, on 26 December 2026, and the design that is to replace it: a repeater leaves out a relay only if the maps
+# say that every neighbour has probably heard the packet, and well-connected repeaters wait least.
+CURRENT = dict(PROTOTYPE, timers=1, load_timers=1, detour=1, group_max_age=6, pr2670_waits=1, alternate=1, mode=STAGE1)
+REVISED = dict(CURRENT, pr2670_waits=0, cover=1, cover_any=1, cover_link=.05, hubs_first=1, regard=1, regard_below=3, flood_k=25, sense=1, backoff=1)
+# Networks shaped like the one in Belgium, where few repeaters have many links and most have few (see README.md)
+HUBS = dict(neighbours=5, terrain=6, repeaters=150)
+NETWORKS = {
+    "hubs, quiet": dict(HUBS, group_rate=.5), "hubs, medium": dict(HUBS, group_rate=2), "hubs, busy": dict(HUBS, group_rate=5),
+    "hubs, homes": dict(HUBS, group_rate=2, homes=.15), "hubs, bursts": dict(HUBS, group_rate=2, poisson=1, chat=.7),
+    "even 4": dict(neighbours=4, group_rate=1), "even 8": dict(neighbours=8, group_rate=5), "even 25": dict(neighbours=25, group_rate=5),
+}
+FIRST_SEED = {"hubs": 301}               # REVISED was tuned on 101 to 104
+
+
 def experiments():
     """Yields (group, name, how many seeds, options)."""
+    for name, network in NETWORKS.items():
+        yield "hubs", f"{name}/today", 6, dict(network, mode=TODAY, per_person=1)
+        yield "hubs", f"{name}/chance", 6, dict(network, mode=TODAY, per_person=1, salt=7)      # today again, with other random events
+        yield "hubs", f"{name}/prototype", 6, dict(network, **CURRENT, per_person=1)
+        yield "hubs", f"{name}/revised", 6, dict(network, **REVISED, per_person=1)
+    for share in (.25, .5):
+        yield "hubs", f"hubs, medium/prototype on {share}", 6, dict(HUBS, group_rate=2, upgraded=share, **CURRENT, per_person=1)
+        yield "hubs", f"hubs, medium/revised on {share}", 6, dict(HUBS, group_rate=2, upgraded=share, **REVISED, per_person=1)
     for n in (SPARSE, DENSE):
         for rate in (.5, 2, 5, 10):
             for mode in (TODAY, STAGE1, V2):
@@ -120,7 +142,7 @@ def main():
     for group, _, seeds, options in experiments():
         if not wanted or group in wanted:
             for s in range(seeds):
-                o = dict(options, seed=SEEDS_FROM + s)
+                o = dict(options, seed=FIRST_SEED.get(group, SEEDS_FROM) + s)
                 if key(o) not in done:
                     todo[key(o)] = o
     print(f"{len(done)} runs finished before, {len(todo)} to do")
