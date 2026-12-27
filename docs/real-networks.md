@@ -92,7 +92,7 @@ Beyond the point where everybody is covered, more repeaters cost airtime and bri
 
 ### How the model treats collisions
 
-A receiver locks on to a preamble and stays with that packet. The packet survives if it is 3 dB stronger than everything else together. One that is 6 dB stronger can take over during the first 70% of the preamble. If it comes later, both are lost. [Measurements on the SX1276](https://arxiv.org/abs/1905.01679) suggest that the time for taking over is shorter, and sources give 1 to 6 dB for the difference in strength. With 1 dB, 6 dB, or only 15% of the preamble, the results shift by up to 8 points, but the revised design stays ahead of today's firmware in all of them.
+A receiver locks on to a preamble and stays with that packet. The packet survives if it is 3 dB stronger than everything else together. One that is 6 dB stronger can take over during the first 70% of the preamble. If it comes later, both are lost. [Measurements on the SX1276](https://arxiv.org/abs/1905.01679) suggest that the time for taking over is shorter, and sources give 1 to 6 dB for the difference in strength. With 1 dB, 6 dB, or only 15% of the preamble, the results shift by up to about 9 points, but the revised design stays ahead of today's firmware in all of them.
 
 ## Where it is still worse than today
 
