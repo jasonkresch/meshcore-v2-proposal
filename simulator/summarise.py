@@ -50,13 +50,16 @@ def table():
     for group, name, seeds, options in ex.experiments():
         results = runs(done, seeds, options, ex.FIRST_SEED.get(group, ex.SEEDS_FROM))
         if results:
-            rows[group, name] = summary(results, group)
+            event = {"vanish": "fail", "move": "move"}.get(name.split("/")[0], group)
+            rows[group, name] = summary(results, event)
+            rows[group, name]["people"] = [share for r in results for share in r.get("people", [])]          # for the charts; not in the CSV file
             if "people" in results[0]:                  # compare every person with the same person on today's firmware
                 got = [share for r in results for share in r["people"]]
                 before = got if name.endswith("/today") else today
                 today = before
                 change = [a - b for a, b in zip(got, before)]
                 rows[group, name].update(group_delay_s=st.mean(r["group_delay"] for r in results), worst_change=min(change),
+                                         worst_served=st.mean(sorted(got)[:len(got) // 10]),
                                          lose_over_5_points=sum(c < -.05 for c in change) / len(change))
     return rows
 
@@ -75,6 +78,8 @@ def late_receipts(neighbours):
 
 if __name__ == "__main__":
     rows = table()
+    for row in rows.values():
+        row.pop("people")
     fields = ["group", "name"] + list(dict.fromkeys(k for row in rows.values() for k in row))
     with open(ex.HERE / "results/summary.csv", "w", newline="") as f:
         out = csv.DictWriter(f, fields)

@@ -29,7 +29,9 @@ All runs are in `results/`. The settings of stage 1 and version 2 were tuned on 
 - **Today's firmware.** Delays, timers, busy-channel rules, 1-byte IDs, queue size and duplicate handling are taken from the v1.19 source.
 - **Senders.** Up to 4 tries, of which the last is a flood (`policy=0`, from the FAQ). With `policy=1`, from `docs/agents/sending_packets.md`, a sender makes 4 tries on a known route and then floods once, or floods at most twice if it has no route.
 - **Hubs.** With `terrain`, some repeaters stand much better than others, which gives a few hubs and many repeaters with few links, [as in real networks](../docs/real-networks.md). With `per_person=1`, the output shows how each person fares, and `salt` repeats a network with other random events.
-- **People who hear only one repeater** (`homes`), quiet copies (`home_copy`), and bursts of answers (`poisson`, `chat`).
+- **The recommended design** is `RECOMMENDED` in `experiments.py`: taking turns (`useful_first`, `window_each`, `extend`), leaving out relays by neighbour (`cover`), and home repeaters (`regard`). `NATIVE` adds native version 2.
+- **While only some have updated:** `upgraded`, `people_upgraded`, and `upgrade_order` for the best-connected repeaters first.
+- **People who hear only one repeater** (`homes`), bursts of answers (`poisson`, `chat`), and 1-byte IDs in paths (`short_ids`).
 - **Neighbour maps.** They are sent as real packets, and a repeater only uses what it has been told.
 
 ## What it leaves out

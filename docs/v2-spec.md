@@ -135,7 +135,9 @@ If exactly the same packet arrives twice, the last repeater missed the first hop
 
 **Lost counters.** A device whose identity was restored from a backup, but not its counters, would be ignored by its contacts if it started from 0. Starting from the clock avoids that, as long as the clock is right and there was less than one message a second. If the clock was wrong, the contacts have to remove it and add it again.
 
-[`mcv2_replay.h`](../reference/cpp/mcv2_replay.h) implements both sides.
+**Planned change: counters that follow the clock.** Instead of adding 1 each time, the sender would use the time in seconds since 1 January 2024, or the last counter + 1 if that is higher. That has three advantages. Two radios with the same identity no longer refuse each other's messages, as long as both clocks are right. A radio that has lost its storage is ahead of its old counters without any special case. And the counter no longer shows how many messages two people have exchanged, only when this one was sent, which an observer knows anyway. Two details have to change with it: the saved limit has to be an hour ahead instead of 64 counters, so that not every message needs a write to flash, and it is only used if the clock hasn't been set since the start. The recipient would recognise further attempts by the time and text of the message instead of "how many counters ago". Neither the sample code nor the prototype does this yet.
+
+[`mcv2_replay.h`](../reference/cpp/mcv2_replay.h) implements both sides as they were before that change.
 
 ## 7. Key renewal
 
@@ -158,6 +160,8 @@ A contact's keys belong to an *epoch*, which starts at 0 with the `shared` of se
 ## 8. Delivery
 
 Times are for the default radio settings. `t` is the packet's airtime.
+
+**Floods.** Native version 2 floods follow the same rules as in stage 1: repeaters [take turns](stage-1.md#taking-turns), [leave out a relay](stage-1.md#leaving-out-needless-relays) only if every neighbour is covered, and [home repeaters](stage-1.md#home-repeaters) never do. In addition, a repeater that received a weak copy waits up to 0.6 windows longer, so that good links go first.
 
 **Finding a route.** The sender floods the message, and each relay adds the cost of its link. A relay that hears a cheaper copy while its own is waiting sends the cheaper one. The recipient waits 0.6 s + 2`t` after the first copy, then answers with the cheapest route and the next cheapest that differs. It sends the answer back along the cheapest route. If the sender has to flood a second time, the answer is flooded too.
 

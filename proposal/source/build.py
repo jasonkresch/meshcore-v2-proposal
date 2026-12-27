@@ -53,80 +53,50 @@ def cells(values, bold=False):
     return "".join(f'<td class="n">{f"<b>{v}</b>" if bold else v}</td>' for v in values)
 
 
-def main_table():
-    columns = [ROWS["load", f"{n}/5/{mode}"] for n in (SPARSE, DENSE) for mode in (0, 1, 2)]
-    lines = [("Never delivered", "never_delivered", pct), ("Never confirmed to the sender", "never_confirmed", pct),
-             ("Confirmed within 30 s", "confirmed_in_30s", percent), ("Typical wait for a receipt", "receipt_median_s", lambda v: f"{v:.0f} s"),
-             ("Slow waits (1 in 20 is longer)", "receipt_95th_s", lambda v: f"{v:.0f} s"), ("People reached by a group message", "group_reach", percent),
-             ("Transmit time per hour, all nodes", "airtime_per_hour_s", lambda v: f"{v:,.0f} s")]
-    return "".join(f"<tr><td>{title}</td>{cells(show(c[field]) for c in columns)}</tr>" for title, field, show in lines)
+def b(network, kind, field, show=percent):
+    return show(ROWS["best", f"{network}/{kind}"][field])
 
 
-def parts_table():
-    names = dict(hopmap="Hop retries plus neighbour map", hop="Hop retries only", flow="Congestion fixes as a set",
-                 shed="Direct messages first, thin out group relays", cancel="Cancel needless relays", path="Prefer strong copies",
-                 map="Better first routes from the map only", timer="Smarter retry timers", cad="Channel sensing only", window="Longer, scaled waits only")
-
-    def values(group, name):
-        return [ROWS[group, f"{n}/{name}"]["confirmed_in_30s"] for n in (SPARSE, DENSE)] + [against_today(group, f"{n}/{name}", n) for n in (SPARSE, DENSE)]
-    rows = sorted(((title, values("parts", part)) for part, title in names.items()), key=lambda r: -r[1][0] - r[1][1])
-    html = f"<tr><td>Today’s firmware</td>{cells(map(percent, values('load', '5/0')))}</tr>"
-    html += "".join(f"<tr><td>{title}</td>{cells(map(percent, v))}</tr>" for title, v in rows)
-    return html + f"<tr><td><b>All together (Stage 1)</b></td>{cells(map(percent, values('load', '5/1')), bold=True)}</tr>"
+def less(network):
+    return percent(1 - ROWS["best", f"{network}/recommended"]["airtime_per_hour_s"] / ROWS["best", f"{network}/today"]["airtime_per_hour_s"])
 
 
-def assumptions_table():
-    names = [("load", "8/5", "<b>As used above</b>"), ("policy", "8/5", "December 2026 retry rules"), ("assumptions", "fade0", "No slow fading"),
-             ("assumptions", "fade6", "Twice the slow fading"), ("assumptions", "sir1", "Collisions easier to survive"),
-             ("assumptions", "sir6", "Collisions harder to survive"), ("assumptions", "noise4", "Links more lopsided"),
-             ("assumptions", "bursts", "Bursts, when people answer each other"),
-             ("assumptions", "loud", "1 in 4 repeaters 8 dB louder"), ("assumptions", "cad50", "Channel sensing half as reliable"),
-             ("assumptions", "sf7", "Faster US setting (SF7)"), ("assumptions", "cr8", "Slower UK/EU setting (CR 4/8)"),
-             ("assumptions", "nr160", "140 repeaters instead of 80"), ("assumptions", "tmo2", "Today’s timers twice as long")]
-    html = ""
-    for group, name, title in names:
-        columns = [ROWS[group, f"{name}/{mode}"] for mode in (0, 1, 2)]
-        html += f"<tr><td>{title}</td>{cells(percent(c['confirmed_in_30s']) for c in columns)}{cells(pct(c['never_confirmed']) for c in columns)}</tr>"
-    return html
+def delay(network, kind="recommended"):
+    return b(network, kind, "group_delay_s", lambda v: f"{v:.1f} s")
 
 
-def hubs(network, kind):
-    return ROWS["hubs", f"hubs, {network}/{kind}"]
+def chance():
+    found = [r["lose_over_5_points"] for (group, name), r in ROWS.items() if group == "best" and name.endswith("/chance")]
+    return f"{percent(min(found))} to {percent(max(found))}"
 
 
 def cover_table():
     html = ""
-    for name, value in (("People reached by a group message", lambda x, t: percent(x["group_reach"])), ("Private: confirmed within 30 s", lambda x, t: percent(x["confirmed_in_30s"])),
-                        ("Private: never confirmed", lambda x, t: percent(x["never_confirmed"])), ("Airtime of all nodes", lambda x, t: percent(x["airtime_per_hour_s"] / t["airtime_per_hour_s"]))):
-        html += f"<tr><td>{name}</td>" + "".join(cells(value(hubs(n, k), hubs(n, "today")) for k in ("today", "revised")) for n in ("quiet", "medium", "busy")) + "</tr>"
+    for name, field in (("Reached by a group message", "group_reach"), ("… the worst-served tenth of people", "worst_served"), ("Private: confirmed within 30 s", "confirmed_in_30s"),
+                        ("Private: never confirmed", "never_confirmed")):
+        html += f"<tr><td>{name}</td>" + "".join(cells(b(f"hubs, {n}", k, field) for k in ("today", "recommended")) for n in ("quiet", "medium", "busy")) + "</tr>"
+    return html + "<tr><td>Airtime of all nodes</td>" + "".join(cells(["100%", percent(ROWS["best", f"hubs, {n}/recommended"]["airtime_per_hour_s"] / ROWS["best", f"hubs, {n}/today"]["airtime_per_hour_s"])]) for n in ("quiet", "medium", "busy")) + "</tr>"
+
+
+def cases_table():
+    names = {"hubs, very quiet": "Very quiet (0.1 a minute)", "hubs, homes": "15% live below their own repeater", "hubs, bursts": "People answer in bursts", "75 repeaters": "Half as many repeaters",
+             "300 repeaters": "Twice as many repeaters", "SF8, CR8": "Slower setting, as in Europe", "loud": "1 in 4 repeaters 8 dB louder", "even 4": "Evenly spread, 4 neighbours",
+             "even 8": "Evenly spread, 8, busy", "even 25": "Evenly spread, 25, busy"}
+    html = ""
+    for key, name in names.items():
+        values = [b(key, k, f) for f in ("group_reach", "worst_served", "never_confirmed") for k in ("today", "recommended")]
+        air = ROWS["best", f"{key}/recommended"]["airtime_per_hour_s"] / ROWS["best", f"{key}/today"]["airtime_per_hour_s"]
+        html += f"<tr><td>{name}</td>{cells(values + [percent(air), b(key, 'recommended', 'lose_over_5_points')])}</tr>"
     return html
 
 
-def hubs_table():
+def changeover_table():
+    names = {"today": "Nobody", "people only": "Companions only", "25%": "A quarter of all, at random", "25%, hubs first": "A quarter, best-connected first", "50%": "Half", "repeaters only": "All repeaters, no companions",
+             "recommended": "<b>Everybody</b>"}
     html = ""
-    for name, field, form in (("Reached by a group message", "group_reach", percent), ("People who lose more than 5 points", "lose_over_5_points", percent),
-                              ("Confirmed within 30 s", "confirmed_in_30s", percent), ("Never confirmed", "never_confirmed", percent), ("Group message takes", "group_delay_s", lambda v: f"{v:.1f} s")):
-        html += f"<tr><td>{name}</td>" + "".join(cells("–" if k == "today" and field.startswith("lose") else form(hubs(n, k)[field]) for k in ("today", "prototype", "revised")) for n in ("quiet", "busy")) + "</tr>"
-    return html
-
-
-def homes_table():
-    html = ""
-    for key, name in (("today", "Today’s firmware"), ("nothing special", "Cancelling without regard for them"), ("relays all", "Full relay if somebody depends on it"),
-                      ("quiet copy", "Quiet copy if somebody depends on it"), ("quiet copy from all", "Quiet copy from every repeater")):
-        a, b = (ROWS["homes", f"{n}/0.15/{key}"] for n in (SPARSE, DENSE))
-        html += f"<tr><td>{name}</td>{cells(percent(x['group_reach_homes']) for x in (a, b))}{cells(pct(x['never_confirmed']) for x in (a, b))}</tr>"
-    return html
-
-
-def prototype_table():
-    html = ""
-    for name, group, key in (("Today’s firmware", "load", "5/0"), ("Hop retries, cancelling, priorities", "prototype", "as built"), ("+ retry timers", "prototype", "+timers"),
-                             ("+ detours", "prototype", "+timers+detours"), ("<b>+ no stale group relays: the prototype</b>", "prototype", "pr2670 waits, alternating"),
-                             ("All of Stage 1", "load", "5/1")):
-        a, b = (ROWS[group, f"{n}/{key}"] for n in (SPARSE, DENSE))
-        html += (f"<tr><td>{name}</td>{cells(pct(x['never_confirmed']) for x in (a, b))}{cells(percent(x['confirmed_in_30s']) for x in (a, b))}"
-                 + cells(percent(x["airtime_per_hour_s"] / ROWS["load", f"{n}/5/0"]["airtime_per_hour_s"]) for x, n in ((a, SPARSE), (b, DENSE))) + "</tr>")
+    for key, name in names.items():
+        air = ROWS["best", f"hubs, medium/{key}"]["airtime_per_hour_s"] / ROWS["best", "hubs, medium/today"]["airtime_per_hour_s"]
+        html += f"<tr><td>{name}</td>{cells([b('hubs, medium', key, f) for f in ('group_reach', 'worst_served', 'confirmed_in_30s', 'never_confirmed')] + [percent(air), '–' if key == 'today' else b('hubs, medium', key, 'lose_over_5_points')])}</tr>"
     return html
 
 
@@ -174,7 +144,7 @@ def main():
     page_file = HERE / "filled.html"
     page_file.write_text(html)
     footer = ('<div style="font-family:Liberation Sans,Arial;font-size:8px;color:#777;width:100%;padding:0 .85in;display:flex;justify-content:space-between">'
-              "<span>MeshCore: a path to version 2 · Draft 6 · Independent community proposal</span>"
+              "<span>MeshCore: a path to version 2 · Draft 7 · Independent community proposal</span>"
               '<span><span class="pageNumber"></span> / <span class="totalPages"></span></span></div>')
     from playwright.sync_api import sync_playwright
     chrome = os.environ.get("CHROME") or shutil.which("google-chrome") or shutil.which("chromium")

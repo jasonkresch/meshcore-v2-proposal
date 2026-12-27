@@ -37,7 +37,7 @@ class AreaSwitch {
 public:
   static const int DAYS = 7;                                  // for every change of state except to DORMANT
   static const int MIN_REPEATERS = 3, MIN_NATIVE_ADVERTS = 30;
-  static const int START_TRIAL = 60, STOP_TRIAL = 50;         // percent of repeaters ready
+  static const int START_TRIAL = 95, STOP_TRIAL = 90;         // percent of repeaters ready
   static const int TURN_ON = 90, TURN_OFF = 75;               // native arrivals as a percentage of what plain adverts achieve
 
   Area state() const { return state_; }

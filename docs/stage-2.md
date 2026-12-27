@@ -42,25 +42,29 @@ The second spare field could hold height above ground and antenna gain, as an op
 | Secure group channel | every member | when the channel's owner creates a version 2 channel. The app shows who is ready |
 | Hop receipts and detours | two neighbouring repeaters | as soon as they hear each other's map |
 | Native version 2 on a known route | every repeater on it | route by route, from their adverts |
-| Native version 2 floods | most repeaters in the area | area by area, by the rules below |
+| Native version 2 floods | nearly all repeaters in the area | area by area, by the rules below |
 | Ending version 1 | everyone | never automatically |
 
 ## When an area switches over
 
-![People reached by a native version 2 flood, by share of repeaters that can relay it](figures/native-threshold.png)
+![People reached by a native version 2 flood, by share of repeaters that can relay it, on a network with hubs](figures/native-threshold.png)
 
-In the model, a native flood reaches 95% of people in a sparse area and 99% in a dense one when 60% of repeaters are ready. With all of them ready, it is 98% and 99%. Below about 40%, sparse areas lose people quickly. That is why a trial starts at 60%.
+Around hubs, one old repeater can cut off many people, because old repeaters drop native packets. In the model, a native flood reaches as many people as today's floods do, on average, once about three quarters of the repeaters are ready. But the worst-served tenth are better off than today only when about 95% are. So a trial starts at 95%.
 
-The share of ready repeaters isn't enough to go by, though. The model spreads upgrades evenly, and in a real network one old repeater on a hilltop can matter more than ten new ones in the valley. So a trial measures what actually gets through before anything relies on it.
+Drafts up to number 6 said 60%. That came from evenly spread networks, where it is enough.
+
+**Waiting costs almost nothing.** Until an area switches, floods travel inside version 1 packets, for one byte more, and are just as secure. Known routes don't wait for the area: they use native version 2 as soon as every repeater on them is ready.
+
+The share isn't enough to go by, though, because the last few old repeaters may be the important ones. So a trial also measures what actually gets through before anything relies on it.
 
 ```mermaid
 stateDiagram-v2
     direction LR
-    Dormant --> Trial: 60% of repeaters ready for 7 days
+    Dormant --> Trial: 95% of repeaters ready for 7 days
     Trial --> On: version 2 adverts arrive 90% as often as version 1
     On --> Trial: below 75% for 7 days
-    Trial --> Dormant: below 50% ready
-    On --> Dormant: below 50% ready
+    Trial --> Dormant: below 90% ready
+    On --> Dormant: below 90% ready
 ```
 
 | State | Private messages | Group messages | Adverts from repeaters |

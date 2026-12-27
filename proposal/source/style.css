@@ -24,3 +24,4 @@ code{font-family:'DejaVu Sans Mono',monospace;font-size:.86em}
 
 .wraphead th.n{white-space:normal;padding-left:10pt}
 .cover{margin:13pt 0 0} .cover .ft{margin:0 0 3pt} .cover img{width:82%;margin:0 auto}
+.tag{display:inline-block;padding:1.5pt 6pt;border-radius:3px;font-weight:600;font-size:8.8pt;white-space:nowrap} .t1{background:#d6f1e8;color:#0b5c44} .t2{background:#dde9fb;color:#1b4a8f} .t3{background:#fde9d2;color:#7d4407} .t4{background:#fbd9d5;color:#8e1d10}

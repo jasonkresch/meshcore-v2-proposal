@@ -31,6 +31,8 @@ static double capture = 3;                                    // dB by which a p
 static double relock = .7;      // for this share of the preamble, a receiver can still be won over by a packet that is 6 dB stronger
 static double sense_prob = 0.9;                               // chance that channel sensing notices a transmission
 static double upgraded = 1;                                   // share of nodes running stage 1 (mode 1)
+static double people_upgraded = -1;                           // ... of people, if different
+static double upgrade_order = 0;                              // repeaters upgrade at random (0), best connected first (1) or last (-1)
 static double native_ready = 1;                               // share of repeaters that relay native v2 floods (mode 2)
 static double homes = 0;                                      // share of people indoors, below a repeater of their own, who hear no other
 static double home_copy = 0;    // what that repeater does for them: 0 = nothing special, 1 = relays everything, 2 = a quiet copy of what it cancels,
@@ -44,11 +46,20 @@ static double cover = 0;        // leave out a relay only if every neighbour has
 static double cover_link = 0;   // ... or this much for each link of the neighbour, as those with many will hear it from yet others
 static double cover_any = 0;    // ... then also with few neighbours, and after a single copy
 static double hubs_first = 0;   // the relay window grows only with the number of neighbours that have more links than this repeater
+static double window_min = 2, window_each = .6;               // the relay window: at least so many airtimes, or so many for each neighbour that counts
+static double useful_first = 0; // 1: only neighbours count that would reach more repeaters without this packet. 2: wait for each of those in turn.
+                                // 3: the same, but going only by the maps that a repeater really has: those of its neighbours
+static double extend = 0;       // when the wait is over, wait again up to so many times if another copy has come in the meantime
+static double timers_blend = 0; // 1: between the old and the new timers, by the share of new repeaters that the sender hears. 2: the new ones if
+                                // at least half of them are new
 static double flood_k = 45;     // the new timer for a flood: 2 s + so many times the airtime
 static double salt = 0;         // other random events in the same network, to see how much is chance
 static double cover_loss = .1;                                // ... which means: the chance that a neighbour has missed it is at most this
-static double regard = 0;       // a repeater never leaves out a relay if it knows of a person (1), or also of a repeater (2), that depends on it
-static double regard_below = -4;                              // ... who hears all others worse than this, in dB above the decoding limit
+static double short_ids = 0;    // paths have 1-byte IDs. A copy then counts only for the neighbour that sent it, and only if no other neighbour has the same ID
+static double regard = 0;       // a repeater never leaves out a relay if it knows of a person (1), or also of a repeater (2), that depends on it.
+                                // 3: people with new firmware say so. Others are noticed only if they hear nobody else
+                                // 4: ... or few others. A repeater can't tell whether it is the best one, so all of them take care
+static double regard_below = -4, regard_others = 0;           // ... which is so if it hears at most so many others better than this, in dB above the decoding limit
 static double per_person = 0;   // also print how many group messages each person got, and how long they took
 static double event_at = 1e18, fail_share = 0, move_share = 0;  // at this time, so many repeaters vanish or people move
 static double max_attempts = 4, no_routes = 0, timer_scale = 1; // for looking at today's flood timer alone
@@ -67,13 +78,13 @@ static struct { const char *name; double *value; } options[] = {
     OPTION(mode), OPTION(seed), OPTION(hours), OPTION(repeaters), OPTION(people), OPTION(neighbours), OPTION(direct_rate),
     OPTION(group_rate), OPTION(text), OPTION(sf), OPTION(cr), OPTION(slow_fade), OPTION(noise_spread),
     OPTION(strong_share), OPTION(strong_gain), OPTION(capture), OPTION(relock),
-    OPTION(sense_prob), OPTION(upgraded), OPTION(native_ready), OPTION(event_at), OPTION(fail_share), OPTION(move_share),
+    OPTION(sense_prob), OPTION(upgraded), OPTION(people_upgraded), OPTION(upgrade_order), OPTION(native_ready), OPTION(event_at), OPTION(fail_share), OPTION(move_share),
     OPTION(max_attempts), OPTION(no_routes), OPTION(timer_scale), OPTION(policy), OPTION(long_flood_timer), OPTION(cancel),
     OPTION(scale_wait), OPTION(sense), OPTION(backoff), OPTION(direct_first), OPTION(thin), OPTION(group_max_age), OPTION(hop_retry),
     OPTION(detour), OPTION(map_routes), OPTION(strong_first), OPTION(timers), OPTION(load_timers),
     OPTION(route_tries), OPTION(alternate), OPTION(pr2670_waits), OPTION(poisson), OPTION(chat),
     OPTION(homes), OPTION(home_copy), OPTION(quiet_by), OPTION(towers), OPTION(tower_gain),
-    OPTION(offline), OPTION(cancel_load), OPTION(terrain), OPTION(cover), OPTION(cover_loss), OPTION(cover_any), OPTION(cover_link), OPTION(hubs_first), OPTION(flood_k), OPTION(salt), OPTION(regard), OPTION(regard_below), OPTION(per_person)};
+    OPTION(offline), OPTION(cancel_load), OPTION(terrain), OPTION(short_ids), OPTION(cover), OPTION(cover_loss), OPTION(cover_any), OPTION(cover_link), OPTION(hubs_first), OPTION(flood_k), OPTION(timers_blend), OPTION(window_min), OPTION(window_each), OPTION(useful_first), OPTION(extend), OPTION(salt), OPTION(regard), OPTION(regard_below), OPTION(regard_others), OPTION(per_person)};
 
 // ---- constants ------------------------------------------------------------------------------------------------------
 
@@ -127,7 +138,7 @@ typedef struct {
 } Packet;
 
 typedef struct { uint8_t bits[MAX_NODES / 8 + 1]; } NodeSet;
-typedef struct { Packet p; double due, queued_at; int priority, tries, copies; NodeSet senders; } Queued;     // senders: who has sent it, as far as known
+typedef struct { Packet p; double due, queued_at; int priority, tries, copies; NodeSet senders; int extended, copies_then; } Queued;     // senders: who has sent it, as far as known
 typedef struct { Packet p; double deadline; int tries, used; } Watched;       // sent on; waiting to hear the next hop
 typedef struct { Packet p; int from, on, tries; double start, end; } OnAir;
 typedef struct { int tx; double signal, interference; int overlap, same, late; } Receiving;           // tx is an index in on_air, or -1
@@ -251,7 +262,7 @@ static void enqueue(int n, const Packet *p, double due, int priority, int tries)
   Node *node = &nodes[n];
   if (!node->alive) return;
   if (node->queued >= QUEUE_SIZE) { dropped++; return; }
-  node->queue[node->queued++] = (Queued){*p, due, now, priority, tries, 0, {{0}}};
+  node->queue[node->queued++] = (Queued){*p, due, now, priority, tries, 0, {{0}}, 0, 0};
 }
 static void unqueue(int n, int i) { nodes[n].queue[i] = nodes[n].queue[--nodes[n].queued]; }
 
@@ -311,10 +322,18 @@ static int use_route(const Message *m, Route *r, int new_timers) {
   return 0;
 }
 
+static double share_of_new_repeaters(int n) {
+  if (!timers_blend) return 1;
+  int new = 0, all = 0;
+  for (int j = 0; j < relays; j++) if (usual_margin(j, n) >= 1) { all++; new += nodes[j].new_firmware; }
+  return all ? (double)new / all : 0;
+}
 static void send_attempt(int msg) {
   Message *m = &messages[msg];
   Route *r = &routes[m->src][m->dst];
   int new_timers = nodes[m->src].new_firmware && timers;
+  double share = new_timers ? share_of_new_repeaters(m->src) : 0;
+  if (timers_blend == 2 && new_timers) { new_timers = share >= .5; share = 1; }
   m->attempts++;
   Packet p = new_packet(DIRECT, m->src, m->dst, msg);
   p.attempt = m->attempts;
@@ -324,13 +343,13 @@ static void send_attempt(int msg) {
   if (use_route(m, r, new_timers)) {
     send_routed(m->src, &p, r, 0);
     double t = airtime(&p);
-    if (new_timers) m->give_up_at = now + (1.0 + ((mode == V2 ? 10 : 7) * t + .3) * (r->n + 1)) * timer_stretch(m->src);
+    if (new_timers) m->give_up_at = now + (share * (1.0 + ((mode == V2 ? 10 : 7) * t + .3) * (r->n + 1)) + (1 - share) * (.5 + (6 * t + .25) * (r->n + 1))) * timer_stretch(m->src);
     else m->give_up_at = now + timer_scale * (.5 + (6 * t + .25) * (r->n + 1));                  // calcDirectTimeoutMillisFor()
   } else {
     send_flood(m->src, &p, 1, 0);
     double t = airtime(&p);
     m->floods++;
-    if (new_timers) m->give_up_at = now + (2 + flood_k * t) * (1 << (m->floods - 1)) * (.8 + .4 * uniform()) * timer_stretch(m->src);
+    if (new_timers) m->give_up_at = now + (share * (2 + flood_k * t) + (1 - share) * (.5 + 16 * t)) * (1 << (m->floods - 1)) * (.8 + .4 * uniform()) * timer_stretch(m->src);
     else if (long_flood_timer) m->give_up_at = now + 2 + 45 * t;                                 // an idea that was dropped
     else m->give_up_at = now + timer_scale * (.5 + 16 * t);                                      // calcFloodTimeoutMillisFor()
   }
@@ -495,7 +514,12 @@ static int find_middle(int from, int to, int avoid, const Packet *p, double bett
 }
 
 static int in_set(const NodeSet *s, int n) { return s->bits[n / 8] >> n % 8 & 1; }
-static void add_senders(NodeSet *s, const Packet *p, int from) {
+static void add_senders(NodeSet *s, const Packet *p, int from, int n) {
+  if (short_ids) {
+    for (int j = 0; j < relays; j++) if (j != from && j != n && nodes[j].id_byte == nodes[from].id_byte && usual_margin(j, n) >= 0) return;
+    s->bits[from / 8] |= 1 << from % 8;
+    return;
+  }
   s->bits[from / 8] |= 1 << from % 8;
   for (int i = 0; i < p->n; i++) s->bits[p->route[i] / 8] |= 1 << p->route[i] % 8;
 }
@@ -518,7 +542,37 @@ static int all_covered(int n, const NodeSet *senders, double max_loss) {
 static double relay_window(int n, const Packet *p) {
   double t = airtime(p);
   if (!nodes[n].new_firmware || !scale_wait) return 2.5 * t;
-  return t * fmax(2.0, 0.6 * (hubs_first ? nodes[n].better : nodes[n].in_range)) * (direct_first && p->kind != GROUP ? 1 : 1 + 2 * busy_share(n));
+  return t * fmax(window_min, window_each * (hubs_first ? nodes[n].better : nodes[n].in_range)) * (direct_first && p->kind != GROUP ? 1 : 1 + 2 * busy_share(n));
+}
+
+// How many neighbours of n have probably not heard what 'senders' have sent?
+static int still_missing(int n, const NodeSet *senders) {
+  int missing = 0;
+  for (int j = 0; j < relays; j++) {
+    if (j == n || in_set(senders, j) || usual_margin(n, j) < 0) continue;
+    double loss = 1;
+    for (int k = 0; k < count; k++) if (in_set(senders, k)) loss *= 1 - .9 * .5 * erfc(-usual_margin(k, j) / 3.9 / 1.41421356);
+    missing += loss > .3;
+  }
+  return missing;
+}
+// The same as far as others can tell from two maps: those of n and of 'from'
+static int still_missing_by_map(int n, int from, const NodeSet *senders) {
+  int missing = 0;
+  for (int j = 0; j < relays; j++)
+    if (j != n && j != from && usual_margin(j, n) >= 0 && !in_set(senders, j)) missing += !is_repeater(from) || usual_margin(j, from) < 0;
+  return missing;
+}
+// How many neighbours that have probably heard 'from' would reach more repeaters without this packet than n?
+static int more_useful(int n, int from, const NodeSet *senders) {
+  int by_map = useful_first == 3, mine = by_map ? still_missing_by_map(n, from, senders) : still_missing(n, senders), more = 0;
+  for (int j = 0; j < relays; j++)
+    if (j != n && j != from && usual_margin(j, n) >= 1 && (by_map && is_repeater(from) ? usual_margin(j, from) : usual_margin(from, j)) >= 0 && !in_set(senders, j)) {
+      if (by_map && !nodes[j].new_firmware) continue;
+      int theirs = by_map ? still_missing_by_map(j, from, senders) : still_missing(j, senders);
+      more += theirs > mine || (theirs == mine && j < n && useful_first >= 2);
+    }
+  return more;
 }
 static int sends_quietly(int n) { return home_copy == 3 || (home_copy == 2 && nodes[n].has_home); }
 static int copies_to_cancel(int n) {
@@ -574,7 +628,7 @@ static void hear_flood(int n, const Packet *p, int from, double signal) {
       Queued *q = &node->queue[i];
       if (q->p.id != p->id || !q->p.flood) continue;
       q->copies++;
-      add_senders(&q->senders, p, from);
+      add_senders(&q->senders, p, from, n);
       if (q->copies >= copies_to_cancel(n) && (!cover || all_covered(n, &q->senders, cover_loss))) {
         if (sends_quietly(n)) q->p.quiet = 1; else unqueue(n, i);
       } else if ((mode == V2 || (choosy && q->p.cost - cost > .5)) && cost < q->p.cost && p->n < MAX_HOPS - 1) {
@@ -616,14 +670,20 @@ static void hear_flood(int n, const Packet *p, int from, double signal) {
   double load = node->load / 60;
   int quiet = sends_quietly(n);
   NodeSet senders = {{0}};
-  add_senders(&senders, p, from);
+  add_senders(&senders, p, from, n);
   if (node->new_firmware && thin && on.kind == GROUP && load > .05 && on.hops > 1 && !node->relays_all
       && uniform() < (load - .05) / .95 * 1.5 && (!cover || all_covered(n, &senders, cover_loss))) {
     if (!quiet) return;
     on.quiet = 1;
   }
   int priority = node->new_firmware && direct_first ? (on.kind == GROUP ? 10 + on.hops : 1) : on.hops;
-  enqueue(n, &on, now + extra + uniform() * window, priority, 0);
+  double wait = uniform() * window;
+  if (useful_first && node->new_firmware) {
+    int more = more_useful(n, from, &senders);
+    double t = airtime(&on), load_too = direct_first && on.kind != GROUP ? 1 : 1 + 2 * busy_share(n);
+    wait = useful_first == 1 ? uniform() * t * fmax(window_min, window_each * more) * load_too : t * (uniform() * window_min + window_each * fmin(more, 8)) * load_too;
+  }
+  enqueue(n, &on, now + extra + wait, priority, 0);
   if (node->queued && node->queue[node->queued - 1].p.id == on.id) node->queue[node->queued - 1].senders = senders;
 }
 
@@ -811,6 +871,11 @@ static void try_to_send(int n) {
       if (!sends_quietly(n)) { unqueue(n, i--); dropped++; continue; }
       q->p.quiet = 1;
     }
+    if (extend && node->new_firmware && q->p.flood && q->due <= now && q->extended < extend && q->copies > q->copies_then && !node->relays_all) {
+      q->extended++;
+      q->copies_then = q->copies;
+      q->due = now + uniform() * relay_window(n, &q->p);
+    }
     if (q->due <= now && (best < 0 || q->priority < node->queue[best].priority)) best = i;
   }
   if (best < 0) return;
@@ -949,9 +1014,20 @@ static int build_network(void) {
   update_signals();
   for (int i = 0; i < count; i++) nodes[i].id_byte = random_bits() % 254;
   for (int i = 0; i < count; i++) {
-    nodes[i].new_firmware = mode == TODAY ? 0 : mode == V2 ? 1 : uniform() < upgraded;
+    nodes[i].new_firmware = mode == TODAY ? 0 : mode == V2 ? 1 : uniform() < (is_repeater(i) || people_upgraded < 0 ? upgraded : people_upgraded);
     nodes[i].relays_native = !is_repeater(i) || uniform() < native_ready;
   }
+  if (upgrade_order && mode == STAGE1)
+    for (int i = 0; i < relays; i++) {
+      int links = 0, ahead = 0;
+      for (int j = 0; j < relays; j++) links += j != i && linked(i, j);
+      for (int j = 0; j < relays; j++) {
+        int theirs = 0;
+        for (int k = 0; k < relays; k++) theirs += k != j && linked(j, k);
+        ahead += j != i && (upgrade_order * theirs > upgrade_order * links || (theirs == links && j < i));
+      }
+      nodes[i].new_firmware = ahead < upgraded * relays;
+    }
   for (int i = 0; i < count; i++) {
     for (int j = 0; j < relays; j++) if (j != i && nodes[j].relays_native && snr[j][i] >= limit + 1) nodes[i].in_range++;
     for (int j = 0; j < count; j++) {
@@ -964,11 +1040,15 @@ static int build_network(void) {
     for (int j = 0; j < relays; j++) nodes[i].better += j != i && snr[j][i] >= limit + 1 && nodes[j].in_range > nodes[i].in_range;
   for (int i = 0; i < count; i++) {
     if (nodes[i].has_home && home_copy == 1) nodes[i].relays_all = 1;
-    if (!regard || (is_repeater(i) && regard < 2)) continue;
-    int best = -1, others = 0;
+    if (!regard || (is_repeater(i) && regard != 2)) continue;
+    int best = -1, others = 0, tells = regard < 3 || nodes[i].new_firmware;
     for (int j = 0; j < relays; j++) if (j != i && (best < 0 || usual_margin(j, i) > usual_margin(best, i))) best = j;
-    for (int j = 0; j < relays; j++) others += j != i && j != best && usual_margin(j, i) > regard_below;
-    if (!others) nodes[best].relays_all = 1;
+    for (int j = 0; j < relays; j++) others += j != i && j != best && usual_margin(j, i) > (tells ? regard_below : -4);
+    if (others <= (tells ? regard_others : 0)) nodes[best].relays_all = 1;
+    if (tells || regard != 4) continue;
+    int near = 0;
+    for (int j = 0; j < relays; j++) near += usual_margin(i, j) > regard_below;
+    for (int j = 0; j < relays; j++) if (near <= regard_others + 1 && usual_margin(i, j) > regard_below) nodes[j].relays_all = 1;
   }
   for (int i = 0; i < salt; i++) random_bits();
   return 1;

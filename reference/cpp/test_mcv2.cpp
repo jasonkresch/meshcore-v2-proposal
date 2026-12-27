@@ -163,15 +163,15 @@ static void neighbourMap() {
 static void activation() {
   AreaSwitch s;
   auto days = [&](int n, Report r) { while (n--) s.update(r); return s.state(); };
-  const Report half{80, 40, 0, 0}, most{80, 52, 0, 0};
-  check(days(30, half) == Area::DORMANT, "50% ready: stays dormant");
+  const Report some{80, 68, 0, 0}, most{80, 77, 0, 0};
+  check(days(30, some) == Area::DORMANT, "85% ready: stays dormant");
   days(6, most);
-  s.update(half);
-  check(days(6, most) == Area::DORMANT, "65% ready, but not for 7 days in a row: stays dormant");
-  check(days(1, most) == Area::TRIAL, "65% ready for 7 days: trial");
+  s.update(some);
+  check(days(6, most) == Area::DORMANT, "96% ready, but not for 7 days in a row: stays dormant");
+  check(days(1, most) == Area::TRIAL, "96% ready for 7 days: trial");
 
-  const Report hill{80, 60, 600, 120}, too_few{80, 60, 80, 27}, none{80, 60, 0, 40}, good{80, 60, 600, 190}, middling{80, 60, 600, 160}, bad{80, 60, 600, 140};
-  check(days(30, hill) == Area::TRIAL, "75% ready but native adverts arrive 60% as often: stays in trial");
+  const Report hill{80, 77, 600, 120}, too_few{80, 77, 80, 27}, none{80, 77, 0, 40}, good{80, 77, 600, 190}, middling{80, 77, 600, 160}, bad{80, 77, 600, 140};
+  check(days(30, hill) == Area::TRIAL, "96% ready but native adverts arrive 60% as often: stays in trial");
   check(days(30, too_few) == Area::TRIAL, "fewer than 30 native adverts counted: stays in trial");
   check(days(30, none) == Area::TRIAL, "no plain adverts to compare with: stays in trial");
   check(days(6, good) == Area::TRIAL && days(1, good) == Area::ON, "native adverts arrive as often as plain ones for 7 days: on");
@@ -180,7 +180,7 @@ static void activation() {
   check(days(1, good) == Area::ON && days(6, bad) == Area::ON, "70% as often for less than 7 days in a row: stays on");
   check(days(30, none) == Area::ON, "nothing to compare with: stays on");
   check(days(7, bad) == Area::TRIAL, "70% as often for 7 days: back to trial");
-  check(days(1, {80, 30, 600, 190}) == Area::DORMANT, "fewer than half ready: dormant at once");
+  check(days(1, {80, 71, 600, 190}) == Area::DORMANT, "fewer than 90% ready: dormant at once");
   AreaSwitch refused;
   refused.setOwnerAllows(false);
   for (int i = 0; i < 30; i++) refused.update(most);

@@ -12,8 +12,6 @@ import summarise
 
 OUT = Path(__file__).parent.parent / "docs/figures"
 COLOURS = {"Today (v1)": "#f47230", "Stage 1": "#00b894", "Version 2": "#257de0"}
-BY_DENSITY = {8: ("Sparse", "#257de0"), 25: ("Dense", "#6a4ce2")}
-TITLES = {8: "Sparse: about 8 neighbours each", 25: "Dense: about 25 neighbours each"}
 plt.rcParams.update({
     "font.family": ["Inter", "DejaVu Sans"], "font.size": 8.5, "axes.titlesize": 9, "axes.titleweight": "bold", "axes.titlelocation": "left",
     "axes.spines.top": False, "axes.spines.right": False, "axes.spines.left": False, "axes.edgecolor": "#c9c9c9", "axes.labelcolor": "#555555",
@@ -57,75 +55,17 @@ def save(fig, name):
     plt.close(fig)
 
 
-def by_traffic(rows):
-    fig, axes = plt.subplots(1, 2, figsize=(7, 2.55), sharey=True)
-    rates = (.5, 2, 5, 10)
-    for ax, n in zip(axes, TITLES):
-        ends = []
-        for mode, colour in enumerate(COLOURS.values()):
-            ys = [100 * rows["load", f"{n}/{r}/{mode}"]["confirmed_in_30s"] for r in rates]
-            line(ax, range(4), ys, colour)
-            ends.append(ys[-1])
-        end_labels(ax, 3, ends, 7.5)
-        ax.set_xticks(range(4), ["0.5", "2", "5", "10"])
-        ax.set_yticks([0, 25, 50, 75, 100], ["0", "25", "50", "75", "100%"])
-        ax.set_xlabel("Group messages per minute across the network")
-        ax.set_title(TITLES[n], pad=8)
-        tidy(ax, (0, 100))
-    legend(fig, COLOURS.items(), 1.09)
-    fig.tight_layout(w_pad=2.5)
-    save(fig, "confirmed-in-30s")
-
-
-def bars(rows, panels, name, unit, field_scale=1):
-    fig, axes = plt.subplots(1, 2, figsize=(7, 1.95))
-    for ax, (title, value) in zip(axes, panels):
-        for block, n in enumerate(TITLES):
-            for mode, colour in enumerate(COLOURS.values()):
-                v = value(rows, n, mode) * field_scale
-                ax.barh(4 * block + mode, v, height=.78, color=colour)
-                ax.annotate(f"{v:.0f}{unit}", (v, 4 * block + mode), xytext=(4, 0), textcoords="offset points", va="center")
-        ax.set_yticks([1, 5], ["Sparse", "Dense"])
-        ax.invert_yaxis()
-        ax.set_xticks([])
-        ax.spines["bottom"].set_visible(False)
-        ax.tick_params(length=0)
-        ax.margins(x=.14)
-        ax.set_title(title, pad=6)
-    legend(fig, COLOURS.items(), 1.13)
-    fig.tight_layout(w_pad=2)
-    save(fig, name)
-
-
-def by_adoption(rows):
-    fig, axes = plt.subplots(1, 2, figsize=(7, 2.3))
-    shares = (0, .1, .25, .5, .75, 1)
-    for ax, (title, field) in zip(axes, (("Total network airtime, relative to today", "airtime_per_hour_s"), ("Direct messages never confirmed", "never_confirmed"))):
-        ends = []
-        for n, (_, colour) in BY_DENSITY.items():
-            points = [rows["load", f"{n}/5/0"], *(rows["mix", f"{n}/{s}"] for s in shares[1:-1]), rows["load", f"{n}/5/1"]]
-            base = points[0][field] if field == "airtime_per_hour_s" else 1
-            ys = [100 * p[field] / base for p in points]
-            line(ax, [100 * s for s in shares], ys, colour)
-            ends.append(ys[-1])
-        end_labels(ax, 100, ends, *((7, None) if field == "airtime_per_hour_s" else (1.6, .55)))
-        ax.set_xticks([0, 25, 50, 75, 100], ["0", "25", "50", "75", "100%"])
-        ax.yaxis.set_major_formatter(lambda v, _: f"{v:.0f}%")
-        ax.set_xlabel("Nodes running Stage 1")
-        ax.set_title(title, pad=8)
-        tidy(ax, (0, None))
-    legend(fig, BY_DENSITY.values(), 1.1)
-    fig.tight_layout(w_pad=2.5)
-    save(fig, "partial-adoption")
-
-
 def native_threshold(rows):
-    fig, ax = plt.subplots(figsize=(4.8, 2.6))
-    for n, (_, colour) in BY_DENSITY.items():
-        line(ax, range(10, 101, 10), [100 * rows["native", f"{n}/{p}"]["group_reach"] for p in range(10, 101, 10)], colour)
-    ax.text(12.5, 69, "Dense")
-    ax.text(43, 80, "Sparse")
-    ax.set_xticks(range(10, 101, 10), [str(p) for p in range(10, 100, 10)] + ["100%"])
+    fig, ax = plt.subplots(figsize=(4.8, 2.7))
+    ready = (20, 40, 60, 80, 90, 95, 100)
+    for field, colour, name, at in (("group_reach", "#257de0", "Everybody", (43, 52)), ("worst_served", "#6a4ce2", "Worst-served tenth", (63, 9))):
+        ys = [100 * rows["best", f"hubs, medium/native{'' if p == 100 else f', {p / 100:g} ready'}"][field] for p in ready]
+        line(ax, ready, ys, colour)
+        ax.axhline(100 * rows["best", "hubs, medium/today"][field], color=colour, lw=1, ls=(0, (4, 3)), zorder=1)
+        ax.text(*at, name, color="#1c1c1c", ha="right" if field == "group_reach" else "left")
+    ax.text(20, 77, "today", fontsize=7.5, color="#555555")
+    ax.text(20, 60, "today, worst-served", fontsize=7.5, color="#555555")
+    ax.set_xticks((20, 40, 60, 80, 100), ["20", "40", "60", "80", "100%"])
     ax.set_yticks([0, 25, 50, 75, 100], ["0", "25", "50", "75", "100%"])
     ax.set_xlabel("Repeaters able to relay native version 2 packets")
     ax.set_title("People reached by a native version 2 flood", pad=8)
@@ -134,13 +74,70 @@ def native_threshold(rows):
     save(fig, "native-threshold")
 
 
+TRAFFIC = {"hubs, very quiet": "0.1", "hubs, quiet": "0.5", "hubs, medium": "2", "hubs, busy": "5"}
+
+
+def hubs_by_traffic(rows):
+    fig, axes = plt.subplots(1, 2, figsize=(7, 2.55))
+    for ax, (title, field, top) in zip(axes, (("Private messages never confirmed", "never_confirmed", 60), ("People reached by a group message", "group_reach", 100))):
+        ends = []
+        for kind, colour in (("today", COLOURS["Today (v1)"]), ("recommended", COLOURS["Stage 1"])):
+            ys = [100 * rows["best", f"{n}/{kind}"][field] for n in TRAFFIC]
+            line(ax, range(4), ys, colour)
+            ends.append(ys[-1])
+        end_labels(ax, 3, ends, top * .08)
+        ax.set_xticks(range(4), TRAFFIC.values())
+        ax.set_xlabel("Group messages per minute across the network")
+        ax.yaxis.set_major_formatter(lambda v, _: f"{v:.0f}%")
+        ax.set_title(title, pad=8)
+        tidy(ax, (0, top))
+    legend(fig, list(COLOURS.items())[:2], 1.09)
+    fig.tight_layout(w_pad=2.5)
+    save(fig, "hubs-by-traffic")
+
+
+def everybody(rows):
+    """Each person's share of group messages, sorted from the worst to the best served."""
+    fig, axes = plt.subplots(1, 2, figsize=(7, 2.5), sharey=True)
+    for ax, (key, title) in zip(axes, (("hubs, medium", "Hubs, 2 group messages a minute"), ("hubs, busy", "Hubs, 5 group messages a minute"))):
+        for kind, colour in (("today", COLOURS["Today (v1)"]), ("recommended", COLOURS["Stage 1"])):
+            people = sorted(rows["best", f"{key}/{kind}"]["people"])
+            ax.plot([100 * (i + .5) / len(people) for i in range(len(people))], [100 * v for v in people], color=colour, lw=2, zorder=3)
+        ax.axvspan(0, 10, color="#f3f3f3", zorder=0)
+        ax.text(1, 97, "worst-served\ntenth", va="top", fontsize=7.5, color="#555555")
+        ax.set_xticks([0, 25, 50, 75, 100], ["worst", "25%", "half", "75%", "best served"])
+        ax.set_xlabel("All people, from the worst to the best served")
+        ax.set_yticks([0, 25, 50, 75, 100], ["0", "25", "50", "75", "100%"])
+        ax.set_title(title, pad=8)
+        ax.set_xlim(0, 100)
+        tidy(ax, (0, 100))
+    legend(fig, list(COLOURS.items())[:2], 1.1)
+    fig.tight_layout(w_pad=2.5)
+    save(fig, "everybody")
+
+
+def hubs_recovery(rows):
+    fig, axes = plt.subplots(1, 2, figsize=(7, 1.35))
+    for ax, (title, key) in zip(axes, (("After 15% of repeaters vanish", "vanish"), ("After one or both people move", "move"))):
+        for i, (kind, colour) in enumerate(zip(("today", "recommended", "native"), COLOURS.values())):
+            v = 100 * rows["best", f"{key}/{kind}"]["confirmed_in_30s"]
+            ax.barh(i, v, height=.74, color=colour)
+            ax.annotate(f"{v:.0f}%", (v, i), xytext=(4, 0), textcoords="offset points", va="center")
+        ax.set_yticks([])
+        ax.invert_yaxis()
+        ax.set_xticks([])
+        ax.spines["bottom"].set_visible(False)
+        ax.set_xlim(0, 100)
+        ax.set_title(title, pad=6)
+    legend(fig, COLOURS.items(), 1.2)
+    fig.tight_layout(w_pad=2)
+    save(fig, "hubs-recovery")
+
+
 if __name__ == "__main__":
     rows = summarise.table()
-    by_traffic(rows)
-    bars(rows, (("Airtime per group message", lambda r, n, m: r["load", f"{n}/5/{m}"]["airtime_per_group_s"]),
-                ("Airtime per direct message, with retries and receipts", lambda r, n, m: r["load", f"{n}/5/{m}"]["airtime_per_direct_s"])), "airtime", " s")
-    bars(rows, (("After 15% of repeaters vanish", lambda r, n, m: r["fail", f"{n}/{m}"]["confirmed_in_30s"]),
-                ("After one or both people move", lambda r, n, m: r["move", f"{n}/{m}"]["confirmed_in_30s"])), "recovery", "%", 100)
-    by_adoption(rows)
+    hubs_by_traffic(rows)
+    everybody(rows)
+    hubs_recovery(rows)
     native_threshold(rows)
     print("charts written to", OUT)
