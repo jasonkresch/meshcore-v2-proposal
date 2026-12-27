@@ -55,6 +55,45 @@ The first design fails for two reasons:
 - **A shorter timer for floods,** 2 s + 25 packet lengths instead of 45.
 - **Channel sensing on.**
 
+Florian Sager's [#3019](https://github.com/meshcore-dev/MeshCore/pull/3019) already does something similar: a repeater measures its links with traces and stays silent only if its neighbours reach what it would reach. It also spares registered clients. The discussion there names many of the cases below. Any further work should start from it.
+
+### Is it worth leaving out relays at all?
+
+"Relay all" is the revised design without ever leaving out a relay:
+
+<!-- table: airtime -->
+| Network | Channel busy today | Group messages reach: today / relay all / leave out | Confirmed in 30 s | Never confirmed | Airtime against today: relay all / leave out |
+|---|---:|---:|---:|---:|---:|
+| Hubs, very quiet (0.1 group messages a minute) | 2% | 93% / 95% / 95% | 57% / 58% / 71% | 26% / 17% / 10% | 100% / 78% |
+| Hubs, 0.5 a minute | 14% | 79% / 85% / 83% | 45% / 52% / 58% | 37% / 21% / 15% | 83% / 65% |
+| Hubs, 2 a minute | 19% | 74% / 78% / 80% | 43% / 45% / 45% | 39% / 23% / 20% | 88% / 73% |
+| Hubs, 5 a minute | 28% | 64% / 66% / 70% | 34% / 28% / 36% | 49% / 36% / 26% | 98% / 79% |
+| Even, 8 neighbours, very quiet | 2% | 96% / 99% / 99% | 87% / 92% / 92% | 5% / 1% / 1% | 110% / 97% |
+| Even, 25 neighbours, 5 a minute | 56% | 81% / 84% / 93% | 67% / 29% / 70% | 15% / 5% / 0% | 119% / 67% |
+<!-- end -->
+
+On a busy or dense network it clearly is. On a quiet one it matters much less, and relaying everything would do no great harm there. Real networks are often quiet: a high repeater near Atlanta [heard traffic 1.7% of the time](https://loomwave.org/rfc/case-study-meshcore.md), while the busiest ones in the UK are [receiving 23 to 24% of the day](https://meshcore.co.uk/blog/damaged-packets.html).
+
+Low average use doesn't mean few collisions, though. In the model, about three quarters of what a radio receives overlaps with *another copy of the same flood*, even when the channel is busy only 2% of the time, because the relays all start within a second or two. If collisions did no harm, group messages would reach 99% of people instead of 93% on the very quiet network, and 90% instead of 74% at 2 messages a minute.
+
+### Do more repeaters help?
+
+The same area and the same traffic, but more repeaters at random places:
+
+<!-- table: density -->
+| Network | Channel busy today | Group messages reach: today / relay all / leave out | Confirmed in 30 s | Never confirmed | Airtime against today: relay all / leave out |
+|---|---:|---:|---:|---:|---:|
+| 75 repeaters | 14% | 75% / 78% / 79% | 50% / 48% / 58% | 34% / 23% / 16% | 93% / 75% |
+| 150 repeaters | 19% | 74% / 78% / 80% | 43% / 45% / 45% | 39% / 23% / 20% | 88% / 73% |
+| 300 repeaters | 29% | 72% / 74% / 78% | 38% / 37% / 46% | 43% / 22% / 17% | 86% / 63% |
+<!-- end -->
+
+Beyond the point where everybody is covered, more repeaters cost airtime and bring nothing. Real owners fill gaps instead of choosing random places, so this shows the effect of repeaters that nobody needed.
+
+### How the model treats collisions
+
+A receiver locks on to a preamble and stays with that packet. The packet survives if it is 3 dB stronger than everything else together. One that is 6 dB stronger can take over during the first 70% of the preamble. If it comes later, both are lost. [Measurements on the SX1276](https://arxiv.org/abs/1905.01679) suggest that the time for taking over is shorter, and sources give 1 to 6 dB for the difference in strength. With 1 dB, 6 dB, or only 15% of the preamble, the results shift by up to 8 points, but the revised design stays ahead of today's firmware in all of them.
+
 ## Where it is still worse than today
 
 - **During the changeover, quick confirmations drop.** With a quarter or half of the nodes upgraded, 39% and 40% of messages are confirmed within 30 seconds on a hub network, against 44% today. Fewer are lost altogether (37% and 32%, against 40%).

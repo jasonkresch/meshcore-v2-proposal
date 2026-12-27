@@ -66,7 +66,8 @@ NETWORKS = {
     "hubs, homes": dict(HUBS, group_rate=2, homes=.15), "hubs, bursts": dict(HUBS, group_rate=2, poisson=1, chat=.7),
     "even 4": dict(neighbours=4, group_rate=1), "even 8": dict(neighbours=8, group_rate=5), "even 25": dict(neighbours=25, group_rate=5),
 }
-FIRST_SEED = {"hubs": 301}               # REVISED was tuned on 101 to 104
+RELAY_ALL = dict(REVISED, cancel=0, cover=0, cover_any=0, thin=0, group_max_age=1e9)     # the same, but nobody leaves out a relay
+FIRST_SEED = {"hubs": 301, "airtime": 301}               # REVISED was tuned on 101 to 104
 
 
 def experiments():
@@ -76,6 +77,17 @@ def experiments():
         yield "hubs", f"{name}/chance", 6, dict(network, mode=TODAY, per_person=1, salt=7)      # today again, with other random events
         yield "hubs", f"{name}/prototype", 6, dict(network, **CURRENT, per_person=1)
         yield "hubs", f"{name}/revised", 6, dict(network, **REVISED, per_person=1)
+    # Does it pay to leave out relays? What do collisions cost? And do more repeaters in the same area help?
+    quiet = dict(group_rate=.1, direct_rate=.1, hours=8)
+    for name, network in {"hubs 0.1": dict(HUBS, **quiet), "even8 0.1": dict(neighbours=8, **quiet), "hubs 0.5": dict(HUBS, group_rate=.5), "hubs 2": dict(HUBS, group_rate=2),
+                          "hubs 5": dict(HUBS, group_rate=5), "even25 5": dict(neighbours=25, group_rate=5), "75 repeaters": dict(HUBS, group_rate=2, repeaters=75, neighbours=2.5),
+                          "300 repeaters": dict(HUBS, group_rate=2, repeaters=300, neighbours=10)}.items():
+        for kind, o in {"today": dict(mode=TODAY), "harmless": dict(mode=TODAY, capture=-200), "revised": REVISED, "relay all": RELAY_ALL}.items():
+            if kind != "harmless" or name in ("hubs 0.1", "even8 0.1", "hubs 2", "hubs 5", "even25 5"):
+                yield "airtime", f"{name}/{kind}", 4, dict(network, relock=.7, per_person=1) | o
+    for name, o in {"6 dB": dict(capture=6), "1 dB": dict(capture=1), "15% of the preamble": dict(relock=.15)}.items():
+        yield "airtime", f"{name}/today", 4, dict(HUBS, group_rate=2, relock=.7, mode=TODAY, per_person=1) | o
+        yield "airtime", f"{name}/revised", 4, dict(HUBS, group_rate=2, relock=.7, per_person=1) | REVISED | o
     for share in (.25, .5):
         yield "hubs", f"hubs, medium/prototype on {share}", 6, dict(HUBS, group_rate=2, upgraded=share, **CURRENT, per_person=1)
         yield "hubs", f"hubs, medium/revised on {share}", 6, dict(HUBS, group_rate=2, upgraded=share, **REVISED, per_person=1)

@@ -28,6 +28,7 @@ static double sf = 8, cr = 5;                                 // spreading facto
 static double slow_fade = 3, noise_spread = 2;                // dB: fading over minutes; difference in noise between places
 static double strong_share = 0, strong_gain = 8;                // share of repeaters that transmit so many dB louder than the rest
 static double capture = 3;                                    // dB by which a packet must beat interference
+static double relock = .7;      // for this share of the preamble, a receiver can still be won over by a packet that is 6 dB stronger
 static double sense_prob = 0.9;                               // chance that channel sensing notices a transmission
 static double upgraded = 1;                                   // share of nodes running stage 1 (mode 1)
 static double native_ready = 1;                               // share of repeaters that relay native v2 floods (mode 2)
@@ -65,7 +66,7 @@ static struct { const char *name; double *value; } options[] = {
 #define OPTION(x) {#x, &x}
     OPTION(mode), OPTION(seed), OPTION(hours), OPTION(repeaters), OPTION(people), OPTION(neighbours), OPTION(direct_rate),
     OPTION(group_rate), OPTION(text), OPTION(sf), OPTION(cr), OPTION(slow_fade), OPTION(noise_spread),
-    OPTION(strong_share), OPTION(strong_gain), OPTION(capture),
+    OPTION(strong_share), OPTION(strong_gain), OPTION(capture), OPTION(relock),
     OPTION(sense_prob), OPTION(upgraded), OPTION(native_ready), OPTION(event_at), OPTION(fail_share), OPTION(move_share),
     OPTION(max_attempts), OPTION(no_routes), OPTION(timer_scale), OPTION(policy), OPTION(long_flood_timer), OPTION(cancel),
     OPTION(scale_wait), OPTION(sense), OPTION(backoff), OPTION(direct_first), OPTION(thin), OPTION(group_max_age), OPTION(hop_retry),
@@ -77,7 +78,7 @@ static struct { const char *name; double *value; } options[] = {
 // ---- constants ------------------------------------------------------------------------------------------------------
 
 #define STEP 0.002
-#define MAX_NODES 320
+#define MAX_NODES 380
 #define MAX_ON_AIR 96
 #define QUEUE_SIZE 32         // MeshCore's packet pool on repeaters
 #define MAX_WATCHED 16
@@ -129,7 +130,7 @@ typedef struct { uint8_t bits[MAX_NODES / 8 + 1]; } NodeSet;
 typedef struct { Packet p; double due, queued_at; int priority, tries, copies; NodeSet senders; } Queued;     // senders: who has sent it, as far as known
 typedef struct { Packet p; double deadline; int tries, used; } Watched;       // sent on; waiting to hear the next hop
 typedef struct { Packet p; int from, on, tries; double start, end; } OnAir;
-typedef struct { int tx; double signal, interference; } Receiving;           // tx is an index in on_air, or -1
+typedef struct { int tx; double signal, interference; int overlap, same, late; } Receiving;           // tx is an index in on_air, or -1
 typedef struct { int known, n, has_backup, backup_n; short route[MAX_HOPS], backup[MAX_HOPS]; } Route;
 
 typedef struct {
@@ -522,7 +523,7 @@ static double relay_window(int n, const Packet *p) {
 static int sends_quietly(int n) { return home_copy == 3 || (home_copy == 2 && nodes[n].has_home); }
 static int copies_to_cancel(int n) {
   int in_range = nodes[n].in_range;
-  if (cover_any && nodes[n].new_firmware && cancel && !nodes[n].relays_all) return 1;
+  if (cover_any && nodes[n].new_firmware && cancel && !nodes[n].relays_all && nodes[n].load / 60 >= cancel_load) return 1;
   if (!nodes[n].new_firmware || !cancel || in_range <= 5 || nodes[n].relays_all || nodes[n].load / 60 < cancel_load) return 999;
   return in_range <= 10 ? 3 : 2;
 }
@@ -782,13 +783,20 @@ static void transmit(int n, const Queued *q) {
     double as_interference = power(signal);
     if (signal < limit - 15) continue;
     if (rx->tx >= 0) {
-      if (now - on_air[rx->tx].start < preamble * .7 && signal > rx->signal + 6 && signal >= limit) {
-        *rx = (Receiving){slot, signal, power(rx->signal)};           // much stronger, and early enough to take over
+      if (now - on_air[rx->tx].start < preamble * relock && signal > rx->signal + 6 && signal >= limit) {
+        int same = on_air[rx->tx].p.id == q->p.id;
+        *rx = (Receiving){slot, signal, power(rx->signal), 1, same, 0};           // much stronger, and early enough to take over
       } else {
+        if (signal > rx->signal - 20) { rx->overlap = 1; rx->same |= on_air[rx->tx].p.id == q->p.id; }
+        if (signal > rx->signal + capture) rx->late = 1;
         rx->interference = fmax(rx->interference, as_interference + interference_at(j, slot, rx->tx));
       }
     } else if (signal >= limit) {
-      *rx = (Receiving){slot, signal, interference_at(j, slot, -1)};
+      *rx = (Receiving){slot, signal, interference_at(j, slot, -1), 0, 0, 0};
+      if (rx->interference > 0 && signal - 10 * log10(rx->interference) < 20) {
+        rx->overlap = 1;
+        for (int i = 0; i < MAX_ON_AIR; i++) rx->same |= on_air[i].on && i != slot && on_air[i].p.id == q->p.id && snr[on_air[i].from][j] > signal - 20;
+      }
     }
   }
 }
@@ -824,6 +832,8 @@ static void try_to_send(int n) {
   transmit(n, &q);
 }
 
+static long overlaps[3][3];     // receptions: alone, with another message, with another copy of the same; received, lost, lost to a later and stronger one
+
 static void finish_transmissions(void) {
   if (!on_air_count) return;
   for (int k = 0; k < MAX_ON_AIR; k++) {
@@ -837,7 +847,9 @@ static void finish_transmissions(void) {
       Receiving rx = nodes[n].rx;
       nodes[n].rx.tx = -1;
       if (!nodes[n].alive || rx.signal < limit) continue;
-      if (rx.interference > 0 && rx.signal - 10 * log10(rx.interference) < capture) continue;     // lost in a collision
+      int lost = rx.interference > 0 && rx.signal - 10 * log10(rx.interference) < capture;
+      overlaps[rx.overlap ? 1 + rx.same : 0][lost ? 1 + rx.late : 0]++;
+      if (lost) continue;                                              // in a collision
       hear(n, tx, rx.signal);
     }
     sent_on(tx->from, &tx->p, tx->tries);
@@ -1059,6 +1071,7 @@ static void print_results(double busy) {
     long got = 0;
     printf(",\"people\":[");
     for (int i = relays; i < count; i++) { printf("%s%.4f", i > relays ? "," : "", (double)nodes[i].got / fmax(nodes[i].could_get, 1)); got += nodes[i].got; }
+    printf("],\"overlaps\":[%ld,%ld,%ld,%ld,%ld,%ld,%ld,%ld,%ld", overlaps[0][0], overlaps[0][1], overlaps[0][2], overlaps[1][0], overlaps[1][1], overlaps[1][2], overlaps[2][0], overlaps[2][1], overlaps[2][2]);
     printf("],\"group_delay\":%.2f,\"links\":[", got ? group_delay / got : 0);
     for (int i = 0; i < relays; i++) {
       int links = 0;

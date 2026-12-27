@@ -106,6 +106,20 @@ def hubs(t):
                  "Never confirmed: today / first / revised", "Group message takes: today / first / revised", "Airtime against today: first / revised"], rows)
 
 
+AIRTIME_NAMES = {"hubs 0.1": "Hubs, very quiet (0.1 group messages a minute)", "hubs 0.5": "Hubs, 0.5 a minute", "hubs 2": "Hubs, 2 a minute", "hubs 5": "Hubs, 5 a minute",
+                 "even8 0.1": "Even, 8 neighbours, very quiet", "even25 5": "Even, 25 neighbours, 5 a minute"}
+DENSITY_NAMES = {"75 repeaters": "75 repeaters", "hubs 2": "150 repeaters", "300 repeaters": "300 repeaters"}
+
+
+def airtime(t, names=AIRTIME_NAMES):
+    rows = []
+    for key, name in names.items():
+        x = [t["airtime", f"{key}/{kind}"] for kind in ("today", "relay all", "revised")]
+        rows.append([name, share(x[0]["channel_busy"]), *(" / ".join(share(r[f]) for r in x) for f in ("group_reach", "confirmed_in_30s", "never_confirmed")),
+                     " / ".join(share(r["airtime_per_hour_s"] / x[0]["airtime_per_hour_s"]) for r in x[1:])])
+    return grid(["Network", "Channel busy today", "Group messages reach: today / relay all / leave out", "Confirmed in 30 s", "Never confirmed", "Airtime against today: relay all / leave out"], rows)
+
+
 def switching():
     out = subprocess.run([str(summarise.ex.HERE / "switching")], capture_output=True, text=True, check=True).stdout
     (summarise.ex.HERE / "results/switching.csv").write_text(out)
@@ -125,7 +139,7 @@ def switching():
 
 if __name__ == "__main__":
     t = summarise.table()
-    tables = dict(main=main_table(t), parts=parts(t), patches=patches(t), switching=switching(), homes=homes(t), prototype=prototype(t), hubs=hubs(t))
+    tables = dict(main=main_table(t), parts=parts(t), patches=patches(t), switching=switching(), homes=homes(t), prototype=prototype(t), hubs=hubs(t), airtime=airtime(t), density=airtime(t, DENSITY_NAMES))
     for path in (ROOT / "README.md", ROOT / "docs/stage-1.md", ROOT / "docs/stage-2.md", ROOT / "docs/real-networks.md", ROOT / "patches/README.md"):
         text = path.read_text()
         new = re.sub(r"(<!-- table: (\w+) -->\n).*?(\n<!-- end -->)", lambda m: m[1] + tables[m[2]] + m[3], text, flags=re.S)
