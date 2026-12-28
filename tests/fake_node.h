@@ -22,6 +22,12 @@
 #ifndef SECRET_ARG
 #define SECRET_ARG const uint8_t*
 #endif
+#ifndef SECRET_CONST
+#define SECRET_CONST const
+#endif
+#ifndef SEND_RESULT
+#define SEND_RESULT bool
+#endif
 #ifndef QUEUE_LENGTH
 #define QUEUE_LENGTH getOutboundTotal()
 #endif
@@ -34,7 +40,7 @@ Identity::Identity() { memset(pub_key, 0, PUB_KEY_SIZE); }
 bool Identity::verify(const uint8_t*, const uint8_t*, int) const { return true; }
 LocalIdentity::LocalIdentity() {}
 void LocalIdentity::sign(uint8_t* sig, const uint8_t*, int) const { memset(sig, 1, SIGNATURE_SIZE); }
-void LocalIdentity::calcSharedSecret(uint8_t* secret, SECRET_ARG) const { memset(secret, 0x11, PUB_KEY_SIZE); }
+void LocalIdentity::calcSharedSecret(uint8_t* secret, SECRET_ARG) SECRET_CONST { memset(secret, 0x11, PUB_KEY_SIZE); }
 }
 
 struct FakeRadio : mesh::Radio {
@@ -49,10 +55,10 @@ struct FakeRadio : mesh::Radio {
   }
   uint32_t getEstAirtimeFor(int) override { return 400; }
   float packetScore(float, int) override { return 1; }
-  bool startSendRaw(const uint8_t* bytes, int len) override { sent.push_back(Bytes(bytes, bytes + len)); return true; }
+  SEND_RESULT startSendRaw(const uint8_t* bytes, int len) override { sent.push_back(Bytes(bytes, bytes + len)); return (SEND_RESULT)true; }
   bool isSendComplete() override { return true; }
   void onSendFinished() override {}
-  bool isInRecvMode() const override { return true; }
+  bool isInRecvMode() const { return true; }
   float getLastSNR() const override { return snr; }
 };
 struct FakeMillis : mesh::MillisecondClock {
@@ -96,7 +102,9 @@ struct FakeRepeater : Parts, mesh::Mesh {
     AdvertDataParser parser(data, len);
     advert_ok = parser.isValid() && parser.hasName();
     advert_name = parser.getName();
+  #ifndef NO_FEATURES
     advert_feature1 = parser.getFeat1();
+  #endif
   }
 #ifdef PATCHED
   // As in examples/simple_repeater/MyMesh.cpp, which cannot be built here

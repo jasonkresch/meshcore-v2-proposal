@@ -1,4 +1,4 @@
-# Version 2 specification (draft 4)
+# Version 2 specification (draft 5)
 
 **This is a draft for discussion. No cryptographer has reviewed it. Please don't use it to protect real messages.**
 
@@ -18,6 +18,8 @@ These let a repeater pass on packets it can't read. [Patch 0003](../patches) imp
 4. A repeater that does not know the version adds or removes its own ID in the path, exactly as in version 1, and changes nothing else.
 5. All unknown versions together may take up at most a tenth of a repeater's airtime.
 
+Header bits 6-7 allow four versions. The last one should be kept for a format with a larger version field.
+
 Rule 2 is there because version 2 relays update a hop field. If other repeaters compared the whole packet, every updated copy would look new to them, and floods would multiply.
 
 A repeater that passes a packet on without understanding it also leaves its link out of the route cost and its ID out of the list of hops passed. Routes through it then look better than they are. That is acceptable for a few stragglers, but it's why such repeaters [don't count as ready](stage-2.md#when-an-area-switches-over).
@@ -33,7 +35,7 @@ A repeater that passes a packet on without understanding it also leaves its link
 |---|---|---|
 | Header | 1 | bits 0-1 route type and bits 2-5 packet type; bits 6-7 = `01` |
 | Region codes | 0 or 4 | as version 1, but computed over the type and the last 8 bytes |
-| Path length | 1 | as version 1. Version 2 uses 2-byte IDs (`01` in bits 6-7) |
+| Path length | 1 | as version 1. Native packets use 2-byte IDs (`01` in bits 6-7) |
 | Path | 2 per hop | flood: repeaters passed so far. Routed: repeaters still to come |
 | Hop field | 1, 2, or 1 + 2 per hop passed | flood: route cost. Local flood: route cost, relays still allowed. Routed: number of hops passed (bits 0-5), then their IDs. Bit 7 of that number: somebody has changed the route |
 | Fixed part | see below | never changed by relays |
@@ -179,7 +181,7 @@ Times are for the default radio settings. `t` is the packet's airtime.
 
 **Along a route.** Each repeater moves its ID from the path to the hops passed, and passes the packet on after a random 0 to 0.3`t`. Then it listens for the next one to do the same, and sends again if it doesn't, with the [waits of stage 1](stage-1.md#hop-retries). A repeater that receives a packet it has already forwarded answers with a hop receipt, so that the one before it can stop. The last repeater sends a receipt twice, because nobody confirms that one.
 
-**Detour.** After the last try without an answer, the repeater looks in its [neighbour maps](stage-1.md#neighbour-map) for one that hears it and is heard by the hop after the silent one. It puts that repeater in the path instead and tries again, with the hops passed as before. On arrival, the recipient sees which way the packet really came.
+**Detour.** After the last try without an answer, the repeater looks in its [neighbour maps](stage-1.md#neighbour-map) for one that hears it and is heard by the hop after the silent one. That one must be [ready for native packets](stage-2.md#when-an-area-switches-over), or it would drop them. The repeater puts it in the path instead and tries again, with the hops passed as before. On arrival, the recipient sees which way the packet really came.
 
 **Route broken.** Without a detour, the repeater reports back to the sender along the hops passed. The sender then sends the message again by itself, along the backup route if it has one, and as a flood otherwise. In a message sent along another route in this way, bit 7 of the hop field is set. The recipient then answers with a route return, along the way the message came, so that both sides use the working route from then on. The report is not authenticated. All it can do is change which route is tried next.
 
@@ -191,7 +193,7 @@ Times are for the default radio settings. `t` is the packet's airtime.
 
 ## 9. Inside a version 1 packet
 
-Until an area is ready, version 2 travels in a version 1 "group data" packet, which every existing repeater passes on:
+Group messages always travel in a version 1 "group data" packet, and private messages do so wherever a [native packet](stage-2.md#when-an-area-switches-over) might not arrive. [Every release since 1.0.0](stage-2.md#how-old-repeaters-treat-new-packets) passes such packets on:
 
 ```
 | v1 header, type 6 | region codes | path length | path | F2 | v2 header, route bits 0 | fixed part |
@@ -199,8 +201,9 @@ Until an area is ready, version 2 travels in a version 1 "group data" packet, wh
 
 - `F2` is the *proposed* marker. Any channel hash can begin with it, so a node that knows such a channel checks version 1's MAC first.
 - There is no hop field, because version 1 repeaters compare the whole payload and would take an updated copy for a new packet.
-- The fixed part is identical in both forms. A version 2 repeater could therefore convert a packet next to an old repeater without any keys. This would solve the [problem at borders](stage-2.md#borders). It has not been implemented or simulated.
-- It costs 1 byte more than a native packet.
+- The fixed part is identical in both forms, and is sealed in the same way.
+- The path uses the length of IDs that is set on the sender's radio. It must not switch to longer ones by itself, because firmware 1.13 and older drops them.
+- It costs 1 byte more than a native packet with IDs of the same length.
 - The largest version 1 payload leaves room for 166 bytes of plaintext. That is enough for the 160 characters that MeshCore apps allow, with the time.
 - Types 4, 6 and 7 never travel this way.
 - Repeaters that thin out group traffic ([patch 0002](../patches)) should look at the inner type, so that private messages are not treated as group messages.
@@ -209,7 +212,7 @@ Until an area is ready, version 2 travels in a version 1 "group data" packet, wh
 
 A version 2 channel has a 16-byte secret like any other, and is recognised by its **name**: `v2:` at the start means that everything in it uses version 2, and `v2s:` that messages are signed as well. The name travels with the key when a channel is shared as a link or QR code, so this works with today's apps, and everybody in the channel makes the same choice. In such a channel, version 1 messages are refused.
 
-A message goes out inside version 1, or natively where the [area](stage-2.md#when-an-area-switches-over) is on and every repeater in it is ready. "From" is the first 2 bytes of the author's public key. Unlike version 1, the packet doesn't carry a name. The recipient looks it up among its contacts, and shows the 2 bytes as `A1B2` if there is none.
+A message always goes out [inside version 1](#9-inside-a-version-1-packet). It has no receipt, so nobody would notice if an old repeater had dropped a native one. A recipient must accept both forms, so that this can change one day. "From" is the first 2 bytes of the author's public key. Unlike version 1, the packet doesn't carry a name. The recipient looks it up among its contacts, and shows the 2 bytes as `A1B2` if there is none.
 
 **Signed messages.** Everybody in a channel has its key, so the key doesn't prove who has written something. A signature does. The author signs
 
@@ -231,5 +234,4 @@ with the Ed25519 key of their adverts. The signature takes 64 bytes, which leave
 4. Should "to" and "from" be hidden? They let an observer link messages. Hiding them costs either bytes or many trial decryptions.
 5. How are lost or stolen keys revoked?
 6. Do route costs measured by different radios compare well enough?
-7. Should adverts in version 2 carry height and antenna data? See [stage 2](stage-2.md#capability-bits).
-8. Requests, logins and telemetry still use version 1. They need rules of their own, because they give commands.
+7. Requests, logins and telemetry still use version 1. They need rules of their own, because they give commands.

@@ -114,7 +114,7 @@ MAIN = [("People reached by a group message", "group_reach"), ("Worst-served ten
 def final(t):
     kinds = ("today", "stage 1", "native")
     rows = [[name, *(share(t["final", f"{level}/{kind}"][field]) for level in ("quiet", "medium", "busy") for kind in kinds)] for name, field in MAIN]
-    return grid(["Higher is better", "Quiet: today", "Stage 1", "Version 2", "Medium: today", "Stage 1", "Version 2", "Busy: today", "Stage 1", "Version 2"], rows)
+    return grid(["Higher is better", "Quiet: today", "Stage 1", "Native v2", "Medium: today", "Stage 1", "Native v2", "Busy: today", "Stage 1", "Native v2"], rows)
 
 
 COLUMNS = [("Group messages reach", "group_reach"), ("Worst served", "worst_served"), ("Private, confirmed in 30 s", "confirmed_in_30s"), ("Private, confirmed", "confirmed"),

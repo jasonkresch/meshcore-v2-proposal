@@ -14,7 +14,7 @@ git apply ../meshcore-v2-proposal/patches/0001-take-turns-leave-out-covered-rela
 
 | Patch | Stage | Lines of code | What it does | Needs | Off unless built with |
 |---|---|---|---|---|---|
-| 0001 take turns, leave out covered relays | 1 | +777 | Repeaters exchange neighbour maps. The one that reaches the most others relays first. A relay is left out if every neighbour has probably heard the packet, and nobody depends on this repeater | | `-D NEIGHBOUR_MAPS -D ADAPTIVE_RELAY` |
+| 0001 take turns, leave out covered relays | 1 | +822 | Repeaters exchange neighbour maps. The one that reaches the most others relays first. A relay is left out if every neighbour has probably heard the packet, and nobody depends on this repeater | | `-D NEIGHBOUR_MAPS -D ADAPTIVE_RELAY` |
 | 0002 private messages first, listen before sending | 1 | +84 | Group messages and adverts wait behind private ones, and needless relays of group messages are left out sooner as the channel fills. Turns on channel sensing (`cad`) once after the update | 0001 | `-D CHANNEL_SENSING`, and as above |
 | 0003 relay newer versions | 2 | +60 -4 | Passes on packets of a newer version unread, for up to a tenth of the airtime | | `-D RELAY_NEWER_VERSIONS` |
 | 0004 advert capability bits | 2 | +11 -2 | Lets a node say what it can do | | `-D ADV_CAPABILITIES=...` |
@@ -25,11 +25,13 @@ The line counts leave out documentation. Every patch that adds a command or a pa
 
 **What changed since the first version of these patches:** the old 0001 dropped a relay after hearing two or three copies. That is simpler, but around well-connected repeaters it [left people without messages](../docs/real-networks.md), so please don't use it. The new 0001 goes by neighbour maps instead. 0002 no longer thins out relays that somebody still needs. 0003 got its limit on airtime. 0006 is new.
 
+**Which one to propose first:** 0003 is small and changes nothing today, but every repeater that is installed without it [limits later versions](../docs/stage-2.md#contents).
+
 Hop retries are missing on purpose, because [#2670](https://github.com/meshcore-dev/MeshCore/pull/2670) and [#2980](https://github.com/meshcore-dev/MeshCore/pull/2980) already cover them.
 
 ## The whole prototype
 
-[`prototype/v2-prototype.patch`](prototype/v2-prototype.patch) contains everything that the prototype adds to MeshCore: the changes above, detours, companion timers, secure private messages with key renewal, native version 2 with switching over by area, and secure group channels. It goes on top of `dev` at the same commit **with #2670 merged**, which is the branch [`v2-base`](https://github.com/jasonkresch/MeshCore/tree/v2-base) of the fork:
+[`prototype/v2-prototype.patch`](prototype/v2-prototype.patch) contains everything that the prototype adds to MeshCore: the changes above, detours, companion timers, version 2 for private messages with key renewal, version 2 group channels, and native version 2 packets for private messages where the repeaters can forward them. It goes on top of `dev` at the same commit **with #2670 merged**, which is the branch [`v2-base`](https://github.com/jasonkresch/MeshCore/tree/v2-base) of the fork:
 
 ```
 git clone --branch v2-base https://github.com/jasonkresch/MeshCore.git
@@ -50,6 +52,7 @@ The lines in `examples/` that connect them to the firmware can't be tested that 
 Known gaps:
 
 - 0001 has to learn who is around before it leaves out anything, so in the first 15 hours after a start it relays everything.
+- People with older firmware who rarely send anything [can be missed](../docs/stage-1.md#home-repeaters).
 - Somebody who can copy a neighbour's packets and signal strength can make a repeater believe that everybody is covered. The effect is limited to what one transmitter can reach.
 - If #2670 is merged as well, 0003 needs one more change: `SimpleMeshTables` must look at the version before it takes a packet of type 3 for an ACK. The prototype has it.
 

@@ -1,4 +1,5 @@
-// When may a node send version 2 packets as such, instead of inside version 1? See docs/stage-2.md.
+// When may a node send a private message as a native version 2 packet, instead of inside version 1? See docs/stage-2.md.
+// Group messages always go inside version 1: they have no receipts, so nobody would notice if an old repeater had dropped one.
 #pragma once
 #include <stdint.h>
 

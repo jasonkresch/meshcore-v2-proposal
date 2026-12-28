@@ -38,18 +38,18 @@ MeshCore floods the first message to a person, learns the route that it took, an
 - The first route that arrives is used, even if its links are weak.
 - Messages are encrypted with AES in ECB mode and have a 2-byte integrity check. Replay protection is incomplete, and a receipt can confirm a guess about the text of a message. Much of this has been discussed in public, beginning with [#259](https://github.com/meshcore-dev/MeshCore/issues/259).
 
-Most of the delivery problems can be solved without a change to the packet format. The security problems need a new format. Existing repeaters drop packets with a version number that they do not know, but they forward a version 2 message that is carried inside a version 1 packet.
+Most of the delivery problems can be solved without a change to the packet format. The security problems need a new format. Existing repeaters drop packets with a version number that they do not know, but they forward a version 2 message that is carried inside a version 1 packet. This was tested with [all 37 repeater releases](docs/stage-2.md#how-old-repeaters-treat-new-packets) since March 2025.
 
 ## Simulation results
 
 The simulated networks have 150 repeaters and 60 people. They have a few repeaters with many neighbours and many with few, like the networks that [public analyzers show](docs/real-networks.md#what-real-networks-look-like). The traffic consists of group messages, private messages, adverts, and requests to repeaters. "Quiet", "medium" and "busy" mean 0.5, 2 and 5 group messages per minute, and other traffic in proportion.
 
-![Six charts, each with one line for quiet, medium and busy networks, from the current firmware to stage 1 to version 2](docs/figures/by-traffic.png)
+![Six charts, each with one line for quiet, medium and busy networks, from the current firmware to stage 1 to native version 2](docs/figures/by-traffic.png)
 
 <details><summary>The same data as a table</summary>
 
 <!-- table: final -->
-| Higher is better | Quiet: today | Stage 1 | Version 2 | Medium: today | Stage 1 | Version 2 | Busy: today | Stage 1 | Version 2 |
+| Higher is better | Quiet: today | Stage 1 | Native v2 | Medium: today | Stage 1 | Native v2 | Busy: today | Stage 1 | Native v2 |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
 | People reached by a group message | 88% | 91% | 91% | 72% | 74% | 76% | 54% | 54% | 54% |
 | Worst-served tenth of people | 78% | 82% | 82% | 65% | 67% | 69% | 48% | 48% | 49% |
@@ -61,11 +61,13 @@ The simulated networks have 150 repeaters and 60 people. They have a few repeate
 
 </details>
 
+"Native v2" is an upper limit. In these simulations, all packets were native version 2 packets, and all repeaters could forward them. In the present design, only private messages can be native. Carried messages have the results of stage 1.
+
 "Worst-served tenth" means the 10% of people who receive the fewest group messages. *Airtime efficiency* is the minimum airtime that is needed for the same deliveries, divided by the airtime that was used. The simulator's README describes [how it is computed](simulator/README.md#airtime-efficiency).
 
 ![Share of all group messages that each person receives, from the lowest to the highest](docs/figures/everybody.png)
 
-Most of the improvement comes from stage 1. Version 2 adds the security functions and better routes.
+Most of the improvement comes from stage 1. Version 2 adds the security functions.
 
 The busy network has more traffic than the channel can carry: the channel is in use 36% of the time. This is more than on the busiest real networks that we found. On such a network, the changes do not increase the number of people who receive a group message.
 
@@ -73,14 +75,16 @@ The improvements on real networks will probably be smaller than in the simulatio
 
 ## Stages
 
-| | Stage 1: forwarding | Stage 2: introducing version 2 | Stage 3: native version 2 |
+| | Stage 1: forwarding | Stage 2: introducing version 2 | Stage 3: native version 2 (optional) |
 |---|---|---|---|
-| Contents | Hop retries, neighbour maps, relay order, fewer relays, home repeaters | Version 2 for private messages and group channels, forwarding of unknown versions | No new firmware. Version 2 packets are sent directly where the repeaters can forward them |
-| Works with existing nodes | Yes, from the first update | Yes | Yes. Version 1 is still forwarded |
+| Contents | Hop retries, neighbour maps, relay order, fewer relays, home repeaters | Version 2 for private messages and group channels, carried inside version 1 packets. Forwarding of unknown versions | No new firmware. Private messages are sent as native version 2 packets where the repeaters can forward them |
+| Works with existing nodes | Yes, from the first update | Yes | Yes. Group messages are always carried, and version 1 is still forwarded |
 | Repeater owners | [Update. No settings have to be changed](docs/operators.md) | Update. The owner can decide that the repeater does not take part in stage 3 | Nothing to do |
-| People with a radio | Fewer lost messages | Private messages use version 2 when both people have updated | Messages arrive sooner after a change in the network |
+| People with a radio | Fewer lost messages | Private messages use version 2 when both people have updated | Better routes for private messages |
 | Complete when | Field tests that include existing repeaters show an improvement | The cryptography has been reviewed, and two independent implementations agree | No fixed end |
-| Details | [docs/stage-1.md](docs/stage-1.md) | [docs/stage-2.md](docs/stage-2.md) | [docs/v2-spec.md](docs/v2-spec.md) |
+| Details | [docs/stage-1.md](docs/stage-1.md) | [docs/stage-2.md](docs/stage-2.md) | [docs/stage-2.md](docs/stage-2.md#when-an-area-switches-over) |
+
+Of all changes, the [forwarding of unknown versions](docs/stage-2.md#contents) should be merged first. Every repeater that is installed without it limits later versions.
 
 ### Example
 
@@ -91,21 +95,15 @@ Ann sends a message to Ben. There are three repeaters on the route, and the seco
 - **Stage 2:** Forwarding works as in stage 1. If Ann and Ben have both updated, the text is encrypted with version 2 and carried inside a version 1 packet.
 - **Stage 3:** The message is sent as a version 2 packet. Ben's radio reports the new route to Ann. If the message is not confirmed, Ann's radio sends it again inside a version 1 packet.
 
-### When native version 2 is used
+### Old repeaters
 
-```mermaid
-stateDiagram-v2
-    direction LR
-    Dormant --> Trial: 95% of repeaters ready for 7 days
-    Trial --> On: version 2 adverts arrive 90% as often as version 1
-    On --> Trial: below 75% for 7 days
-    Trial --> Dormant: below 90% ready
-    On --> Dormant: below 90% ready
-```
+Some repeaters will never be updated, so the design does not depend on them being updated:
 
-Each node decides this for itself. It uses the list of repeaters that relayed a packet that it received in the past 7 days. There are no fixed areas with borders. Group messages are sent as native packets only if every repeater on the list is ready. A node that hears few repeaters usually remains in the trial, and its version 2 messages are carried inside version 1 packets, which adds one byte.
+- **Group messages are always carried** inside version 1 packets, which every release forwards.
+- **Private messages** are carried as well, unless every repeater on a known route can forward native packets, or nearly all repeaters that the sender has heard can do so. If a native message is not confirmed, the next attempt is carried.
+- **Repeaters** leave out a relay only if every neighbour has received the packet. A neighbour with older firmware is included in this.
 
-There is a [known problem](docs/stage-2.md#borders) at the border between updated and old repeaters: if a node has received nothing from the other side of the border for 7 days, its native group messages can stop there without notice. A solution is proposed but not implemented.
+The [stage 2 document](docs/stage-2.md) describes the rules, the tests with old releases, and the problems that these tests found. One problem is open: a person with older firmware who [rarely transmits](docs/stage-1.md#home-repeaters) and depends on a single updated repeater can miss group messages.
 
 Version 1 is not switched off automatically.
 
@@ -115,7 +113,7 @@ Everything in this table is in the [prototype](https://github.com/jasonkresch/Me
 
 | Function | Purpose | Code |
 |---|---|---|
-| [Hop retries](docs/stage-1.md#hop-retries) | Send a lost packet again from the repeater where it was lost | by Florian Sager, unchanged ([#2670](https://github.com/meshcore-dev/MeshCore/pull/2670)) |
+| [Hop retries](docs/stage-1.md#hop-retries) | Send a lost packet again from the repeater where it was lost | by Florian Sager, with one addition ([#2670](https://github.com/meshcore-dev/MeshCore/pull/2670)) |
 | [Neighbour maps and detours](docs/stage-1.md#neighbour-map) | Send a packet around a repeater that does not respond | maps in [patch 0001](patches), detours in the prototype |
 | [Relay order](docs/stage-1.md#taking-turns) | The repeater that reaches the most others relays first | [patch 0001](patches) |
 | [Leaving out relays](docs/stage-1.md#leaving-out-needless-relays) | Less airtime and fewer collisions | [patch 0001](patches) |
@@ -126,19 +124,27 @@ Everything in this table is in the [prototype](https://github.com/jasonkresch/Me
 | [Version 2 private messages](docs/v2-spec.md#9-inside-a-version-1-packet) inside version 1 packets | Encryption, receipts and replay protection between updated people | prototype |
 | [Key renewal](docs/v2-spec.md#7-key-renewal), [counters based on the time](docs/v2-spec.md#6-counters) | A stolen key does not decrypt older messages. Two radios can use the same identity | prototype |
 | [Version 2 group channels, optionally signed](docs/v2-spec.md#10-groups) | Authenticated encryption for groups, and proof of the sender | prototype |
-| [Native version 2](docs/v2-spec.md#8-delivery), [conditions for its use](docs/stage-2.md#when-an-area-switches-over) | Better routes, second routes, faster recovery | prototype |
+| [Native version 2](docs/v2-spec.md#8-delivery) for private messages, [conditions for its use](docs/stage-2.md#when-an-area-switches-over) | Better routes, second routes, faster recovery. Optional | prototype |
 
-**Not implemented:** version 2 for logins, requests and telemetry; storage of messages for recipients who are offline; reliable deletion of old keys from flash memory; the solution for borders; and builds of version 2 for boards other than the RAK4631.
+**Not implemented,** and why:
+
+| Item | Reason | Needed for the proposal? |
+|---|---|---|
+| Version 2 for logins, requests and telemetry | Not designed yet. These packets carry passwords and commands and need rules of their own. Repeaters would have to store keys and counters for each user | No, but before version 2 is complete |
+| Reliable deletion of old keys from flash memory | Technically difficult, because flash memory keeps old copies. Matters if a device is stolen and its memory is read | No, but before key renewal is relied on |
+| Builds of version 2 for boards other than the RAK4631 | Lack of time and of boards for testing. The six patches build for the Heltec V3 as well | Useful |
+| Protection of people with older firmware who rarely transmit | Found in the last review. A solution is [described](docs/stage-1.md#home-repeaters) | Yes |
+| Version 1's own security rules | Best decided by the MeshCore maintainers | No |
 
 ## Contents of this repository
 
 | Folder | Contents | State |
 |---|---|---|
-| [`proposal/`](proposal) | The full proposal as a PDF for sharing, and its source | Draft 9 |
+| [`proposal/`](proposal) | The full proposal as a PDF for sharing, and its source | Draft 10 |
 | [`docs/`](docs) | Stages 1 and 2, the [guide for repeater owners](docs/operators.md), the [register of settings](docs/settings.md), the version 2 specification, and [review notes on its cryptography](docs/crypto-review.md) | Draft |
 | [`patches/`](patches) | Six small patches for MeshCore's `dev` branch, and the whole prototype as one | Tested on a PC, and the six built for two boards. Not yet run on radios |
 | [`reference/`](reference) | Version 2 in Python and C++, with test vectors, and counters, key renewal, neighbour maps and the rules for native version 2 | Tested on a PC. Not reviewed |
-| [`tests/`](tests) | Tests that run MeshCore's own packet code, including six old releases | Passing |
+| [`tests/`](tests) | Tests that run MeshCore's own packet code, including all 37 repeater releases | Passing |
 | [`simulator/`](simulator) | The network model, every experiment, and [all results](simulator/results) | Not yet compared with a real mesh |
 
 To run the checks yourself:

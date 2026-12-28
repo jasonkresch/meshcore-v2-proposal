@@ -11,7 +11,7 @@ This page lists every setting that the proposal adds or changes, and says **who 
 | 🟠 **App: nice to have** | Works without the app. A change in the app would make it clearer or easier |
 | 🔴 **App: required** | Can't be used until the apps support it. At present, nothing has this label |
 
-Everything on this page is in the [prototype firmware](https://github.com/jasonkresch/MeshCore/tree/v2-prototype), unless it says *planned*. Nothing of it has been tried on radios yet.
+Everything on this page is in the [prototype firmware](https://github.com/jasonkresch/MeshCore/tree/v2-prototype), unless it says *planned*. Nothing of it has been tested on radios yet.
 
 ## Rules for new settings
 
@@ -37,8 +37,8 @@ Everything on this page is in the [prototype firmware](https://github.com/jasonk
 | `relay.timing` | `auto` | 🟡 Command | `manual` brings `txdelay` and `rxdelay` back |
 | `cad` (exists) | **`on`**, was `off` | 🟡 Command | Channel sensing. Switched on once at the first start after the update, and then left as the owner sets it |
 | `txdelay`, `rxdelay` (exist) | unchanged | 🟠 App: nice to have | Not used for floods while `relay.timing` is `auto`. An app that shows them should say so |
-| `v2.native` | `on` | 🟡 Command | Lets this repeater take part in stage 3 |
-| `get maps`, `get detours`, `get relay.cancel`, `get v2.native` | | 🟠 App: nice to have | Text for now. Good material for a screen that shows links, dependents and how far the area is |
+| `v2.native` | `on` | 🟡 Command | Lets this repeater take part in stage 3, which is optional |
+| `get maps`, `get detours`, `get relay.cancel`, `get v2.native` | | 🟠 App: nice to have | Text for now. Good material for a screen that shows links, dependents and which repeaters are ready |
 
 ## Companions
 
@@ -47,10 +47,11 @@ Everything on this page is in the [prototype firmware](https://github.com/jasonk
 | Retry timers and attempts | by the repeaters around | 🟢 Automatic | New timers where at least half of the repeaters are new, else today's. The app gets the time to wait from the firmware, as today |
 | Version 2 for private messages | per contact | 🟢 Automatic | As soon as both have it. No way back to version 1 without a signed advert |
 | Key renewal | per contact | 🟢 Automatic | [Fresh keys](v2-spec.md#7-key-renewal) soon after first contact, then every 30 days or 1,000 messages |
-| Native version 2 | by route and by area | 🟢 Automatic | [Stage 3](stage-2.md#when-an-area-switches-over) |
+| Native version 2, only for private messages | by what the repeaters can do | 🟢 Automatic | [Stage 3](stage-2.md#when-an-area-switches-over), optional |
+| `path.hash.mode` (exists) | unchanged, 1 byte | 🟡 Command | Length of the IDs in paths. Also applies to version 2 messages inside version 1. Firmware 1.13 and older [drops longer ones](operators.md#length-of-ids-in-paths) |
 | **Secure group channel** | by its name | 🟢 Automatic | A channel whose name begins with `v2:` uses version 2, and with `v2s:` it is signed as well. The name is part of the link or QR code, so [today's apps can create and share one](v2-spec.md#10-groups) |
 | `v2` | `on` | 🟡 Command | Sends private messages in version 2 |
-| `v2.native` | `on` | 🟡 Command | Sends them as native version 2 where the way is ready |
+| `v2.native` | `on` | 🟡 Command | Sends private messages as native version 2 where the repeaters are ready. Group messages never |
 | `v2.restart <name>` | | 🟡 Command | Begins anew with a contact, if messages can't be read any more |
 | `home.repeater` | `auto` | 🟡 Command, 🟠 App: nice to have | Tells the best repeater that you depend on it. `off` for those who don't want to transmit unasked, about twice a day |
 | `cad` | **`on`**, was `off` | 🟡 Command | Channel sensing |

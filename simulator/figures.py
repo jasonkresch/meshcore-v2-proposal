@@ -12,7 +12,7 @@ from matplotlib.lines import Line2D
 import summarise
 
 OUT = Path(__file__).parent.parent / "docs/figures"
-COLOURS = {"Current firmware": "#f47230", "Stage 1": "#00b894", "Version 2": "#257de0"}
+COLOURS = {"Current firmware": "#f47230", "Stage 1": "#00b894", "Native v2": "#257de0"}
 plt.rcParams.update({
     "font.family": ["Inter", "DejaVu Sans"], "font.size": 8.5, "axes.titlesize": 9, "axes.titleweight": "bold", "axes.titlelocation": "left",
     "axes.spines.top": False, "axes.spines.right": False, "axes.spines.left": False, "axes.edgecolor": "#c9c9c9", "axes.labelcolor": "#555555",
@@ -108,7 +108,7 @@ def by_traffic(rows):
         else:
             for v, side in zip(middle, label_sides(middle, top)):
                 ax.annotate(f"{v:.0f}%", (1, v), xytext=(0, 6 * side), textcoords="offset points", va="bottom" if side > 0 else "top", ha="center", zorder=4)
-        ax.set_xticks(range(3), ["Current", "Stage 1", "Version 2"])
+        ax.set_xticks(range(3), ["Current", "Stage 1", "Native v2"])
         ax.set_xlim(-.78, 2.55)
         ax.set_yticks([top * k / 4 for k in range(5)], [*(f"{top * k / 4:.3g}" for k in range(4)), f"{top}%"], fontsize=7.3)
         ax.set_title(title, pad=13)

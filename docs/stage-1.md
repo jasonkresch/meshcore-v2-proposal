@@ -55,7 +55,7 @@ On simulated networks that weren't used for choosing the design, and with everyt
 
 After passing on a routed packet, a repeater listens for the next one to do the same. If it hears nothing, it sends the packet again.
 
-- It counts as delivered once the same packet is heard with fewer hops left. On the last link, hearing the recipient's receipt will do.
+- It counts as delivered once the same packet is heard with fewer hops left. On the last link, hearing the recipient's receipt will do. Repeaters with firmware 1.7.4 to 1.15 pass on only the first 4 bytes of an ACK, so an ACK is compared by those.
 - The waits are those of [#2670](https://github.com/meshcore-dev/MeshCore/pull/2670), which were tuned on hardware: 1.5 s + 2`t`, a little random, and longer for the second retry. Shorter ones looked better in earlier drafts, but in the model they make no difference once everything else is in place.
 - Two retries at most. If the next repeater did pass the packet on and only the echo was lost, the retry does no harm, because version 1 already ignores packets it has seen.
 
@@ -82,11 +82,15 @@ Repeaters send this about twice an hour, at random intervals. Each one spends ab
 
 A map that a repeater has sent serves three purposes: detours, turns, and leaving out relays.
 
-**Detours.** When all retries have failed, the repeater looks for a neighbour that hears it, and that is heard by the hop after the silent one, with more than 3 dB to spare on both links. It writes that neighbour into the path in place of the silent repeater and sends the packet there. Version 1 repeaters accept this, because they recognise repeats by the payload and don't look at the path. A repeater that failed to answer three times is dropped from the map until it is heard from again.
+**Detours.** When all retries have failed, the repeater looks for a neighbour that hears it, and that is heard by the hop after the silent one, with more than 3 dB to spare on both links. It writes that neighbour into the path in place of the silent repeater and sends the packet there. Version 1 repeaters accept this, because they recognise repeats by the payload and don't look at the path. A repeater that failed to answer three times is dropped from the map until it is heard from again. A [native version 2 packet](stage-2.md#when-an-area-switches-over) is only sent over a repeater that can forward it.
+
+**Lost clock.** A map must have a later time than the one before, so that an old recording is not used. A repeater without a clock starts in the past after a restart. Its maps are accepted again once its last one has expired, after 100 minutes.
+
+**Bridges.** Maps and notices do not cross a bridge, because they describe radio links.
 
 [`mcv2_neighbour_map.h`](../reference/cpp/mcv2_neighbour_map.h) has the encoding and the search for a detour, with tests.
 
-**Which signals count.** Links are measured from maps, adverts and the relays of old repeaters. If one signal fits several neighbours because their short IDs are the same, it counts for none of them. A repeater keeps up to 40 neighbours. If it hears more than that, it goes back to relaying everything.
+**Which signals count.** Links are measured from maps, adverts and the relays of old repeaters. If one signal fits several neighbours because their short IDs are the same, it counts for none of them. Every repeater relays a flood once. So if two copies come from the same 1-byte ID by different ways, two repeaters share it, and the second one is added to the neighbours. This matters for a repeater with older firmware whose adverts do not arrive. A repeater keeps up to 40 neighbours. If it hears more than that, it goes back to relaying everything.
 
 ## Taking turns
 
@@ -124,9 +128,9 @@ The notice is one packet of up to 8 bytes that nobody relays, sent about twice a
 
 Radios with older firmware can't tell. For them there is a **roll call**: every advert, and one in four of the other packets that a repeater hears straight from a person, is relayed by everybody who hears it. Each repeater then counts how many others do so within a minute. If there are at most two, that person hears few repeaters, and this one takes care of them for a week, and so do the others.
 
-**After a restart,** a repeater doesn't know yet who depends on it, and leaves out nothing for the first 15 hours. By then, everybody has had time to say so at least once.
+**After a restart,** a repeater doesn't know yet who depends on it, and leaves out nothing for the first 15 hours. By then, every radio with new firmware has had time to say so at least once.
 
-Who can't be helped this way: somebody with old firmware who never transmits, or whose transmissions no repeater hears. For those cases, the owner can turn the leaving out of relays off.
+**Open problem.** Somebody with older firmware who has not sent anything since the repeater started, or for more than a week, is not known to it. If this person depends on that repeater alone, group messages can be lost. A possible solution is to keep the list in flash, to remember people for 4 weeks instead of one, and to leave out relays only after the repeater has listened for 2 weeks in total. This is not implemented. Until then, the owner can use `set relay.cancel off`. The same applies to somebody who never transmits, or whose transmissions no repeater hears.
 
 ## Priorities when it is busy
 

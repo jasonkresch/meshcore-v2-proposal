@@ -137,9 +137,10 @@ def check_claims():
 
 def native_text():
     n, s, t = (ROWS["final", f"medium/{k}"] for k in ("native", "stage 1", "today"))
-    return (f"Native version 2 uses slightly less airtime than stage 1 and selects better routes. With medium traffic, {percent(n['confirmed_in_30s'])} of private messages were confirmed within 30 seconds "
-            f"and {percent(n['confirmed'])} in total. The values for stage 1 are {percent(s['confirmed_in_30s'])} and {percent(s['confirmed'])}, and for the current firmware {percent(t['confirmed_in_30s'])} and {percent(t['confirmed'])}. "
-            f"After a repeater fails or a person moves, messages are delivered again sooner. On the busy network, the results are similar to those of stage 1.")
+    return (f"Carried messages use the forwarding of stage 1, so the results of stage 1 apply to them. The results that are marked “Native v2” in figures 1 and 8 were simulated before the rules in section 5.4 were changed. "
+            f"In these simulations, all packets were native, including group messages, requests and adverts, and all repeaters could forward them. This is an upper limit and not a prediction. "
+            f"With medium traffic, {percent(n['confirmed'])} of private messages were confirmed in this case, compared with {percent(s['confirmed'])} with stage 1 and {percent(t['confirmed'])} with the current firmware. "
+            f"After a repeater fails or a person moves, messages were delivered again sooner. How much of this remains if only private messages are native has not been simulated.")
 
 
 def share_of_time(seconds_an_hour):
@@ -187,29 +188,17 @@ def code_table():
     """Lines of code were counted in src/ and examples/, on 27 December 2026."""
     ours = "New"
     rows = [
-        ("Hop retries", "890", "Florian Sager, unchanged", '<a href="https://github.com/meshcore-dev/MeshCore/pull/2670/files">#2670</a>'),
-        ("Neighbour maps, relay order, leaving out relays, detours", "670", ours, diff("src/helpers/NeighbourMaps.cpp", "diff") + ", " + patch("0001", "patch 0001")),
+        ("Hop retries", "890", "Florian Sager, one addition", '<a href="https://github.com/meshcore-dev/MeshCore/pull/2670/files">#2670</a>'),
+        ("Neighbour maps, relay order, leaving out relays, detours", "710", ours, diff("src/helpers/NeighbourMaps.cpp", "diff") + ", " + patch("0001", "patch 0001")),
         ("Home repeaters", "360", ours, diff("src/helpers/Dependents.cpp", "diff") + ", " + patch("0006", "patch 0006")),
         ("Priority, channel sensing, timeouts", "240", ours, diff("src/helpers/RoutingPolicy.h", "diff") + ", " + patch("0002", "patch 0002")),
         ("Forwarding of unknown versions, capability field, carrier marker", "120", ours, patch("0003", "patches 0003") + ", " + patch("0004", "0004") + ", " + patch("0005", "0005")),
         ("Version 2 private messages", "1,450", ours + ". Uses MeshCore’s existing crypto library", diff("src/helpers/v2/V2Frame.h", "encryption") + ", " + diff("src/helpers/BaseChatMeshV2.cpp", "messages")),
         ("Key renewal", "300", ours, diff("src/helpers/v2/V2Renewal.h", "diff")),
-        ("Native version 2, areas", "750", ours, diff("src/Mesh.cpp", "routing") + ", " + diff("src/helpers/v2/V2Area.h", "areas")),
+        ("Native version 2", "740", ours, diff("src/Mesh.cpp", "routing") + ", " + diff("src/helpers/v2/V2Area.h", "conditions")),
         ("Version 2 group channels, signatures", "220", ours, diff("src/helpers/v2/V2Group.h", "diff")),
     ]
     return "".join(f'<tr><td>{a}</td><td class="n">about {n}</td><td>{who}</td><td>{link}</td></tr>' for a, n, who, link in rows)
-
-
-def switching_table():
-    with open(HERE.parent.parent / "simulator/results/switching.csv") as f:
-        rows = {(r["rule"], int(r["repeaters_heard"]), int(r["v2_arrives_percent"])): r for r in csv.DictReader(f)}
-    html = ""
-    for heard, arrives in ((15, 100), (40, 100), (80, 100), (40, 90), (40, 70)):
-        old, new = rows["proposal draft 2", heard, arrives], rows["proposed", heard, arrives]
-        often = float(new["time_on_percent"]) >= 5
-        html += f"<tr><td>{heard}</td>" + cells([f"{arrives}%", f"{float(old['time_on_percent']):.0f}%", f"{float(new['time_on_percent']):.0f}%",
-                                                 new["median_days_until_on"] if often else "rarely used"]) + "</tr>"
-    return html
 
 
 def airtime(size):
@@ -234,7 +223,7 @@ def main():
     page_file = HERE / "filled.html"
     page_file.write_text(html)
     footer = ('<div style="font-family:Liberation Sans,Arial;font-size:8px;color:#777;width:100%;padding:0 .85in;display:flex;justify-content:space-between">'
-              "<span>MeshCore: routing improvements and version 2 · Draft 9 · Independent community proposal</span>"
+              "<span>MeshCore: routing improvements and version 2 · Draft 10 · Independent community proposal</span>"
               '<span><span class="pageNumber"></span> / <span class="totalPages"></span></span></div>')
     from playwright.sync_api import sync_playwright
     chrome = os.environ.get("CHROME") or shutil.which("google-chrome") or shutil.which("chromium")

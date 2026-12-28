@@ -22,7 +22,11 @@ int main() {
     Bytes body = junk(PUB_KEY_SIZE + 4 + SIGNATURE_SIZE);
     uint8_t app[MAX_ADVERT_DATA_SIZE];
     AdvertDataBuilder builder(ADV_TYPE_REPEATER, "Hilltop North", 40.1, -75.2);
+  #ifndef NO_FEATURES
     builder.setFeat1(0x0032);
+  #else
+    r.advert_feature1 = 0x0032;      // too old to have a name for these bits, which it skips. every_packet_test has real adverts
+  #endif
     int len = builder.encodeTo(app);
     body.insert(body.end(), app, app + len);
     r.hear(frame(0, PAYLOAD_TYPE_ADVERT, FLOOD, 0, {}, body));

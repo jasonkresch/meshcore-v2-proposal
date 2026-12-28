@@ -190,7 +190,7 @@ It also changed two smaller things. Growing pauses while the channel is busy, an
 
 - **Group messages take longer,** by about 2 seconds with medium traffic, by 5 on the busy network, and by 6 with twice as many repeaters.
 - **Overloaded networks** get fewer quick confirmations than today, although more in the end. See [what gets worse](stage-1.md#what-it-brings).
-- **Two kinds of people can still lose:** those with old firmware who never transmit, and those whom no repeater hears. No repeater can know about them.
+- **Some people can still lose:** those with old firmware who never or rarely transmit, and those whom no repeater hears. No repeater can know about them.
 
 ## Other cases that need care
 
@@ -200,13 +200,16 @@ Found by going through the firmware and the design. The prototype has all of the
 |---|---|---|
 | A repeater that passes packets on over a [bridge](https://github.com/meshcore-dev/MeshCore/tree/main/src/helpers/bridges) | By default it bridges what it *sends*. If it leaves out a relay, the other side gets nothing | The bridge gets every packet. |
 | Slow radio settings | Group relays were dropped after 6 seconds, whatever the setting. A long packet can take that long by itself | The limit is gone, and all waits grow with the airtime |
-| Paths with 1-byte IDs | Two neighbours may share an ID, so a copy can't be told apart | It counts as a hint, not as proof. [Costs a little](operators.md#short-ids-are-fine-longer-ones-a-little-better), but does no harm |
+| Paths with 1-byte IDs | Two neighbours may share an ID, so a copy can't be told apart | It counts as a hint, not as proof. [Costs a little](operators.md#length-of-ids-in-paths), but does no harm |
 | Somebody who fakes copies of a packet | A repeater could be tricked into staying silent. Today it can't | A copy counts only from a known neighbour with its usual signal. Home repeaters never stay silent. That makes it harder, not impossible. Jamming has the same effect and is easier. |
 | Radios that hear but aren't heard, and never send anything | A repeater can't know that they depend on it | None. Their owner can ask for `relay.cancel off` |
+| People with older firmware who rarely send anything | A repeater learns that they depend on it only when they transmit, and forgets it after a week or a restart | [Open](stage-1.md#home-repeaters) |
+| Repeaters with older firmware | They could drop, change or misunderstand something new | Every kind of packet was given to [all 37 releases](stage-2.md#how-old-repeaters-treat-new-packets) |
 | Privacy of silent radios | The home-repeater notice shows twice a day that somebody is there | The ID is random and changes at each start. The notice can be switched off. |
 | Privacy of conversations | Version 2 shows 2 bytes of each key instead of 1, and a counter. That makes it easier to see who writes to whom, and how often | Counters that [follow the clock](v2-spec.md#6-counters) don't show how often. Hiding the IDs is an [open question](v2-spec.md#11-open-questions) |
-| The same identity on two radios | Both count for themselves, so messages from the one that is behind are refused as repeats. Version 1 allows this | Counters that follow the clock solve it, if both clocks are right. |
-| Repeaters that filter "group data" | Private messages in version 2 don't get through, and there is no way back to version 1 | Open. `set v2 off` brings version 1 back by hand |
+| The same identity on two radios | Both count for themselves, so messages from the one that is behind are refused as repeats. Version 1 allows this | Counters that follow the clock solve it, if both clocks are right. Both radios need the new firmware |
+| Repeaters that filter "group data" | Version 2 messages don't get through, and there is no way back to version 1 | Open. For private messages, `set v2 off` brings version 1 back by hand |
+| Damaged copies of native packets | Repeaters recognise a native packet by its last 8 bytes, and can't check whether it is genuine. A damaged copy with the same 8 bytes can keep them from forwarding the real one | The next attempt has other bytes. Carried messages are not affected |
 | A repeater that restarts often | It has to learn again who depends on it | It leaves out nothing for 15 hours, so it saves less, but does no harm |
 | Key renewal and long messages | A fresh key takes 34 bytes, so a message of more than 127 characters has no room for it | The next shorter message carries it |
 | Very short messages | 10 characters take 386 ms instead of 325 ms | Accepted |

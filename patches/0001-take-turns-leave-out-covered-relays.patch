@@ -86,18 +86,18 @@ index 493f628c..d6552432 100644
  ## Custom packet
  
 diff --git a/examples/simple_repeater/MyMesh.cpp b/examples/simple_repeater/MyMesh.cpp
-index 409f85c7..7fcd94e1 100644
+index 409f85c7..29d1ef86 100644
 --- a/examples/simple_repeater/MyMesh.cpp
 +++ b/examples/simple_repeater/MyMesh.cpp
-@@ -98,8 +98,24 @@ void MyMesh::putNeighbour(const mesh::Identity &id, uint32_t timestamp, float sn
+@@ -98,7 +98,23 @@ void MyMesh::putNeighbour(const mesh::Identity &id, uint32_t timestamp, float sn
    neighbour->heard_timestamp = getRTCClock()->getCurrentTime();
    neighbour->snr = (int8_t)(snr * 4);
  #endif
 +#ifdef NEIGHBOUR_MAPS
 +  maps.heard(id.pub_key, snr, _prefs.sf, uptimeSecs());
 +#endif
- }
- 
++}
++
 +#ifdef NEIGHBOUR_MAPS
 +#ifndef MAP_INTERVAL_SECS
 +  #define MAP_INTERVAL_SECS   1800     // average.  Zero-hop, so nobody relays it
@@ -108,13 +108,45 @@ index 409f85c7..7fcd94e1 100644
 +  int len = maps.createMap(self_id, getRTCClock()->getCurrentTimeUnique(), uptimeSecs(), data);
 +  mesh::Packet* pkt = len ? createControlData(data, len) : NULL;
 +  if (pkt) sendZeroHop(pkt);
+ }
++#endif
+ 
+ uint8_t MyMesh::handleLoginReq(const mesh::Identity& sender, const uint8_t* secret, uint32_t sender_timestamp, const uint8_t* data, bool is_flood) {
+   ClientInfo* client = NULL;
+@@ -610,10 +626,22 @@ void MyMesh::logRxRaw(float snr, float rssi, const uint8_t raw[], int len) {
+ #endif
+ }
+ 
++#ifdef WITH_BRIDGE
++// Neighbour maps and notices to a home repeater are about radio links, so they would mislead the other side
++static bool isForBridge(const mesh::Packet* pkt) {
++#ifdef NEIGHBOUR_MAPS
++  if (pkt->getPayloadVer() != PAYLOAD_VER_1 || pkt->getPayloadType() != PAYLOAD_TYPE_CONTROL || !pkt->isRouteDirect()) return true;
++  return (pkt->payload[0] & 0xF0) != CTL_TYPE_NEIGHBOUR_MAP && (pkt->payload[0] & 0xF0) != CTL_TYPE_HOME_REPEATER;
++#else
++  return true;
++#endif
 +}
 +#endif
 +
- uint8_t MyMesh::handleLoginReq(const mesh::Identity& sender, const uint8_t* secret, uint32_t sender_timestamp, const uint8_t* data, bool is_flood) {
-   ClientInfo* client = NULL;
-   if (data[0] == 0) {   // blank password, just check if sender is in ACL
-@@ -674,20 +690,59 @@ void MyMesh::logTxFail(mesh::Packet *pkt, int len) {
+ void MyMesh::logRx(mesh::Packet *pkt, int len, float score) {
+ #ifdef WITH_BRIDGE
+   if (_prefs.bridge_pkt_src == 1) {
+-    bridge.sendPacket(pkt);
++    if (isForBridge(pkt)) bridge.sendPacket(pkt);
+   }
+ #endif
+ 
+@@ -639,7 +667,7 @@ void MyMesh::logRx(mesh::Packet *pkt, int len, float score) {
+ void MyMesh::logTx(mesh::Packet *pkt, int len) {
+ #ifdef WITH_BRIDGE
+   if (_prefs.bridge_pkt_src == 0) {
+-    bridge.sendPacket(pkt);
++    if (isForBridge(pkt)) bridge.sendPacket(pkt);
+   }
+ #endif
+ 
+@@ -674,20 +702,59 @@ void MyMesh::logTxFail(mesh::Packet *pkt, int len) {
  }
  
  int MyMesh::calcRxDelay(float score, uint32_t air_time) const {
@@ -174,7 +206,7 @@ index 409f85c7..7fcd94e1 100644
    if (pkt->getRouteType() == ROUTE_TYPE_TRANSPORT_FLOOD) {
      recv_pkt_region = region_map.findMatch(pkt, REGION_DENY_FLOOD);
    } else if (pkt->getRouteType() == ROUTE_TYPE_FLOOD) {
-@@ -982,6 +1037,17 @@ void MyMesh::onControlDataRecv(mesh::Packet* packet) {
+@@ -982,6 +1049,17 @@ void MyMesh::onControlDataRecv(mesh::Packet* packet) {
      }
      putNeighbour(id, rtc_clock.getCurrentTime(), packet->getSNR());
    }
@@ -192,7 +224,7 @@ index 409f85c7..7fcd94e1 100644
  }
  
  void MyMesh::sendNodeDiscoverReq() {
-@@ -1421,6 +1487,42 @@ void MyMesh::handleCommand(uint32_t sender_timestamp, char *command, char *reply
+@@ -1421,6 +1499,42 @@ void MyMesh::handleCommand(uint32_t sender_timestamp, char *command, char *reply
        sendNodeDiscoverReq();
        strcpy(reply, "OK - Discover sent");
      }
@@ -235,7 +267,7 @@ index 409f85c7..7fcd94e1 100644
    } else{
      _cli.handleCommand(sender_timestamp, command, reply);  // common CLI commands
    }
-@@ -1447,6 +1549,20 @@ void MyMesh::loop() {
+@@ -1447,6 +1561,20 @@ void MyMesh::loop() {
      updateAdvertTimer(); // schedule next local advert
    }
  
@@ -674,10 +706,10 @@ index 00000000..49684518
 +};
 diff --git a/src/helpers/NeighbourMaps.cpp b/src/helpers/NeighbourMaps.cpp
 new file mode 100644
-index 00000000..310b2c4b
+index 00000000..7cc25368
 --- /dev/null
 +++ b/src/helpers/NeighbourMaps.cpp
-@@ -0,0 +1,269 @@
+@@ -0,0 +1,294 @@
 +#ifdef NEIGHBOUR_MAPS
 +
 +#include <helpers/NeighbourMaps.h>
@@ -733,10 +765,34 @@ index 00000000..310b2c4b
 +  return found;
 +}
 +
++// Every repeater relays a flood once.  So if two copies come from the same ID of 1 byte by different ways, two repeaters share that ID.
++bool NeighbourMaps::isFromNamesake(const mesh::Packet* packet) {
++  int count = packet->getPathHashCount();
++  uint8_t hash[MAX_HASH_SIZE];
++  packet->calculatePacketHash(hash);
++  Copy c = {{hash[0], hash[1]}, packet->path[count - 1], (uint8_t)count};
++  for (int i = 0; i < count - 1; i++) c.way = c.way*31 + packet->path[i];
++  for (const Copy& o : _copies) if (memcmp(o.hash, c.hash, 2) == 0 && o.id == c.id) return o.way != c.way;
++  _copies[_next_copy] = c;
++  _next_copy = (_next_copy + 1) % 8;
++  return false;
++}
++
 +void NeighbourMaps::heardFlood(const mesh::Packet* packet, uint8_t sf, uint32_t now) {
 +  int size = packet->getPathHashSize(), count = packet->getPathHashCount();
 +  if (count == 0 || size > 3) return;
 +  int i = findLastHop(packet);
++  if (size == 1 && i != -1 && isFromNamesake(packet)) {
++    // Neither may be forgotten when a relay is left out.  One of them can be an older repeater whose adverts are rare or do not reach us
++    if (i >= 0) {
++      Entry* e = findRoom(now);
++      e->pub_key[0] = packet->path[count - 1];
++      e->key_len = 1;
++      read(*e, packet->getSNR(), sf, now);
++      return;
++    }
++    for (int k = 0; k < _num; k++) if (_entries[k].key_len && _entries[k].pub_key[0] == packet->path[count - 1]) _entries[k].heard_at = now ? now : 1;
++  }
 +  if (i == -2) return;
 +  Entry& e = i >= 0 ? _entries[i] : *findRoom(now);
 +  if (size > e.key_len) {
@@ -786,7 +842,8 @@ index 00000000..310b2c4b
 +    if (e.key_len < PUB_KEY_SIZE || memcmp(e.pub_key, &data[2], 2) != 0) continue;
 +    uint32_t timestamp;
 +    memcpy(&timestamp, &data[4], 4);
-+    if (e.map_timestamp && (int32_t)(timestamp - e.map_timestamp) <= 0) { result = REFUSED; continue; }     // heard before
++    // Heard before?  But if its last map is too old to be used, it may have restarted and lost the time
++    if (isCurrent(e, now) && (int32_t)(timestamp - e.map_timestamp) <= 0) { result = REFUSED; continue; }
 +    if (!mesh::Identity(e.pub_key).verify(&data[body_len], data, body_len)) { result = REFUSED; continue; }
 +
 +    e.map_timestamp = timestamp;
@@ -949,10 +1006,10 @@ index 00000000..310b2c4b
 +#endif
 diff --git a/src/helpers/NeighbourMaps.h b/src/helpers/NeighbourMaps.h
 new file mode 100644
-index 00000000..34298f48
+index 00000000..65f5b465
 --- /dev/null
 +++ b/src/helpers/NeighbourMaps.h
-@@ -0,0 +1,121 @@
+@@ -0,0 +1,124 @@
 +#pragma once
 +
 +#include <Mesh.h>
@@ -1064,10 +1121,13 @@ index 00000000..34298f48
 +    Link links[MAX_LINKS];
 +  } _entries[MAX_ENTRIES] = {};
 +  int _num = 0;
++  struct Copy { uint8_t hash[2], id, way; } _copies[8] = {};     // of floods with IDs of 1 byte, by the last repeater
++  uint8_t _next_copy = 0;
 +  uint32_t _dropped_at = 0;           // when a repeater that is still around had to make room for another one.  0 = never
 +
 +  Entry* findRoom(uint32_t now);
 +  int findLastHop(const mesh::Packet* packet) const;
++  bool isFromNamesake(const mesh::Packet* packet);
 +  static bool isReached(const Entry& from, const uint8_t* id);
 +  static bool hearsUs(const Entry& e, bool has_map);
 +  bool isThere(const Entry& e, uint32_t now) const { return now - e.heard_at < (e.map_timestamp ? GONE_SECS : GONE_OLD_SECS); }
@@ -1089,3 +1149,17 @@ index 8a8eefe8..a94ac8ca 100644
    if (!unused.add(packet, 0, 0)) {
      MESH_DEBUG_PRINTLN("free: unused queue full, possible double-free detected");
    }
+diff --git a/src/helpers/bridges/BridgeBase.cpp b/src/helpers/bridges/BridgeBase.cpp
+index 8093d3cb..b105d50f 100644
+--- a/src/helpers/bridges/BridgeBase.cpp
++++ b/src/helpers/bridges/BridgeBase.cpp
+@@ -41,6 +41,9 @@ void BridgeBase::handleReceivedPacket(mesh::Packet *packet) {
+ 
+   if (!_seen_packets.wasSeen(packet)) {
+     _seen_packets.markSeen(packet);
++  #ifdef NEIGHBOUR_MAPS
++    packet->_snr = 127;      // a cable is as good as it gets.  Else it would be that of some earlier packet
++  #endif
+     // bridge_delay provides a buffer to prevent immediate processing conflicts in the mesh network.
+     _mgr->queueInbound(packet, millis() + _prefs->bridge_delay);
+   } else {

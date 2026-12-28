@@ -1,32 +1,40 @@
 # Guide for repeater owners
 
-This is what changes for you if MeshCore adopts [stage 1](stage-1.md) of the proposal. **None of it is in a MeshCore release.** The [prototype](https://github.com/jasonkresch/MeshCore/tree/v2-prototype) has all of it, but it hasn't been tried on radios yet and should not run on a network that people use. The numbers come from simulations, not from the field.
+This guide describes what changes for you if MeshCore adopts [stage 1](stage-1.md) of the proposal. **None of this is in a MeshCore release.** The [prototype](https://github.com/jasonkresch/MeshCore/tree/v2-prototype) contains all of it, but it has not been tested on radios. Do not use it on a network that other people rely on. All numbers come from simulations.
 
-## The short version
+## Summary
 
-- **Update, and leave the settings alone.** Your identity, name, password, frequency, regions and limits stay as they are.
-- **Hand-tuned delays are no longer used.** Repeaters work out by themselves who goes first.
-- **Update well-connected repeaters first,** and repeaters before companions.
-- **Put new repeaters where coverage is missing.** Extra ones in a covered area do less harm than today, but still don't help.
-- **A few special cases need one command.** They are [below](#when-to-change-a-setting).
+- **Update the firmware. No settings have to be changed.** Identity, name, password, frequency, regions and limits are kept.
+- **Delays that you have set by hand are no longer used for floods.** Repeaters determine the order themselves.
+- **Update repeaters with many neighbours first,** and repeaters before companions.
+- **Put new repeaters where coverage is missing.** Additional repeaters in a covered area add less traffic than today, but they help little.
+- **A few situations need one command.** They are [listed below](#when-to-change-a-setting).
 
 ## What changes
 
 | Today | With stage 1 |
 |---|---|
-| High sites are often [given a longer `txdelay`](https://meshcorelearning.org/tuning-repeater-settings/), so that local repeaters go first | **The opposite happens, by itself.** The repeater that can reach the most others goes first. `txdelay` and `rxdelay` are kept but not used, unless you set `relay.timing manual` |
-| Redundant repeaters are switched off or set to `repeat off`, to save airtime | They can stay on. They stay silent as long as others cover their neighbours, and step in when one of those fails |
-| Every repeater relays every flood | A repeater relays only if somebody may need it. It is normal that `packets sent` goes down, above all if others stand close by |
-| Your own radio in the house needs luck, if the repeater on your roof hears many others | Your radio makes it its *home repeater*, and that one never leaves out a relay. There is nothing to pair |
+| Repeaters at high sites are often [given a longer `txdelay`](https://meshcorelearning.org/tuning-repeater-settings/), so that local repeaters relay first | The repeater that can reach the most others relays first. This is automatic. `txdelay` and `rxdelay` are kept but not used for floods, unless you set `relay.timing manual` |
+| Repeaters that are not needed are switched off or set to `repeat off`, to save airtime | They can stay on. They do not relay while others reach their neighbours, and they relay if one of the others fails |
+| Every repeater relays every flood | A repeater relays only if somebody may need it. The number of packets sent goes down. This is expected |
+| A radio indoors may not receive messages from the repeater on the roof, if that repeater hears many others | The radio registers the repeater as its *home repeater* automatically. A home repeater relays every flood |
 | `set cad on` is optional | Channel sensing is on |
-| If one repeater on a route fails, people have to wait until their radio floods | Its neighbours send packets around it |
-| A repeater does the same from its first minute on | **For 15 hours after every start it relays everything,** until it knows who depends on it. So a repeater that restarts often saves less |
-| `neighbors` shows whom you hear | `get maps` also shows how well they hear *you* |
+| If a repeater on a route fails, people wait until their radio floods the message | Its neighbours send the packet through another repeater |
+| A repeater behaves the same from the first minute | **After every start, it relays all floods for 15 hours,** until it knows who depends on it |
+| `neighbors` shows the repeaters that you hear | `get maps` also shows how well they hear yours |
+
+## Networks with older repeaters
+
+You can update at any time. Updated repeaters forward everything that they forward today, and older repeaters forward everything that updated ones send, with two exceptions that do not affect messages: they ignore neighbour maps, and they ignore native version 2 packets.
+
+- **An older neighbour is not forgotten.** An updated repeater leaves out a relay only if every neighbour has received the packet. An older neighbour counts as "not received" until it has been heard relaying the packet itself.
+- **Version 2 messages pass older repeaters,** because they are carried inside version 1 packets. This was tested with the code of [all 37 repeater releases](stage-2.md#how-old-repeaters-treat-new-packets) since March 2025.
+- **People with older firmware who rarely send anything** are the weak point. A radio with older firmware cannot say that it depends on your repeater. Your repeater learns this only when that radio transmits, remembers it for 7 days, and forgets it after a restart. If you know of such a radio, use `set relay.cancel off`.
 
 ## Where to put repeaters
 
-- **Height still beats number.** The best-connected repeaters do most of the work, and now they also go first.
-- **Fill gaps.** Today, more repeaters in a covered area bring nothing and cost airtime. With stage 1 they help a little, but far less than one in the right place. In the model, they stood at random places in the same area. Higher is better in every column:
+- **Height is more important than number.** The repeaters with the most neighbours do most of the work, and now they also relay first.
+- **Fill gaps.** Additional repeaters in a covered area help a little, but much less than one in a place without coverage. In the model, they were placed at random in the same area. Higher is better in every column:
 
 <!-- table: density_final -->
 | Today → stage 1 | Group messages reach | Worst served | Private, confirmed in 30 s | Private, confirmed | Requests answered | Airtime efficiency |
@@ -36,14 +44,14 @@ This is what changes for you if MeshCore adopts [stage 1](stage-1.md) of the pro
 | 300 | 69% → 75% | 64% → 70% | 39% → 47% | 57% → 91% | 45% → 76% | 6% → 8% |
 <!-- end -->
 
-- **A second repeater near an important one is a good spare.** Once it knows its neighbours, it stays silent most of the time, uses little power, and takes over if the first one fails.
-- **A repeater on your roof for your own radio** is still a good idea. To the rest of the network, it now costs less.
-- **Two repeaters on one mast with directional antennas** work. Each one goes by its own neighbours, so neither stays silent for people that only it can reach.
-- **Links that work in one direction only** deserve attention. If others hear you but you don't hear them, you can't know that they depend on you. Improve the antenna, or use `relay.cancel off`.
+- **A second repeater near an important one is a good spare.** It relays little while the first one works, and takes over if it fails.
+- **A repeater on your roof for your own radio** still makes sense. It costs the rest of the network less than today.
+- **Two repeaters on one mast with directional antennas** work. Each one decides by its own neighbours.
+- **Links that work in one direction only** need attention. If others hear your repeater but it does not hear them, it cannot know that they depend on it. Improve the antenna, or use `relay.cancel off`.
 
 ## In which order to update
 
-On a network with hubs, where the rest still runs today's firmware. Higher is better in every column:
+The table shows a network with hubs, in which the remaining nodes use today's firmware. Higher is better in every column:
 
 <!-- table: update -->
 | Who has updated | Group messages reach | Worst served | Private, confirmed in 30 s | Private, confirmed | Requests answered | Airtime efficiency | Nobody worse off |
@@ -58,40 +66,45 @@ On a network with hubs, where the rest still runs today's firmware. Higher is be
 | **Everybody** | 75% | 68% | 56% | 83% | 72% | 16% | 100% |
 <!-- end -->
 
-1. **Repeaters first.** They bring most of the gain, even if all companions stay as they are.
-2. **Well-connected ones before the others.** Fewer messages get lost from the first quarter on. Group messages take a little longer in the meantime.
-3. **Companions whenever people like.** Updated companions among old repeaters neither gain nor lose much. They become useful as home-repeater users and for [secure private messages](stage-2.md) right away.
+1. **Repeaters first.** They bring most of the improvement, even if no companion is updated.
+2. **Repeaters with many neighbours before the others.** Group messages take a little longer in the meantime.
+3. **Companions at any time.** An updated companion among old repeaters neither gains nor loses much. It can use a home repeater and [version 2 for private messages](stage-2.md) immediately.
 
 ## When to change a setting
 
-You send these commands like any others, through the app's remote management or over USB. All settings are in the [register](settings.md).
+The commands can be sent through the app's remote management or over USB. All settings are in the [register](settings.md).
 
-| Your situation | Command |
+| Situation | Command |
 |---|---|
-| Radios that only listen depend on your repeater: pagers, displays, receivers without a transmitter | `set relay.cancel off` |
-| Others hear you, but you can't hear them | `set relay.cancel off` |
-| Emergency or event networks where nothing may be left out | `set relay.cancel off` |
-| You are testing, and don't want to wait 15 hours until relays are left out | `set relay.cancel now` |
-| You don't want to tell the neighbours whom you hear | `set maps off`. Your repeater then relays everything, and nobody can use it for a detour |
-| You know exactly what you're doing with `txdelay` and `rxdelay` | `set relay.timing manual` |
+| Radios that only listen depend on your repeater, such as pagers, displays or receivers without a transmitter | `set relay.cancel off` |
+| Somebody with older firmware depends on your repeater and rarely sends anything | `set relay.cancel off` |
+| Others hear your repeater, but it does not hear them | `set relay.cancel off` |
+| Emergency or event networks in which no relay should be left out | `set relay.cancel off` |
+| You are testing and do not want to wait 15 hours | `set relay.cancel now` |
+| Your repeater should not tell its neighbours which repeaters it hears | `set maps off`. It then relays everything, and cannot be used for detours |
+| You want to set `txdelay` and `rxdelay` yourself | `set relay.timing manual` |
 | Your repeater should not take part in native version 2 (stage 3) | `set v2.native off` |
 
-A **bridge** needs no setting. It gets every packet, even if the relay on the radio is left out.
+A **bridge** needs no setting. It receives every packet, even if the relay on the radio is left out. The two sides can have different firmware.
 
 ## What to look at
 
 | Command | Shows |
 |---|---|
 | `get maps` | each neighbour, how well you hear it and how well it hears you |
-| `get relay.cancel` | the setting, how many people depend on you, how many relays were left out, and how long it still relays everything after a start |
-| `get detours` | how many packets went around a silent repeater |
-| `get v2.native` | how many repeaters around you are ready for version 2, and what that means for your [area](stage-2.md#when-an-area-switches-over) |
+| `get relay.cancel` | the setting, how many people depend on your repeater, how many relays were left out, and how long it still relays everything after a start |
+| `get detours` | how many packets were sent around a repeater that did not respond |
+| `get v2.native` | how many of the repeaters that yours has heard are [ready for native version 2](stage-2.md#when-an-area-switches-over) |
 
-**Numbers that will look worse, but aren't:** apps that count how often a message was heard will show fewer repeats, because fewer are sent. The number of packets sent goes down as well.
+Two numbers will be lower than today, although nothing is wrong: the number of packets sent, and the number of repeaters that apps show under "heard by".
 
-## Short IDs are fine, longer ones a little better
+## Length of IDs in paths
 
-A repeater has to know which neighbour sent a copy. Many networks still use 1-byte IDs in paths, and with 20 neighbours, two of them often share one. So a repeater takes such an ID as a hint, not as proof, and sends more relays than necessary. Higher is better in every column:
+The person who sends a message chooses the length of the IDs in its path (`path.hash.mode` on the companion, since firmware 1.14). Repeaters choose it only for their own adverts.
+
+**Firmware 1.13 and older drops every packet with IDs of 2 or 3 bytes.** In a [list by MeshMapper](https://meshmapper.net/global_leaderboard.php), read in December 2026, 89% of 86,207 repeaters had been observed with longer IDs. Up to 11% may therefore still have older firmware. An area should check its own repeaters before its members change this setting.
+
+With 1-byte IDs, two neighbours often have the same ID. A repeater then treats such an ID as a hint and sends more relays than necessary. The simulations show no clear advantage of longer IDs:
 
 <!-- table: short_ids_final -->
 | Hubs, medium traffic | Group messages reach | Worst served | Private, confirmed in 30 s | Private, confirmed | Requests answered | Airtime efficiency |
@@ -101,4 +114,4 @@ A repeater has to know which neighbour sent a copy. Many networks still use 1-by
 | Stage 1, 2-byte IDs | 74% | 66% | 54% | 82% | 72% | 16% |
 <!-- end -->
 
-The size of the IDs is chosen by whoever sends a message, so this is up to companions (`path.hash.mode`, since firmware 1.14). Repeaters choose it for their own adverts. Firmware 1.13 and older drops packets with longer IDs, so an area should agree before it changes. What you can do in any case: use a key whose first byte none of your neighbours has.
+It helps in any case to use a key whose first byte none of your neighbours has.

@@ -6,7 +6,7 @@ here="$(cd "$(dirname "$0")" && pwd)"
 clone="$(cd "${1:?give the path to a MeshCore clone}" && pwd)"
 what="${2:-all}"
 base="$(cat "$here/../patches/BASE")"
-releases="repeater-v1.9.1 repeater-v1.11.0 repeater-v1.13.0 repeater-v1.14.1 repeater-v1.17.0 repeater-v1.19.0"
+releases="$(git -C "$clone" tag | grep '^repeater-v' | sort -V)"      # all of them, since March 2025
 build="$(mktemp -d)"
 trap 'rm -rf "${build:?}"' EXIT
 status=0
@@ -27,12 +27,26 @@ compile() {   # tree, test file, extra flags...
 if [[ $what == old || $what == all ]]; then
   for tag in $releases; do
     export_tree "$tag" "$tag"
-    flags=()
-    grep -q "calcSharedSecret(uint8_t\* secret, const uint8_t\*" "$build/$tag/src/Identity.h" || flags+=("-DSECRET_ARG=const Identity&")
-    grep -q "getOutboundTotal" "$build/$tag/src/Dispatcher.h" || flags+=("-DQUEUE_LENGTH=getOutboundCount(0xFFFFFFFF)")
+    src="$build/$tag/src"
+    has() { grep -q "$1" "$src/$2"; }
+    flags=(-g -fsanitize=address,undefined -fno-sanitize=alignment)
+    has "calcSharedSecret(uint8_t\* secret, const uint8_t\*" Identity.h || flags+=("-DSECRET_ARG=const Identity&")
+    has "calcSharedSecret(.*) const" Identity.h || flags+=("-DSECRET_CONST=")
+    has "void startSendRaw" Dispatcher.h && flags+=("-DSEND_RESULT=void")
+    has "getOutboundCount(uint32_t" Dispatcher.h && flags+=("-DQUEUE_LENGTH=getOutboundCount(Parts::millis.now + 100000)")
+    has "getOutboundCount() const" Dispatcher.h && ! has "getOutboundTotal" Dispatcher.h && flags+=("-DQUEUE_LENGTH=getOutboundCount()")
+    has "getFeat1" helpers/AdvertDataHelpers.h || flags+=(-DNO_FEATURES)
+    has "isValidPathLen" Packet.h && flags+=(-DLONG_IDS=1)
+    has "hasTransportCodes" Packet.h && flags+=(-DREGIONS=1)
+    has "routeDirectRecvAcks" Mesh.h && ! has "createAck(packet->payload" Mesh.cpp && flags+=(-DSHORT_ACKS=1)
+    # before 1.6.2, a repeater takes its ID off a route with a memcpy that overlaps. This works on the devices, but the checks object
+    sed -i 's/^\( *\)memcpy(pkt->path, &pkt->path/\1memmove(pkt->path, \&pkt->path/' "$src/Mesh.cpp"
     echo "== $tag"
     compile "$tag" old_firmware_test.cpp "${flags[@]}"
-    "$build/run" || status=1
+    ASAN_OPTIONS=detect_leaks=0 "$build/run" > "$build/log" 2>&1 && tail -1 "$build/log" || { cat "$build/log"; status=1; }
+    compile "$tag" every_packet_test.cpp "${flags[@]}"
+    ASAN_OPTIONS=detect_leaks=0 "$build/run" "$here/every_packet.txt" || status=1
+    rm -r "${build:?}/$tag"
   done
 fi
 

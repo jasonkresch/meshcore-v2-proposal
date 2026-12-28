@@ -22,4 +22,4 @@ The Python and C++ code were written separately from the specification and agree
 
 `python3 make_vectors.py` writes the vectors again.
 
-The [prototype firmware](https://github.com/jasonkresch/MeshCore/tree/v2-prototype/src/helpers/v2) uses nearly the same C++ code, and adds native packets, switching over by area, and groups.
+The [prototype firmware](https://github.com/jasonkresch/MeshCore/tree/v2-prototype/src/helpers/v2) uses nearly the same C++ code, and adds native packets and groups.
