@@ -131,7 +131,7 @@ Everything in this table is in the [prototype](https://github.com/jasonkresch/Me
 |---|---|---|
 | [`proposal/`](proposal) | The full proposal as a PDF for sharing, and its source | Draft 8 |
 | [`docs/`](docs) | Stages 1 and 2, the [guide for repeater owners](docs/operators.md), the [register of settings](docs/settings.md), the version 2 specification, and [review notes on its cryptography](docs/crypto-review.md) | Draft |
-| [`patches/`](patches) | Six small patches for MeshCore's `dev` branch, and the whole prototype as one | Tested on a PC. Not yet run on radios |
+| [`patches/`](patches) | Six small patches for MeshCore's `dev` branch, and the whole prototype as one | Tested on a PC, and the six built for two boards. Not yet run on radios |
 | [`reference/`](reference) | Version 2 in Python and C++, with test vectors, plus counters, key renewal, neighbour maps and the switch-over rules | Tested on a PC. Not reviewed |
 | [`tests/`](tests) | Tests that run MeshCore's own packet code, including six old releases | Passing |
 | [`simulator/`](simulator) | The network model, every experiment, and [all results](simulator/results) | Not yet compared with a real mesh |

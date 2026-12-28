@@ -43,7 +43,7 @@ It's easier to read [on GitHub](https://github.com/jasonkresch/MeshCore/compare/
 
 The changes in `src/` have been compiled from the real sources and tested on a PC, with a fake radio. To repeat that, run `tests/run.sh <path to a MeshCore clone> patches`. It also checks that nothing changes when the build options are missing.
 
-The lines in `examples/` that connect them to the firmware can't be tested that way. They have only been checked by a compiler here, but the prototype, which has nearly the same lines, passes [tests of whole networks](https://github.com/jasonkresch/MeshCore/tree/v2-prototype/test/v2_network) with old and new nodes. The "Firmware builds" workflow on this repository's Actions tab builds the six patches for real boards.
+The lines in `examples/` that connect them to the firmware can't be tested that way. They have only been checked by a compiler here, but the prototype, which has nearly the same lines, passes [tests of whole networks](https://github.com/jasonkresch/MeshCore/tree/v2-prototype/test/v2_network) with old and new nodes. The "Firmware builds" workflow on this repository's Actions tab builds MeshCore with all six patches for real boards: Heltec V3 and RAK4631 as repeater and companion, and RAK4631 as room server and sensor. [All six builds succeed](https://github.com/jasonkresch/meshcore-v2-proposal/actions/runs/52201545989).
 
 **None of it has run on a radio.**
 
