@@ -1,5 +1,5 @@
 // Build and run:  make test
-#include "mcv2_activation.h"
+#include "mcv2_choice.h"
 #include "mcv2_frame.h"
 #include "mcv2_neighbour_map.h"
 #include "mcv2_renewal.h"
@@ -227,45 +227,40 @@ static void neighbourMap() {
   check(m.findDetour(me, dead, old_next, route, 4, 1400, best) && best == good, "and take it if there is margin to spare");
 }
 
-static void activation() {
-  AreaSwitch s;
-  auto days = [&](int n, Report r) { while (n--) s.update(r); return s.state(); };
-  const Report some{80, 68, 0, 0}, most{80, 77, 0, 0};
-  check(days(30, some) == Area::DORMANT, "85% ready: stays dormant");
-  days(6, most);
-  s.update(some);
-  check(days(6, most) == Area::DORMANT, "96% ready, but not for 7 days in a row: stays dormant");
-  check(days(1, most) == Area::TRIAL, "96% ready for 7 days: trial");
-
-  const Report hill{80, 77, 600, 120}, too_few{80, 77, 80, 27}, none{80, 77, 0, 40}, good{80, 77, 600, 190}, middling{80, 77, 600, 160}, bad{80, 77, 600, 140};
-  check(days(30, hill) == Area::TRIAL, "96% ready but native adverts arrive 60% as often: stays in trial");
-  check(days(30, too_few) == Area::TRIAL, "fewer than 30 native adverts counted: stays in trial");
-  check(days(30, none) == Area::TRIAL, "no plain adverts to compare with: stays in trial");
-  check(days(6, good) == Area::TRIAL && days(1, good) == Area::ON, "native adverts arrive as often as plain ones for 7 days: on");
-  check(days(30, middling) == Area::ON, "80% as often: stays on");
-  days(6, bad);
-  check(days(1, good) == Area::ON && days(6, bad) == Area::ON, "70% as often for less than 7 days in a row: stays on");
-  check(days(30, none) == Area::ON, "nothing to compare with: stays on");
-  check(days(7, bad) == Area::TRIAL, "70% as often for 7 days: back to trial");
-  check(days(1, {80, 71, 600, 190}) == Area::DORMANT, "fewer than 90% ready: dormant at once");
-  AreaSwitch refused;
-  refused.setOwnerAllows(false);
-  for (int i = 0; i < 30; i++) refused.update(most);
-  check(refused.state() == Area::DORMANT, "owner says no: stays dormant");
-
-  AreaSwitch on;
-  for (int i = 0; i < 7; i++) on.update(most);
-  for (int i = 0; i < 7; i++) on.update(good);
+static void choice() {
   const uint16_t FULL = 2 | CAP_V2_IN_V1 | CAP_V2_NATIVE_OK, CARRIER_ONLY = 1 | CAP_V2_IN_V1;
   check(readyForNative(FULL) && !readyForNative(1 | CAP_RELAYS_NEWER | CAP_V2_NATIVE_OK) && !readyForNative(2), "a repeater counts if it reads version 2 and its owner agrees");
-  const Recipient old{0, false, true, true}, new_{FULL, true, true, true}, behind_old{FULL, true, true, false}, stranger{FULL, false, false, false};
-  check(chooseFormat(old, on, 0) == SendAs::V1, "contact cannot read v2: v1");
-  check(chooseFormat(new_, s, 0) == SendAs::V2_NATIVE && chooseFormat(new_, s, 1) == SendAs::V2_IN_V1, "route fully ready: native first, then inside v1, even in a dormant area");
-  check(chooseFormat(new_, refused, 0) == SendAs::V2_IN_V1, "own owner says no: never native");
-  check(chooseFormat({CARRIER_ONLY, true, true, true}, on, 0) == SendAs::V2_IN_V1, "contact reads v2 only inside v1: inside v1");
-  check(chooseFormat(behind_old, on, 0) == SendAs::V2_IN_V1, "an old repeater on the route: inside v1");
-  check(chooseFormat(stranger, s, 0) == SendAs::V2_IN_V1 && chooseFormat(stranger, on, 0) == SendAs::V2_NATIVE, "no route yet: decided by the area");
-  check(chooseFormat({0, true, true, true}, on, 0) != SendAs::V1, "contact has used v2 before: never back to v1");
+
+  Recipient old{0, false, false, true, true}, ready{FULL, true, true, true, true}, behind_old{FULL, true, true, true, false}, carrier_only{CARRIER_ONLY, true, true, true, true};
+  check(chooseFormat(old, true, true, 0) == SendAs::V1, "contact cannot read v2: v1");
+  check(chooseFormat(ready, true, true, 0) == SendAs::V2_NATIVE && chooseFormat(ready, true, true, 1) == SendAs::V2_IN_V1, "route fully ready: native first, then inside v1");
+  check(chooseFormat(ready, false, true, 0) == SendAs::V2_IN_V1, "own owner says no: never native");
+  check(chooseFormat(carrier_only, true, true, 0) == SendAs::V2_IN_V1, "contact reads v2 only inside v1: inside v1");
+  check(chooseFormat(behind_old, true, true, 0) == SendAs::V2_IN_V1, "an old repeater on the route: inside v1");
+  Recipient forgetful{0, true, true, true, true};
+  check(chooseFormat(forgetful, true, true, 0) != SendAs::V1, "contact has used v2 before: never back to v1");
+
+  Recipient stranger{FULL, false, false, false, false};
+  check(chooseFormat(stranger, true, true, 0) == SendAs::V2_IN_V1, "first flood to a contact: inside v1");
+  stranger.has_sent_v2 = stranger.new_around = true;            // it has answered
+  auto natives = [](Recipient& to, bool confirmed, int messages) {
+    int n = 0;
+    for (int i = 0; i < messages; i++) {
+      if (chooseFormat(to, true, true, 0) != SendAs::V2_NATIVE) continue;
+      n++;
+      to.floods.onResult(confirmed);
+    }
+    return n;
+  };
+  check(natives(stranger, true, 50) == 50, "native floods that are confirmed: all of them are native");
+  int n = natives(stranger, false, 200);
+  check(n >= 10 && n <= 12 && stranger.floods.level() == 5, "none confirmed: soon only one in 32");
+  natives(stranger, true, 200);
+  check(stranger.floods.level() == 0 && natives(stranger, true, 20) == 20, "confirmed again: all of them, after some time");
+  Recipient far{FULL, true, false, false, false};
+  int first = 0;
+  while (chooseFormat(far, true, true, 0) != SendAs::V2_NATIVE) first++;
+  check(first == 7, "few new repeaters around the contact: seven inside v1 go first");
 }
 
 int main(int argc, char** argv) {
@@ -279,8 +274,8 @@ int main(int argc, char** argv) {
   renewal();
   printf(" neighbour map\n");
   neighbourMap();
-  printf(" switching on by area\n");
-  activation();
+  printf(" native or inside version 1\n");
+  choice();
   printf(failures ? " %d FAILED\n" : " all passed\n", failures);
   return failures != 0;
 }

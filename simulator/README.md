@@ -1,6 +1,6 @@
 # Simulator
 
-`meshsim.c` models a LoRa mesh that runs today's MeshCore firmware, the stage 1 fixes, or version 2. A simulated hour takes about two seconds.
+`meshsim.c` models a LoRa mesh that runs today's MeshCore firmware, the changes of parts 1 and 2 (called stage 1 in the code), or version 2. A simulated hour takes about two seconds.
 
 ```
 make
@@ -22,14 +22,12 @@ Everything is in this repository: every run in [`results/raw.jsonl.gz`](results/
 <!-- table: totals -->
 | Simulated so far |  |
 |---|---:|
-| Runs | 3,861 |
-| Hours of network time | 12,926 |
-| Messages followed from sender to recipients | 3.5 million |
+| Runs | 4,721 |
+| Hours of network time | 17,166 |
+| Messages followed from sender to recipients | 4.5 million |
 <!-- end -->
 
-The groups in `experiments.py` that matter for the proposal are `final` (three levels of traffic), `vary` (other networks and habits), `update` (while only some have updated), `alone` (what each part brings), `change` (after repeaters vanish or people move) and `ready` (native version 2 among old repeaters). The others led up to them.
-
-`switching.c` is a second, much smaller model. It asks whether the [rules for switching an area over](../docs/stage-2.md#when-an-area-switches-over) can work at all, given how few adverts a node hears.
+The groups in `experiments.py` that matter for the proposal are `mixed` (each part of the proposal, on three kinds of networks, with 25 to 100% of the repeaters updated), `where` (updated at random, the best-connected ones first or last, or in one area only), `final` (three levels of traffic), `vary` (other networks and habits), `update` (repeaters and people updated together), `alone` (each change by itself) and `change` (after repeaters vanish or people move). The others led up to them.
 
 ## What the model covers
 
@@ -40,7 +38,8 @@ The groups in `experiments.py` that matter for the proposal are `final` (three l
 - **Today's firmware.** Delays, timers, busy-channel rules, 1-byte IDs, queue size and duplicate handling are taken from the v1.19 source.
 - **Senders.** Up to 4 tries, of which the last is a flood (`policy=0`, from the FAQ). With `policy=1`, from `docs/agents/sending_packets.md`, a sender makes 4 tries on a known route and then floods once, or floods at most twice if it has no route.
 - **Hubs.** With `terrain`, some repeaters stand much better than others, which gives a few hubs and many repeaters with few links, [as in real networks](../docs/real-networks.md). The best-connected ones have about 22 neighbours and a typical one 3. With `per_person=1`, the output shows how each person fares, and `salt` repeats a network with other random events.
-- **The recommended design** is `AS_BUILT` in `experiments.py`, which follows the prototype firmware and only uses what a repeater can know: taking turns (`useful_first`, `window_each`, `extend`), leaving out relays by neighbour (`cover`), home repeaters (`regard`) and the roll call. `AS_BUILT_NATIVE` sends all packets as native version 2, with all repeaters updated. The design has since changed: only private messages may be native. So its results are an upper limit, and are called "native v2" in the charts. `RECOMMENDED` is the design before the firmware was written.
+- **The recommended design** is `AS_BUILT` in `experiments.py`, which follows the prototype firmware and only uses what a repeater can know: taking turns (`useful_first`, `window_each`, `extend`), leaving out relays by neighbour (`cover`), home repeaters (`regard`) and the roll call. `AS_BUILT_NATIVE` sends all packets as native version 2, with all repeaters updated. The design has since changed: only private messages may be native. So its results are an upper limit that no real network will reach. They are not shown any more. `RECOMMENDED` is the design before the firmware was written.
+- **The four parts** are `FOUR_PARTS` in `experiments.py`. `mixed=1` is part 3: private messages between people with new firmware are version 2 messages inside version 1 packets, and everybody else uses version 1. `native_floods=3` is part 4, with the [rules of the prototype](../docs/stage-2.md#when-to-use-native-packets): native packets are only passed on by updated repeaters, and each sender learns for each contact whether they arrive. `layout` puts the updated repeaters on one side of the area, or in two opposite quarters.
 - **While only some have updated:** `upgraded`, `people_upgraded`, and `upgrade_order` for the best-connected repeaters first.
 - **People who hear only one repeater** (`homes`), bursts of answers (`poisson`, `chat`), and 1-byte IDs in paths (`short_ids`).
 - **Neighbour maps.** They are sent as real packets, and a repeater only uses what it has been told.
@@ -74,4 +73,4 @@ This one is small and fast, so that whole designs can be compared on hundreds of
 
 Up to a point. The airtime formula gives 56.58 ms for the usual reference case (SF7, 125 kHz, 20 bytes), as published. The ranking of today's firmware, stage 1 and version 2 stays the same when assumptions about fading, noise, collisions or channel sensing change; see the `assumptions` rows in `results/summary.csv`. Hop retries help in the model as they did in [#2670](https://github.com/meshcore-dev/MeshCore/pull/2670)'s hardware test, where they raised delivery over weak links from 81 to 96 out of 100, though the model is more optimistic than that test.
 
-**It has been wrong twice already.** Evenly spread networks hid that the first design of stage 1 does harm around hubs. Neighbour counts from real networks brought that to light. And until draft 7, only group and private messages were simulated. With all of the traffic, group messages gain less than those drafts said, and private messages and requests more. [Real links](../docs/real-networks.md#what-would-make-this-solid) would help more than anything else.
+**It has been wrong three times already.** Evenly spread networks hid that the first design of stage 1 does harm around hubs. Neighbour counts from real networks brought that to light. Until draft 7, only group and private messages were simulated. With all of the traffic, group messages gain less than those drafts said, and private messages and requests more. And until draft 10, partly updated networks were simulated only with hubs, which hid that new repeaters among old ones made [dense networks slower than today](../docs/real-networks.md#step-7-old-and-new-repeaters-side-by-side). [Real links](../docs/real-networks.md#what-would-make-this-solid) would help more than anything else.

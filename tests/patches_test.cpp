@@ -12,6 +12,7 @@ static Bytes from(const Bytes& body, int type, const std::vector<int>& repeaters
 // A repeater among others that send maps.  All hear each other well, unless a test says otherwise.
 struct Hill : FakeRepeater {
   struct Link { int neighbour; int margin; };
+  static const int OLD = 7;            // repeaters from this number on have older firmware, so they never tell how well they hear others
   int others;
   uint32_t map_time = 0;
   explicit Hill(int others) : others(others) { keep(); }
@@ -22,7 +23,7 @@ struct Hill : FakeRepeater {
     uint32_t t = ++map_time;
     for (int i = 0; i < 4; i++) map.push_back(t >> 8*i);
     for (uint8_t b : {0xA1, 0xB2, 20, 20}) map.push_back(b);             // it hears us, and we hear it
-    for (const Link& l : hears) for (int b : {(int)key(l.neighbour)[0], (int)key(l.neighbour)[1], l.margin, l.margin}) map.push_back(b);
+    for (const Link& l : hears) for (int b : {(int)key(l.neighbour)[0], (int)key(l.neighbour)[1], l.margin, l.neighbour >= OLD ? NeighbourMaps::NOT_REPORTED : l.margin}) map.push_back(b);
     map.insert(map.end(), SIGNATURE_SIZE, 1);
     hear(frame(0, PAYLOAD_TYPE_CONTROL, ROUTED, 0, {}, map));
   }
@@ -78,11 +79,23 @@ int main() {
     };
     kept("a repeater that only hears us: kept", [](Hill& h) { h.meet(7, {}); });
     kept("a repeater with older firmware, which sends no map: kept", [](Hill& h) { h.maps.heard(Hill::key(7).data(), 0, h.SF, h.secs()); });
+    kept("... or whom the others hear badly: kept", [](Hill& h) {
+      h.maps.heard(Hill::key(7).data(), 0, h.SF, h.secs());
+      h.meet(0, {{1, 20}, {2, 20}, {7, 1}}); h.meet(1, {{0, 20}, {2, 20}, {7, 1}});
+    });
     kept("a repeater that we know only from the paths of floods: kept", [](Hill& h) { h.hear(from(junk(35), GROUP, {7})); h.wait(5000); });
     kept("repeater 3 hears the others badly: kept", [](Hill& h) { h.meet(2, {{0, 1}, {1, 1}}); });
     kept("a copy with an odd signal may be from somebody else: kept", [](Hill& h) { h.Parts::radio.snr = 12; });
     kept("somebody depends on this repeater: kept", [](Hill& h) { h.hear(frame(0, PAYLOAD_TYPE_CONTROL, ROUTED, 0, {}, {CTL_TYPE_HOME_REPEATER, 1, 2, 10, 2, 0xA1, 0xB2})); });
     kept("switched off, or in the first hours after a start: kept", [](Hill& h) { h.leave_out = false; });
+
+    Hill h(3);
+    h.maps.heard(Hill::key(7).data(), 0, h.SF, h.secs());
+    h.meet(0, {{1, 20}, {2, 20}, {7, 20}}); h.meet(1, {{0, 20}, {2, 20}, {7, 20}});
+    Bytes body = junk(35);
+    h.hear(from(body, GROUP, {0}));
+    h.hear(from(body, GROUP, {0, 1}));
+    check(h.waiting() == 0 && h.left_out == 1, "a repeater with older firmware, whom both others hear well: left out");
   }
   {
     // A person sends, and then some of the four other repeaters relay it
@@ -100,7 +113,9 @@ int main() {
     int kept = relayed(many, 4);
     printf("        of 400 packets heard straight from a person, %d are relayed although all others did\n", kept);
     check(kept > 70 && kept < 130 && many.dependents.count(many.secs()) == 0, "one in four is a roll call, which everybody relays");
-    check(relayed(few, 2) > 390 && few.dependents.count(few.secs()) > 0, "only 2 others relay the roll calls: somebody may depend on us, so all are kept");
+    kept = relayed(few, 2);
+    printf("        if only 2 of them relay, %d\n", kept);
+    check(kept > 380 && few.dependents.count(few.secs()) > 0, "only 2 others relay the roll calls: somebody may depend on us, so from the third one on, all are kept");
   }
   {
     // Repeater 1 sent the first copy.  Repeater 2 heard it, and reaches two that repeater 1 does not.  We reach one of those.
@@ -113,6 +128,10 @@ int main() {
     h.meet(4, {});
     h.meet(5, {});
     check(h.maps.getTurn(h.self_id, p, h.secs()) == 0, "once we reach the most: our turn at once");
+    h.maps.heard(Hill::key(7).data(), 0, h.SF, h.secs());
+    check(h.maps.getTurn(h.self_id, p, h.secs()) == 0, "one old repeater among five new ones changes nothing");
+    h.maps.heard(Hill::key(8).data(), 0, h.SF, h.secs());
+    check(h.maps.getTurn(h.self_id, p, h.secs()) == -1, "two of them: random wait, as today, since they don't wait for others");
     FakeRepeater alone;
     check(alone.maps.getTurn(alone.self_id, p, alone.secs()) == -1, "no maps yet: random wait, as today");
   }
@@ -232,6 +251,19 @@ int main() {
     AdvertDataParser parser(app, builder.encodeTo(app));
     check(parser.isValid() && parser.getFeat1() == ADV_CAPABILITIES && std::string(parser.getName()) == "Hilltop North",
           ADV_CAPABILITIES ? "bits are sent and read back" : "no bits set: advert unchanged");
+  }
+
+  printf(" 0007 height and gain of the antenna in adverts\n");
+  {
+    uint8_t app[MAX_ADVERT_DATA_SIZE];
+    AdvertDataBuilder builder(ADV_TYPE_REPEATER, "Hilltop North", 40.1, -75.2);
+    builder.setFeat2(AdvertAntenna::aboveGround(12) | AdvertAntenna::encodeGain(5));
+    AdvertDataParser parser(app, builder.encodeTo(app));
+    uint16_t f = parser.getFeat2();
+    check(parser.isValid() && std::string(parser.getName()) == "Hilltop North" && AdvertAntenna::getHeight(f) == 12 && !AdvertAntenna::isAboveSea(f) && AdvertAntenna::getGain(f) == 5,
+          "12 m above the ground, 5 dBi");
+    f = AdvertAntenna::aboveSea(1917);
+    check(AdvertAntenna::isAboveSea(f) && abs(AdvertAntenna::getHeight(f) - 1917) <= 1 && AdvertAntenna::getGain(f) < 0, "1917 m above sea level, from GPS. Gain not stated");
   }
 
   printf(" 0006 tell the home repeater\n");

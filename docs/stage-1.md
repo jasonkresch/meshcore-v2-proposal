@@ -1,6 +1,11 @@
 # Stage 1: compatible fixes
 
+*This document covers [parts 1 and 2 of the proposal](../README.md#the-four-parts). The file name and some links use the older name "stage 1".*
+
 Everything here changes when a node transmits, how often, or which route it writes into a packet. Apart from two small packets that only go to direct neighbours, the packets stay as they are, so old and new nodes can work side by side from the first upgrade.
+
+- **Part 1, better logic,** needs nothing from other nodes: [hop retries](#hop-retries) without detours, and [private messages first, with channel sensing](#priorities-when-it-is-busy).
+- **Part 2, new messages next to version 1,** needs the [neighbour maps](#neighbour-map) and the notice to a [home repeater](#home-repeaters): detours, [turns](#taking-turns), [leaving out relays](#leaving-out-needless-relays), and the [timers](#retry-timers), because a companion sees from the maps whether the repeaters around it are new.
 
 This is the design that the proposal recommends, and the one in the [prototype firmware](https://github.com/jasonkresch/MeshCore/tree/v2-prototype). **It has two goals: more messages get through on average, and nobody is noticeably worse off than today.** The second one ruled out several ideas that looked good on average. [Networks shaped like real ones](real-networks.md) tells how it came about.
 
@@ -82,7 +87,7 @@ Repeaters send this about twice an hour, at random intervals. Each one spends ab
 
 A map that a repeater has sent serves three purposes: detours, turns, and leaving out relays.
 
-**Detours.** When all retries have failed, the repeater looks for a neighbour that hears it, and that is heard by the hop after the silent one, with more than 3 dB to spare on both links. It writes that neighbour into the path in place of the silent repeater and sends the packet there. Version 1 repeaters accept this, because they recognise repeats by the payload and don't look at the path. A repeater that failed to answer three times is dropped from the map until it is heard from again. A [native version 2 packet](stage-2.md#when-an-area-switches-over) is only sent over a repeater that can forward it.
+**Detours.** When all retries have failed, the repeater looks for a neighbour that hears it, and that is heard by the hop after the silent one, with more than 3 dB to spare on both links. It writes that neighbour into the path in place of the silent repeater and sends the packet there. Version 1 repeaters accept this, because they recognise repeats by the payload and don't look at the path. A repeater that failed to answer three times is dropped from the map until it is heard from again. A [native version 2 packet](stage-2.md#when-to-use-native-packets) is only sent over a repeater that can forward it.
 
 **Lost clock.** A map must have a later time than the one before, so that an old recording is not used. A repeater without a clock starts in the past after a restart. Its maps are accepted again once its last one has expired, after 100 minutes.
 
@@ -100,6 +105,8 @@ Instead, each repeater works out how many others it could still reach: the repea
 
 If another copy arrives during the wait, but some neighbours are still not covered, it waits once more, because somebody else may cover them too.
 
+**This is done only if at least 80% of the repeaters around send maps.** Older ones don't wait for anybody, so waiting for them costs time and saves nothing. In simulated dense networks with half of the repeaters updated, an earlier version without this rule made messages slower than today.
+
 Without maps, or if it isn't clear which neighbour sent the first copy, it waits a random time as today. A packet heard straight from a person gets half of the wait, because no repeater can know who else has heard that person.
 
 So a repeater on a hill goes first, without anybody configuring it. This is the opposite of a common piece of advice today, to give high sites a longer `txdelay`. See the [guide for repeater owners](operators.md#what-changes).
@@ -110,7 +117,7 @@ While a flood waits in the send queue, the repeater notes who has sent a copy: e
 
 The relay is left out only if **every** neighbour is covered. Otherwise it is sent. If the maps are missing, old or doubtful, it is sent as well.
 
-- **Old repeaters** send no map, but they relay every flood they hear. As long as an old neighbour hasn't been heard relaying the packet, it counts as not covered.
+- **Old repeaters** send no map, but they are in the maps of those who hear them. From that, the repeater estimates how well an old neighbour hears each sender, with an allowance of 3 dB because the directions differ. It counts as covered if the chance that it has missed all copies is below 15%, or if it has been heard relaying the packet itself. If nobody who sends maps hears it, it counts as not covered.
 - **IDs of 1 byte are weak evidence.** Most networks use them in paths, and several repeaters can share one. So a copy with such an ID counts as 60% certain. In dense networks that makes a large difference.
 - **A copy counts only if it is plausible:** it comes from a known neighbour, and its signal is within 10 dB of what is usual for that neighbour. That makes it harder to silence a repeater with forged copies, but not impossible: somebody who imitates a neighbour's signal can still do it for as far as one transmitter reaches.
 - **Bridges** get every packet, whether or not the relay on the radio is left out.

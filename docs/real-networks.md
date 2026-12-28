@@ -186,6 +186,29 @@ The [results on the stage 1 page](stage-1.md#what-it-brings) are from this step,
 
 It also changed two smaller things. Growing pauses while the channel is busy, and longer waits for group messages on a busy channel, had looked harmless before. With all of the traffic, they make a busy network slower, so both were [dropped](stage-1.md#what-was-tried-and-dropped).
 
+## Step 7: old and new repeaters side by side
+
+Until draft 10, partly updated networks were simulated only with hubs, where most repeaters have few neighbours. In December 2026, dense and sparse networks were added, and people who write to each other again and again. Two rules turned out to be wrong for dense networks:
+
+- **Waiting for a turn among old repeaters.** An old repeater relays after at most 2.5 packet lengths, whatever the others do. A new one waited for up to 8 turns, and then once more. It saved nothing, because the old ones had already relayed, and made everything slower. Now a repeater takes turns only if at least 80% of those around it are new.
+- **Always relaying for an old neighbour** until it was heard relaying the packet itself. In a dense network, one old repeater among ten made all of its neighbours relay everything. Now a repeater estimates from the maps of others how well the old one hears them.
+
+<!-- table: draft10 -->
+| Draft 10 → now | Nobody updated | 25% of repeaters updated | 50% | 75% |
+|---|---:|---:|---:|---:|
+| With hubs: private messages confirmed in 30 s | 33% | 34% → 30% | 28% → 30% | 31% → 31% |
+| With hubs: group messages reach | 67% | 69% → 68% | 70% → 71% | 71% → 71% |
+| With hubs: channel in use | 25% | 25% → 26% | 27% → 26% | 27% → 26% |
+| Dense: private messages confirmed in 30 s | 63% | 56% → 61% | 44% → 60% | 38% → 53% |
+| Dense: group messages reach | 83% | 85% → 85% | 85% → 84% | 84% → 87% |
+| Dense: channel in use | 51% | 63% → 57% | 72% → 60% | 76% → 65% |
+| Sparse: private messages confirmed in 30 s | 40% | 39% → 39% | 38% → 38% | 37% → 41% |
+| Sparse: group messages reach | 82% | 82% → 83% | 84% → 83% | 84% → 85% |
+| Sparse: channel in use | 24% | 26% → 25% | 26% → 26% | 27% → 26% |
+<!-- end -->
+
+The same runs were used to choose the [rules for native packets](stage-2.md#when-to-use-native-packets).
+
 ## Where it is still worse than today
 
 - **Group messages take longer,** by about 2 seconds with medium traffic, by 5 on the busy network, and by 6 with twice as many repeaters.
@@ -209,11 +232,13 @@ Found by going through the firmware and the design. The prototype has all of the
 | Privacy of conversations | Version 2 shows 2 bytes of each key instead of 1, and a counter. That makes it easier to see who writes to whom, and how often | Counters that [follow the clock](v2-spec.md#6-counters) don't show how often. Hiding the IDs is an [open question](v2-spec.md#11-open-questions) |
 | The same identity on two radios | Both count for themselves, so messages from the one that is behind are refused as repeats. Version 1 allows this | Counters that follow the clock solve it, if both clocks are right. Both radios need the new firmware |
 | Repeaters that filter "group data" | Version 2 messages don't get through, and there is no way back to version 1 | Open. For private messages, `set v2 off` brings version 1 back by hand |
+| Native packets at an old repeater | It drops them | [The receipts decide](stage-2.md#when-to-use-native-packets), and the next attempt is carried |
 | Damaged copies of native packets | Repeaters recognise a native packet by its last 8 bytes, and can't check whether it is genuine. A damaged copy with the same 8 bytes can keep them from forwarding the real one | The next attempt has other bytes. Carried messages are not affected |
 | A repeater that restarts often | It has to learn again who depends on it | It leaves out nothing for 15 hours, so it saves less, but does no harm |
 | Key renewal and long messages | A fresh key takes 34 bytes, so a message of more than 127 characters has no room for it | The next shorter message carries it |
 | Very short messages | 10 characters take 386 ms instead of 325 ms | Accepted |
-| Long names | Adverts with a location have room for 21 bytes instead of 23 | Accepted |
+| Long names | Adverts with a location have room for 21 bytes instead of 23, and 19 if the antenna is stated | Accepted. The altitude from GPS is left out if the name would not fit |
+| New repeaters among old ones | They waited in turn for repeaters that do not wait themselves | [They take turns only among new ones](#step-7-old-and-new-repeaters-side-by-side) |
 | "Heard by N repeaters" in apps | Fewer relays mean smaller numbers, which may look like worse reception | [Needs explaining in the apps](settings.md#what-the-apps-would-have-to-add) |
 | Writing to a radio that is switched off | In the model, this takes less airtime than today: 179 s against 241 s for each message | Checked by simulation |
 

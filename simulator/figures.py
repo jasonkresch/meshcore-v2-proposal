@@ -12,7 +12,7 @@ from matplotlib.lines import Line2D
 import summarise
 
 OUT = Path(__file__).parent.parent / "docs/figures"
-COLOURS = {"Current firmware": "#f47230", "Stage 1": "#00b894", "Native v2": "#257de0"}
+COLOURS = {"Current firmware": "#f47230", "Parts 1 and 2": "#00b894", "All four parts": "#257de0"}
 plt.rcParams.update({
     "font.family": ["Inter", "DejaVu Sans"], "font.size": 8.5, "axes.titlesize": 9, "axes.titleweight": "bold", "axes.titlelocation": "left",
     "axes.spines.top": False, "axes.spines.right": False, "axes.spines.left": False, "axes.edgecolor": "#c9c9c9", "axes.labelcolor": "#555555",
@@ -56,24 +56,53 @@ def save(fig, name):
     plt.close(fig)
 
 
-def native_threshold(rows):
-    fig, ax = plt.subplots(figsize=(4.8, 2.7))
-    ready = (20, 40, 60, 80, 90, 95, 100)
-    today = rows["update", "0%/today"]
-    for field, colour, name in (("group_reach", "#257de0", "Everybody"), ("worst_served", "#6a4ce2", "Worst-served tenth")):
-        ys = [100 * rows["ready", f"{p / 100:g}"][field] for p in ready]
-        line(ax, ready, ys, colour)
-        ax.axhline(100 * today[field], color=colour, lw=1, ls=(0, (4, 3)), zorder=1)
-    ax.text(20, 100 * today["group_reach"] + 2, "everybody, today", fontsize=7.5, color="#555555")
-    ax.text(20, 100 * today["worst_served"] - 7, "worst-served tenth, today", fontsize=7.5, color="#555555")
-    ax.set_xticks((20, 40, 60, 80, 100), ["20", "40", "60", "80", "100%"])
-    ax.set_yticks([0, 25, 50, 75, 100], ["0", "25", "50", "75", "100%"])
-    ax.set_xlabel("Repeaters able to relay native version 2 packets")
-    ax.set_title("People reached by a native version 2 flood", pad=8)
-    tidy(ax, (0, 102))
-    legend(fig, [("Everybody", "#257de0"), ("Worst-served tenth", "#6a4ce2")], 1.08)
-    fig.tight_layout()
-    save(fig, "native-threshold")
+SHAPES = {"hubs": ("With hubs", "#257de0"), "dense": ("Dense", "#6a4ce2"), "sparse": ("Sparse", "#00b894")}
+PARTS = ("1 logic", "2 maps", "3 messages", "4 packets")
+
+
+def four_parts(rows):
+    """What each part of the proposal adds, on three kinds of networks."""
+    fig, axes = plt.subplots(2, 3, figsize=(7.2, 4.4))
+    for ax, (title, field) in zip(axes.flat, METRICS):
+        values = {k: [100 * rows["mixed", f"{k}/{x}"][field] for x in ("today", *(f"1/{p}" for p in PARTS))] for k in SHAPES}
+        top = 25 if field == "efficiency" else 100
+        for k, (_, colour) in SHAPES.items():
+            line(ax, range(5), values[k], colour)
+        end_labels(ax, 0, [v[0] for v in values.values()], .1 * top, left=True)
+        end_labels(ax, 4, [v[4] for v in values.values()], .1 * top)
+        ax.set_xticks(range(5), ["Today", "1", "2", "3", "4"])
+        ax.set_xlim(-1.45, 5.1)
+        ax.set_yticks([top * k / 4 for k in range(5)], [*(f"{top * k / 4:.3g}" for k in range(4)), f"{top}%"], fontsize=7.3)
+        ax.set_title(title, pad=9)
+        tidy(ax, (0, top))
+    for ax in axes[1]:
+        ax.set_xlabel("with the parts up to")
+    legend(fig, SHAPES.values(), 1.04)
+    fig.tight_layout(w_pad=2, h_pad=1.2)
+    save(fig, "four-parts")
+
+
+def mixed(rows):
+    """While only a part of the repeaters has been updated."""
+    shares = (0, .25, .5, .75, .9, 1)
+    fig, axes = plt.subplots(1, 4, figsize=(7.4, 2.35))
+    for ax, (title, field) in zip(axes, (("Private messages\nconfirmed in 30 s", "confirmed_in_30s"), ("Private messages\nconfirmed at any time", "confirmed"),
+                                         ("Requests to repeaters\nanswered", "answered"), ("People reached by\na group message", "group_reach"))):
+        ends = []
+        for k, (_, colour) in SHAPES.items():
+            for part, style in (("2 maps", dict(ls=(0, (3, 2)), lw=1.2, alpha=.8)), ("4 packets", dict(lw=2, marker="o", ms=4.5, mec="white", mew=.9))):
+                ys = [100 * rows["mixed", f"{k}/today" if x == 0 else f"{k}/{x:g}/{part}"][field] for x in shares]
+                ax.plot([100 * x for x in shares], ys, color=colour, clip_on=False, zorder=3, **style)
+            ends.append(ys[-1])
+        end_labels(ax, 100, ends, 9.5)
+        ax.set_xticks([0, 25, 50, 75, 100], ["0", "", "50", "", "100%"], fontsize=7.3)
+        ax.set_yticks([0, 25, 50, 75, 100], ["0", "25", "50", "75", "100%"], fontsize=7.3)
+        ax.set_xlabel("Repeaters updated", fontsize=7.6)
+        ax.set_title(title, pad=11, fontsize=8)
+        tidy(ax, (0, 104))
+    legend(fig, SHAPES.values(), 1.12)
+    fig.tight_layout(w_pad=1.1)
+    save(fig, "mixed")
 
 
 LEVELS = {"quiet": "#86b6ef", "medium": "#257de0", "busy": "#0b3d78"}          # an order, so one hue from light to dark
@@ -93,11 +122,11 @@ def label_sides(values, top):
 
 
 def by_traffic(rows):
-    """The main results: one line for each level of traffic, from today's firmware to stage 1 to version 2."""
+    """One line for each level of traffic, from today's firmware to parts 1 and 2 to all four."""
     fig, axes = plt.subplots(2, 3, figsize=(7.2, 4.2))
     for ax, (title, field) in zip(axes.flat, METRICS):
         top = 20 if field == "efficiency" else 100
-        values = {level: [100 * rows["final", f"{level}/{kind}"][field] for kind in ("today", "stage 1", "native")] for level in LEVELS}
+        values = {level: [100 * rows["final", f"{level}/{kind}"][field] for kind in ("today", "stage 1", "v2")] for level in LEVELS}
         for level, colour in LEVELS.items():
             line(ax, range(3), values[level], colour)
         end_labels(ax, 0, [v[0] for v in values.values()], .105 * top, left=True)
@@ -108,7 +137,7 @@ def by_traffic(rows):
         else:
             for v, side in zip(middle, label_sides(middle, top)):
                 ax.annotate(f"{v:.0f}%", (1, v), xytext=(0, 6 * side), textcoords="offset points", va="bottom" if side > 0 else "top", ha="center", zorder=4)
-        ax.set_xticks(range(3), ["Current", "Stage 1", "Native v2"])
+        ax.set_xticks(range(3), ["Today", "1 and 2", "All four"])
         ax.set_xlim(-.78, 2.55)
         ax.set_yticks([top * k / 4 for k in range(5)], [*(f"{top * k / 4:.3g}" for k in range(4)), f"{top}%"], fontsize=7.3)
         ax.set_title(title, pad=13)
@@ -150,20 +179,20 @@ def dots(names, series, name, baseline=None, height=.27, legend_items=None):
 
 def networks(rows):
     names = [n for n in summarise.ex.VARIED if n != "hubs"]
-    dots([n[0].upper() + n[1:] for n in names], [([rows["vary", f"{n}/{kind}"] for n in names], colour) for kind, colour in (("today", COLOURS["Current firmware"]), ("stage 1", COLOURS["Stage 1"]))],
+    dots([n[0].upper() + n[1:] for n in names], [([rows["vary", f"{n}/{kind}"] for n in names], colour) for kind, colour in (("today", COLOURS["Current firmware"]), ("stage 1", COLOURS["Parts 1 and 2"]))],
          "networks", legend_items=list(COLOURS.items())[:2])
 
 
 def updating(rows):
     import tables
     names = {k: v.replace("*", "").replace("the best-connected repeaters", "best-connected") for k, v in tables.UPDATE_NAMES.items()}
-    dots(list(names.values()), [([rows["update", k] for k in names], COLOURS["Stage 1"])], "updating", baseline=rows["update", "0%/today"])
+    dots(list(names.values()), [([rows["update", k] for k in names], COLOURS["Parts 1 and 2"])], "updating", baseline=rows["update", "0%/today"])
 
 
 def parts(rows):
     names = {"timers": "Timeouts", "retries": "Hop retries", "retries, detours": "Hop retries and detours", "turns": "Relay order, leaving out relays*", "turns, first": "+ priority, channel sensing",
              "turns, first, retries": "+ hop retries and detours"}
-    dots([*names.values(), "All of stage 1"], [([rows["alone", k] for k in names] + [rows["update", "100%"]], COLOURS["Stage 1"])], "parts", baseline=rows["update", "0%/today"])
+    dots([*names.values(), "Parts 1 and 2 complete"], [([rows["alone", k] for k in names] + [rows["update", "100%"]], COLOURS["Parts 1 and 2"])], "parts", baseline=rows["update", "0%/today"])
 
 
 def traffic_mix(rows):
@@ -193,7 +222,7 @@ def everybody(rows):
     """Each person's share of group messages, sorted from the worst to the best served."""
     fig, axes = plt.subplots(1, 3, figsize=(7, 2.35), sharey=True)
     for ax, level in zip(axes, LEVELS):
-        for kind, colour in (("today", COLOURS["Current firmware"]), ("stage 1", COLOURS["Stage 1"])):
+        for kind, colour in (("today", COLOURS["Current firmware"]), ("stage 1", COLOURS["Parts 1 and 2"])):
             people = sorted(rows["final", f"{level}/{kind}"]["people"])
             ax.plot([100 * (i + .5) / len(people) for i in range(len(people))], [100 * v for v in people], color=colour, lw=2, zorder=3)
         ax.axvspan(0, 10, color="#f3f3f3", zorder=0)
@@ -210,7 +239,7 @@ def everybody(rows):
 def recovery(rows):
     fig, axes = plt.subplots(1, 2, figsize=(7, 1.35))
     for ax, (title, key) in zip(axes, (("After 15% of repeaters vanish", "vanish"), ("After one or both people move", "move"))):
-        for i, (kind, colour) in enumerate(zip(("today", "stage 1", "native"), COLOURS.values())):
+        for i, (kind, colour) in enumerate(zip(("today", "stage 1", "v2"), COLOURS.values())):
             v = 100 * rows["change", f"{key}/{kind}"]["confirmed_in_30s"]
             ax.barh(i, v, height=.74, color=colour)
             ax.annotate(f"{v:.0f}%", (v, i), xytext=(4, 0), textcoords="offset points", va="center")
@@ -234,5 +263,6 @@ if __name__ == "__main__":
     parts(rows)
     traffic_mix(rows)
     recovery(rows)
-    native_threshold(rows)
+    four_parts(rows)
+    mixed(rows)
     print("charts written to", OUT)

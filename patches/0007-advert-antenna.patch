@@ -1,0 +1,208 @@
+diff --git a/docs/cli_commands.md b/docs/cli_commands.md
+index a60c5ee1..b8ccfa9f 100644
+--- a/docs/cli_commands.md
++++ b/docs/cli_commands.md
+@@ -1178,6 +1178,22 @@ Covers serial NMEA receivers (`MicroNMEALocationProvider`).
+ 
+ ---
+ 
++#### View or change the height and gain of the antenna
++**Usage:**
++- `get antenna`
++- `set antenna.height <metres>`
++- `set antenna.gain <dBi|off>`
++
++**Parameters:**
++- `metres`: height of the antenna above the ground, `0` = not stated
++- `dBi`: gain of the antenna, rounded down to 0, 2, 3, 5, 6, 8 or 10
++
++**Default:** not stated. If the node shares its GPS position (`gps advert share`), its altitude is sent as long as the name does not have to be shortened for it.
++
++**Note:** Sent in adverts, so that maps can work out which places and repeaters it can see. The height above the ground is the better value for a fixed node, because altitudes from GPS are often wrong by 10 m or more.
++
++---
++
+ #### Set this node's location based on the GPS coordinates
+ **Usage:** 
+ - `gps setloc`
+diff --git a/docs/payloads.md b/docs/payloads.md
+index e88f852a..ce2e78a3 100644
+--- a/docs/payloads.md
++++ b/docs/payloads.md
+@@ -54,7 +54,7 @@ Appdata Flags
+ | `0x04` | is sensor      | advert is for a sensor server         |
+ | `0x10` | has location   | appdata contains lat/long information |
+ | `0x20` | has feature 1  | appdata contains capability bits, see below |
+-| `0x40` | has feature 2  | Reserved for future use.              |
++| `0x40` | has feature 2  | appdata contains the antenna, see below |
+ | `0x80` | has name       | appdata contains a node name          |
+ 
+ Capability bits (feature 1). Sent only by nodes that have something to state. Older firmware reads past them.
+@@ -67,6 +67,14 @@ Capability bits (feature 1). Sent only by nodes that have something to state. Ol
+ | `0x0040` | owner allows version 2 packets to be sent as such       |
+ | others   | reserved, zero                                          |
+ 
++Antenna (feature 2). Sent if the owner has entered it, or if the node shares its GPS position. Older firmware reads past it.
++
++| Bits     | Description                                             |
++|----------|---------------------------------------------------------|
++| `0x0FFF` | height, 0 = not stated                                  |
++| `0x7000` | gain: 0 = not stated, 1 to 7 = 0, 2, 3, 5, 6, 8 dBi, 10 dBi or more |
++| `0x8000` | 0: height in metres above the ground, entered by the owner. 1: altitude above sea level from GPS, in steps of 2 m from -500 m |
++
+ ## Acknowledgement
+ 
+ An acknowledgement that a message was received. Note that for returned path messages, an acknowledgement can be sent in the "extra" payload (see [Returned Path](#returned-path)) instead of as a separate acknowledgement packet. CLI commands do not cause acknowledgement responses, neither discrete nor extra.
+diff --git a/src/helpers/AdvertDataHelpers.h b/src/helpers/AdvertDataHelpers.h
+index 27e702ad..74a321e5 100644
+--- a/src/helpers/AdvertDataHelpers.h
++++ b/src/helpers/AdvertDataHelpers.h
+@@ -13,7 +13,7 @@
+ 
+ #define ADV_LATLON_MASK       0x10
+ #define ADV_FEAT1_MASK        0x20   // ADV_CAP_* bits
+-#define ADV_FEAT2_MASK        0x40   // FUTURE
++#define ADV_FEAT2_MASK        0x40   // antenna, see AdvertAntenna
+ #define ADV_NAME_MASK         0x80
+ 
+ // feature 1: what this node can do.  Sent only if ADV_CAPABILITIES is not zero.
+@@ -25,6 +25,34 @@
+   #define ADV_CAPABILITIES     0
+ #endif
+ 
++/**
++ * \brief  Feature 2: how high the antenna is, and its gain.  With this and a terrain map, others can work out whom it can see.
++ *
++ *  Bits 0-11 are the height, 0 = not stated.  If bit 15 is not set, it is in metres above the ground, as the owner has entered it.  If it
++ *  is set, it comes from GPS: above sea level, in steps of 2 m from -500 m.  Bits 12-14 are the gain, as an index into GAINS.
++ */
++struct AdvertAntenna {
++  static const uint16_t HEIGHT_MASK = 0x0FFF, ABOVE_SEA = 0x8000;
++  static const int GAIN_SHIFT = 12, SEA_STEP = 2, SEA_MIN = -500;
++  static int gainOf(int index) { static const int8_t GAINS[] = {-1, 0, 2, 3, 5, 6, 8, 10}; return GAINS[index & 7]; }     // dBi.  -1 = not stated, 10 = or more
++
++  static uint16_t encodeGain(int dbi) {       // the highest that is not more than this
++    int i = 7;
++    while (i > 1 && gainOf(i) > dbi) i--;
++    return i << GAIN_SHIFT;
++  }
++  static uint16_t aboveGround(int metres) { return metres < 0 ? 0 : metres > HEIGHT_MASK ? HEIGHT_MASK : metres; }
++  static uint16_t aboveSea(int metres) {
++    int steps = (metres - SEA_MIN) / SEA_STEP;
++    return ABOVE_SEA | (steps < 1 ? 1 : steps > HEIGHT_MASK ? HEIGHT_MASK : steps);
++  }
++
++  static bool hasHeight(uint16_t f) { return (f & HEIGHT_MASK) != 0; }
++  static bool isAboveSea(uint16_t f) { return (f & ABOVE_SEA) != 0; }
++  static int getHeight(uint16_t f) { return isAboveSea(f) ? (f & HEIGHT_MASK) * SEA_STEP + SEA_MIN : f & HEIGHT_MASK; }
++  static int getGain(uint16_t f) { return gainOf(f >> GAIN_SHIFT); }
++};
++
+ class AdvertDataBuilder {
+   uint8_t _type;
+   bool _has_loc;
+diff --git a/src/helpers/CommonCLI.cpp b/src/helpers/CommonCLI.cpp
+index 436dc5c9..41bf112c 100644
+--- a/src/helpers/CommonCLI.cpp
++++ b/src/helpers/CommonCLI.cpp
+@@ -167,16 +167,35 @@ void CommonCLI::savePrefs() {
+   _prefs->clearDirty();
+ }
+ 
++// 'altitude' is that of the GPS, or 0
++static uint8_t encodeAdvert(AdvertDataBuilder& builder, const NodePrefs* prefs, uint8_t* app_data, double altitude = 0) {
++#ifdef ADVERT_ANTENNA
++  uint16_t antenna = prefs->antenna_gain < 0 ? 0 : AdvertAntenna::encodeGain(prefs->antenna_gain);
++  if (prefs->antenna_height) {
++    antenna |= AdvertAntenna::aboveGround(prefs->antenna_height);
++  } else if (altitude != 0) {
++    antenna |= AdvertAntenna::aboveSea((int)altitude);
++  }
++  builder.setFeat2(antenna);
++  uint8_t len = builder.encodeTo(app_data);
++  if (prefs->antenna_height || prefs->antenna_gain >= 0) return len;
++  AdvertDataParser parser(app_data, len);
++  if (strcmp(parser.getName(), prefs->node_name) == 0) return len;
++  builder.setFeat2(0);      // nobody has asked for the altitude, so it must not shorten the name
++#endif
++  return builder.encodeTo(app_data);
++}
++
+ uint8_t CommonCLI::buildAdvertData(uint8_t node_type, uint8_t* app_data) {
+   if (_prefs->advert_loc_policy == ADVERT_LOC_NONE) {
+     AdvertDataBuilder builder(node_type, _prefs->node_name);
+-    return builder.encodeTo(app_data);
++    return encodeAdvert(builder, _prefs, app_data);
+   } else if (_prefs->advert_loc_policy == ADVERT_LOC_SHARE) {
+     AdvertDataBuilder builder(node_type, _prefs->node_name, _sensors->node_lat, _sensors->node_lon);
+-    return builder.encodeTo(app_data);
++    return encodeAdvert(builder, _prefs, app_data, _sensors->node_altitude);
+   } else {
+     AdvertDataBuilder builder(node_type, _prefs->node_name, _prefs->node_lat, _prefs->node_lon);
+-    return builder.encodeTo(app_data);
++    return encodeAdvert(builder, _prefs, app_data);
+   }
+ }
+ 
+@@ -544,6 +563,22 @@ void CommonCLI::handleSetCmd(uint32_t sender_timestamp, char* command, char* rep
+     _prefs->getGpsPrefs()->applyGuardReference(*_sensors);
+     savePrefs();
+     strcpy(reply, "OK");
++#ifdef ADVERT_ANTENNA
++  } else if (memcmp(config, "antenna.height ", 15) == 0) {
++    int m = atoi(&config[15]);
++    if (m < 0 || m > AdvertAntenna::HEIGHT_MASK) {
++      strcpy(reply, "Error, metres above the ground, 0 = not stated");
++    } else {
++      _prefs->antenna_height = m;
++      savePrefs();
++      strcpy(reply, "OK");
++    }
++  } else if (memcmp(config, "antenna.gain ", 13) == 0) {
++    int gain = atoi(&config[13]);
++    _prefs->antenna_gain = memcmp(&config[13], "off", 3) == 0 || gain < 0 ? -1 : gain > 30 ? 30 : gain;
++    savePrefs();
++    strcpy(reply, "OK");
++#endif
+   } else if (memcmp(config, "flood.max.unscoped ", 19) == 0) {
+     uint8_t m = atoi(&config[19]);
+     if (m <= 64) {
+@@ -734,6 +769,16 @@ void CommonCLI::handleGetCmd(uint32_t sender_timestamp, char* command, char* rep
+     sprintf(reply, "> %s", StrHelper::ftoa(_prefs->node_lat));
+   } else if (memcmp(config, "lon", 3) == 0) {
+     sprintf(reply, "> %s", StrHelper::ftoa(_prefs->node_lon));
++#ifdef ADVERT_ANTENNA
++  } else if (memcmp(config, "antenna", 7) == 0) {
++    uint8_t data[MAX_ADVERT_DATA_SIZE];
++    AdvertDataParser parser(data, buildAdvertData(ADV_TYPE_REPEATER, data));
++    uint16_t f = parser.getFeat2();
++    int len = AdvertAntenna::hasHeight(f) ? sprintf(reply, "> %d m above %s", AdvertAntenna::getHeight(f), AdvertAntenna::isAboveSea(f) ? "sea level (GPS)" : "the ground")
++      : sprintf(reply, "> height not stated");
++    int gain = AdvertAntenna::getGain(f);
++    if (gain < 0) strcpy(&reply[len], ", gain not stated"); else sprintf(&reply[len], ", %d dBi%s", gain, gain == 10 ? " or more" : "");
++#endif
+   } else if (memcmp(config, "flood.max.advert", 16) == 0) {
+     sprintf(reply, "> %d", (uint32_t)_prefs->flood_max_advert);
+   } else if (memcmp(config, "flood.max.unscoped", 18) == 0) {
+diff --git a/src/helpers/CommonCLI.h b/src/helpers/CommonCLI.h
+index d05b12ac..4fca8656 100644
+--- a/src/helpers/CommonCLI.h
++++ b/src/helpers/CommonCLI.h
+@@ -68,6 +68,8 @@ public:
+   int32_t gps_first_fix = -1; // first-fix timeout in seconds, 0 = no limit, -1 = build default
+   uint8_t gps_guard = 1;    // GPS_GUARD on/off
+   uint8_t advert_loc_policy = 0;
++  uint16_t antenna_height = 0;    // metres above the ground, 0 = not stated
++  int8_t antenna_gain = -1;       // dBi, -1 = not stated
+   uint32_t discovery_mod_timestamp = 0;
+   float adc_multiplier = 0;
+   char owner_info[120];
+@@ -254,6 +256,8 @@ protected:
+     def("f_adv_int", flood_advert_interval);
+     def("lat", node_lat);
+     def("lon", node_lon);
++    def("ant_height", antenna_height);
++    def("ant_gain", antenna_gain);
+     def("radio", radio);
+     def("bridge", bridge);
+     def("gps", gps);

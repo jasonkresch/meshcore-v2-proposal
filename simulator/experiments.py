@@ -71,6 +71,10 @@ NATIVE = dict(RECOMMENDED, mode=V2, strong_first=1)
 # request 2670 and today's rule for a busy channel, and counts 1-byte IDs in paths, which are still the default, as weak evidence.
 # Version 2 packets have 2-byte IDs.
 AS_BUILT = dict(RECOMMENDED, as_built=1, pr2670_waits=1, group_max_age=1e9, person_wait=3, byte_trust=.6, roll_call=1, short_ids=1, backoff=0, group_stretch=0)
+# The same since 28 December 2026: what an old neighbour has heard is estimated from the maps of those who hear it, and repeaters take turns
+# only if at least 80% of those around them are new. With new repeaters only, this changes nothing.
+AS_BUILT_MIXED = dict(AS_BUILT, cover_old=.15, turns_from=.8)
+# All of the following packets are native, and all repeaters pass them on: more than any real network will do
 AS_BUILT_NATIVE = dict(AS_BUILT, mode=V2, strong_first=1, short_ids=0)
 # Parts of it, added to today's firmware
 NOTHING = dict(AS_BUILT, cancel=0, cover=0, cover_any=0, useful_first=0, extend=0, scale_wait=0, regard=0, roll_call=0, sense=0, backoff=0, direct_first=0, thin=0,
@@ -81,6 +85,13 @@ ALONE = {
     "retries": RETRIES, "retries, detours": DETOURS, "turns": TURNS, "turns, first": TURNS | FIRST, "turns, first, half": TURNS | FIRST | dict(upgraded=.5),
     "turns, first, retries": TURNS | FIRST | DETOURS, "timers": TIMERS,
 }
+# The four parts of the proposal, one on top of the other. LOGIC needs no new kind of packet, so nobody knows how new the repeaters
+# around are, and the timers stay as they are.
+LOGIC = dict(NOTHING, sense=1, direct_first=1, hop_retry=1)
+FOUR_PARTS = {
+    "1 logic": LOGIC, "2 maps": AS_BUILT_MIXED, "3 messages": dict(AS_BUILT_MIXED, mixed=1),
+    "4 packets": dict(AS_BUILT_MIXED, mixed=1, native_floods=3, learn_from=0, learn_to=5, learn_share=.5, learn_both=1),
+}
 # Networks shaped like the one in Belgium, where few repeaters have many links and most have few (see README.md)
 HUBS = dict(neighbours=5, terrain=6, repeaters=150)
 NETWORKS = {
@@ -89,7 +100,7 @@ NETWORKS = {
     "even 4": dict(neighbours=4, group_rate=1), "even 8": dict(neighbours=8, group_rate=5), "even 25": dict(neighbours=25, group_rate=5),
 }
 RELAY_ALL = dict(REVISED, cancel=0, cover=0, cover_any=0, thin=0, group_max_age=1e9)     # the same, but nobody leaves out a relay
-FIRST_SEED = {"hubs": 301, "airtime": 301, "guard": 401, "best": 501, "final": 801, "vary": 801, "update": 801, "alone": 801, "change": 801, "ready": 801, "tried": 801}               # REVISED was tuned on 101 to 104
+FIRST_SEED = {"hubs": 301, "airtime": 301, "guard": 401, "best": 501, "final": 801, "vary": 801, "update": 801, "alone": 801, "change": 801, "ready": 801, "tried": 801, "mixed": 901, "where": 901}               # REVISED was tuned on 101 to 104
 
 
 def traffic(group_rate):
@@ -109,11 +120,37 @@ VARIED = {
 }
 
 
+SHAPES = {"hubs": HUBS, "dense": dict(neighbours=25, repeaters=80), "sparse": dict(neighbours=4, repeaters=80)}
+# People who write to each other now and then all day, so most of the time a route is known, which may have become a bad one
+CONTACTS = dict(direct_rate=.6, active_pairs=12, hours=5)
+WHERE = {"anywhere": {}, "hubs first": dict(upgrade_order=1), "hubs last": dict(upgrade_order=-1), "one side": dict(layout=1), "two quarters": dict(layout=2)}
+
+
 def experiments():
     """Yields (group, name, how many seeds, options)."""
+    # Old and new repeaters side by side, with private messages between people who all have new firmware
+    for shape, network in SHAPES.items():
+        base = dict(network, **traffic(2)) | CONTACTS
+        yield "mixed", f"{shape}/today", 8, dict(base, mode=TODAY)
+        for part, o in FOUR_PARTS.items():
+            for share in (.5, 1):
+                yield "mixed", f"{shape}/{share:g}/{part}", 8, base | o | dict(upgraded=share, people_upgraded=1)
+        for part in ("2 maps", "3 messages", "4 packets"):
+            for share in (.25, .75, .9):
+                yield "mixed", f"{shape}/{share:g}/{part}", 8, base | FOUR_PARTS[part] | dict(upgraded=share, people_upgraded=1)
+        for share in (.25, .5, .75):
+            yield "mixed", f"{shape}/{share:g}/draft 10", 8, base | AS_BUILT | dict(upgraded=share, people_upgraded=1)
+    for shape in ("hubs", "sparse"):
+        base = dict(SHAPES[shape], **traffic(2)) | CONTACTS
+        yield "where", f"{shape}/today", 8, dict(base, mode=TODAY)
+        for share in (.25, .5):
+            for where, o in WHERE.items():
+                if where != "two quarters" or share == .5:
+                    for part in ("3 messages", "4 packets"):
+                        yield "where", f"{shape}/{share:g}/{where}/{part}", 8, base | FOUR_PARTS[part] | dict(upgraded=share, people_upgraded=1) | o
     # The results that the proposal shows
     for level, rate in LEVELS.items():
-        for kind, o in {"today": dict(mode=TODAY), "chance": dict(mode=TODAY, salt=7), "stage 1": AS_BUILT, "native": AS_BUILT_NATIVE}.items():
+        for kind, o in {"today": dict(mode=TODAY), "chance": dict(mode=TODAY, salt=7), "stage 1": AS_BUILT, "native": AS_BUILT_NATIVE, "v2": FOUR_PARTS["4 packets"]}.items():
             yield "final", f"{level}/{kind}", 12, dict(HUBS, hours=6, **traffic(rate)) | o
     for name, network in VARIED.items():
         for kind, o in {"today": dict(mode=TODAY), "stage 1": AS_BUILT}.items():
@@ -121,13 +158,11 @@ def experiments():
     yield "update", "0%/today", 8, dict(HUBS, hours=4, **traffic(2), mode=TODAY)
     for name, o in {"25%": dict(upgraded=.25), "25%, hubs first": dict(upgraded=.25, upgrade_order=1), "50%": dict(upgraded=.5), "75%": dict(upgraded=.75),
                     "100%": {}, "repeaters only": dict(people_upgraded=0), "people only": dict(upgraded=0, people_upgraded=1)}.items():
-        yield "update", name, 8, dict(HUBS, hours=4, **traffic(2)) | AS_BUILT | o
+        yield "update", name, 8, dict(HUBS, hours=4, **traffic(2)) | (AS_BUILT if name == "100%" else AS_BUILT_MIXED) | o
     for name, o in ALONE.items():
         yield "alone", name, 8, dict(HUBS, hours=4, **traffic(2)) | NOTHING | o
-    for ready in (.2, .4, .6, .8, .9, .95, 1):
-        yield "ready", f"{ready:g}", 8, dict(HUBS, hours=4, **traffic(2)) | AS_BUILT_NATIVE | dict(native_ready=ready)
     for event, o in {"vanish": dict(fail_share=.15, event_at=7200), "move": dict(move_share=.5, event_at=7200)}.items():
-        for kind, more in {"today": dict(mode=TODAY), "stage 1": AS_BUILT, "native": AS_BUILT_NATIVE}.items():
+        for kind, more in {"today": dict(mode=TODAY), "stage 1": AS_BUILT, "native": AS_BUILT_NATIVE, "v2": FOUR_PARTS["4 packets"]}.items():
             yield "change", f"{event}/{kind}", 12, dict(HUBS, hours=3, **traffic(2)) | dict(direct_rate=1) | more | o
     for level in ("medium", "busy"):
         for name, o in {"today": dict(mode=TODAY), "as built": AS_BUILT, "growing back-off": AS_BUILT | dict(backoff=1), "never on top of others": AS_BUILT | dict(backoff=2),

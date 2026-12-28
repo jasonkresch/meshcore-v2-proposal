@@ -289,7 +289,7 @@ index 409f85c7..29d1ef86 100644
      set_radio_at = 0;                                     // clear timer
      radio_driver.setParams(pending_freq, pending_bw, pending_sf, pending_cr);
 diff --git a/examples/simple_repeater/MyMesh.h b/examples/simple_repeater/MyMesh.h
-index 8094909c..caeda8ba 100644
+index 8094909c..2ed046c8 100644
 --- a/examples/simple_repeater/MyMesh.h
 +++ b/examples/simple_repeater/MyMesh.h
 @@ -42,6 +42,13 @@
@@ -325,25 +325,51 @@ index 8094909c..caeda8ba 100644
    CayenneLPP telemetry;
    unsigned long set_radio_at, revert_radio_at;
    float pending_freq;
-@@ -135,6 +154,13 @@ protected:
+@@ -135,6 +154,14 @@ protected:
    }
  
    bool allowPacketForward(const mesh::Packet* packet) override;
 +#ifdef ADAPTIVE_RELAY
++  bool isThinningGroupFloods() const override { return true; }
 +  bool mayLeaveOutRelays() const;
 +  void noteSenders(mesh::Packet* relay, const mesh::Packet* copy) override { maps.noteSenders(relay, copy, _prefs.sf); }
 +  bool isRelayNeeded(const mesh::Packet* relay) override;
 +  void onRelayLeftOut(mesh::Packet* relay) override;
-+  uint32_t getSecondWait(const mesh::Packet* relay) override { return mayLeaveOutRelays() ? getRetransmitDelay(relay) : 0; }
++  uint32_t getSecondWait(const mesh::Packet* relay) override { return mayLeaveOutRelays() && maps.isTakingTurns(uptimeSecs()) ? getRetransmitDelay(relay) : 0; }
 +#endif
    const char* getLogDateTime() override;
    void logRxRaw(float snr, float rssi, const uint8_t raw[], int len) override;
  
 diff --git a/src/Dispatcher.cpp b/src/Dispatcher.cpp
-index 0185f6cc..554242a5 100644
+index 0185f6cc..ddbc59f4 100644
 --- a/src/Dispatcher.cpp
 +++ b/src/Dispatcher.cpp
-@@ -269,6 +269,9 @@ void Dispatcher::processRecvPacket(Packet* pkt) {
+@@ -53,6 +53,16 @@ void Dispatcher::updateTxBudget() {
+   }
+ }
+ 
++// A running total of the airtime heard, which fades with a time constant of one minute.  Needs no history of packets.
++float Dispatcher::getChannelLoad() const {
++  return channel_load * expf(-(float)(_ms->getMillis() - last_load_update) / 60000.0f);
++}
++
++void Dispatcher::addChannelLoad(uint32_t air_time) {
++  channel_load = getChannelLoad() + air_time / 60000.0f;
++  last_load_update = _ms->getMillis();
++}
++
+ int Dispatcher::calcRxDelay(float score, uint32_t air_time) const {
+   return (int) ((pow(10, 0.85f - score) - 1.0) * air_time);
+ }
+@@ -237,6 +247,7 @@ void Dispatcher::checkRecv() {
+     }
+     #endif
+     logRx(pkt, pkt->getRawLength(), score);   // hook for custom logging
++    addChannelLoad(air_time);
+ 
+     if (pkt->isRouteFlood()) {
+       n_recv_flood++;
+@@ -269,6 +280,9 @@ void Dispatcher::processRecvPacket(Packet* pkt) {
      uint8_t priority = (action >> 24) - 1;
      uint32_t _delay = action & 0xFFFFFF;
  
@@ -353,7 +379,7 @@ index 0185f6cc..554242a5 100644
      _mgr->queueOutbound(pkt, priority, futureMillis(_delay));
    }
  }
-@@ -306,6 +309,18 @@ void Dispatcher::checkSend() {
+@@ -306,6 +320,18 @@ void Dispatcher::checkSend() {
    cad_busy_start = 0;  // reset busy state
  
    outbound = _mgr->getNextOutbound(_ms->getMillis());
@@ -373,10 +399,33 @@ index 0185f6cc..554242a5 100644
      int len = 0;
      uint8_t raw[MAX_TRANS_UNIT];
 diff --git a/src/Dispatcher.h b/src/Dispatcher.h
-index dadef878..a57acf0f 100644
+index dadef878..c3029d51 100644
 --- a/src/Dispatcher.h
 +++ b/src/Dispatcher.h
-@@ -171,6 +171,12 @@ protected:
+@@ -130,10 +130,13 @@ class Dispatcher {
+   unsigned long tx_budget_ms;
+   float tx_budget_carry;
+   unsigned long last_budget_update;
++  float channel_load;
++  unsigned long last_load_update;
+   unsigned long duty_cycle_window_ms;
+ 
+   void processRecvPacket(Packet* pkt);
+   void updateTxBudget();
++  void addChannelLoad(uint32_t air_time);
+ 
+ protected:
+   PacketManager* _mgr;
+@@ -155,6 +158,8 @@ protected:
+     tx_budget_ms = 0;
+     tx_budget_carry = 0;
+     last_budget_update = 0;
++    channel_load = 0;
++    last_load_update = 0;
+     duty_cycle_window_ms = 3600000;
+   }
+ 
+@@ -171,6 +176,12 @@ protected:
    virtual int calcRxDelay(float score, uint32_t air_time) const;
    virtual uint32_t getCADFailRetryDelay() const;
    virtual uint32_t getCADFailMaxDuration() const;
@@ -389,11 +438,25 @@ index dadef878..a57acf0f 100644
    virtual int getInterferenceThreshold() const { return 0; }    // disabled by default
    virtual bool getCADEnabled() const { return false; }    // hardware CAD disabled by default
    virtual int getAGCResetInterval() const { return 0; }    // disabled by default
+@@ -187,6 +198,7 @@ public:
+   unsigned long getTotalAirTime() const { return total_air_time; }
+   unsigned long getReceiveAirTime() const {return rx_air_time; }
+   unsigned long getRemainingTxBudget() const { return tx_budget_ms; }
++  float getChannelLoad() const;   // share of about the last minute filled by packets heard, 0..1
+   uint32_t getNumSentFlood() const { return n_sent_flood; }
+   uint32_t getNumSentDirect() const { return n_sent_direct; }
+   uint32_t getNumRecvFlood() const { return n_recv_flood; }
 diff --git a/src/Mesh.cpp b/src/Mesh.cpp
-index 7af1d965..2d328d19 100644
+index 7af1d965..695e3449 100644
 --- a/src/Mesh.cpp
 +++ b/src/Mesh.cpp
-@@ -110,6 +110,7 @@ DispatcherAction Mesh::onRecvPacket(Packet* pkt) {
+@@ -1,4 +1,5 @@
+ #include "Mesh.h"
++#include <helpers/RoutingPolicy.h>
+ //#include <Arduino.h>
+ 
+ namespace mesh {
+@@ -110,6 +111,7 @@ DispatcherAction Mesh::onRecvPacket(Packet* pkt) {
    }
  
    if (pkt->isRouteFlood() && filterRecvFloodPacket(pkt)) return ACTION_RELEASE;
@@ -401,7 +464,7 @@ index 7af1d965..2d328d19 100644
  
    DispatcherAction action = ACTION_RELEASE;
  
-@@ -331,6 +332,28 @@ DispatcherAction Mesh::onRecvPacket(Packet* pkt) {
+@@ -331,6 +333,28 @@ DispatcherAction Mesh::onRecvPacket(Packet* pkt) {
    return action;
  }
  
@@ -430,7 +493,7 @@ index 7af1d965..2d328d19 100644
  void Mesh::removeSelfFromPath(Packet* pkt) {
    // remove our hash from 'path'
    pkt->setPathHashCount(pkt->getPathHashCount() - 1);  // decrement the count
-@@ -347,6 +370,9 @@ DispatcherAction Mesh::routeRecvPacket(Packet* packet) {
+@@ -347,8 +371,19 @@ DispatcherAction Mesh::routeRecvPacket(Packet* packet) {
      && n < 63 && (n + 1)*packet->getPathHashSize() <= MAX_PATH_SIZE   // count field is 6 bits: 64 would spill into hash size
      && allowPacketForward(packet)) {
      // append this node's hash to 'path'
@@ -439,12 +502,34 @@ index 7af1d965..2d328d19 100644
 +  #endif
      self_id.copyHashTo(&packet->path[n * packet->getPathHashSize()], packet->getPathHashSize());
      packet->setPathHashCount(n + 1);
++  #ifdef NEIGHBOUR_MAPS
++    // n == 0: we heard the sender itself, and may be the only repeater that did, so never thin those out
++    if (isThinningGroupFloods() && n > 0 && isGroupFlood(packet) && _rng->nextInt(0, 1000) < groupRelayDropPerMille(getChannelLoad())
++      && !isRelayNeeded(packet)) {
++      onRelayLeftOut(packet);
++      return ACTION_RELEASE;
++    }
++  #endif
  
+     uint32_t d = getRetransmitDelay(packet);
+     // as this propagates outwards, give it lower and lower priority
 diff --git a/src/Mesh.h b/src/Mesh.h
-index 22bb5c6d..cba00eac 100644
+index 22bb5c6d..8a6ae584 100644
 --- a/src/Mesh.h
 +++ b/src/Mesh.h
-@@ -71,6 +71,25 @@ protected:
+@@ -56,6 +56,11 @@ protected:
+    */
+   virtual bool allowPacketForward(const Packet* packet);
+ 
++  /**
++   * \returns  true to leave out needless relays of group floods sooner as the channel fills
++   */
++  virtual bool isThinningGroupFloods() const { return false; }
++
+   /**
+    * \returns  number of milliseconds delay to apply to retransmitting the given packet.
+    */
+@@ -71,6 +76,25 @@ protected:
     */
    virtual uint8_t getExtraAckTransmitCount() const;
  
@@ -706,10 +791,10 @@ index 00000000..49684518
 +};
 diff --git a/src/helpers/NeighbourMaps.cpp b/src/helpers/NeighbourMaps.cpp
 new file mode 100644
-index 00000000..7cc25368
+index 00000000..6089f572
 --- /dev/null
 +++ b/src/helpers/NeighbourMaps.cpp
-@@ -0,0 +1,294 @@
+@@ -0,0 +1,318 @@
 +#ifdef NEIGHBOUR_MAPS
 +
 +#include <helpers/NeighbourMaps.h>
@@ -919,10 +1004,26 @@ index 00000000..7cc25368
 +    bool has_map = isCurrent(e, now);
 +    if (!isThere(e, now) || !hearsUs(e, has_map)) continue;
 +    if (e.key_len >= 2 && isSender(relay, e.pub_key)) continue;       // has it already
-+    if (!has_map) return false;           // no telling what this one has heard
++    uint32_t missed = mayBeSender(relay, e.pub_key) ? (1 << 16) * (100 - TRUST_IN_1_BYTE) / 100 : 1 << 16;
++    if (!has_map) {
++      // An older one.  How well it hears the senders is known only from their maps, and only if it is in there.
++      for (int k = 0; k < _num && e.key_len >= 2; k++) {
++        const Entry& sender = _entries[k];
++        bool is_sender = isCurrent(sender, now) && isSender(relay, sender.pub_key);
++        if (!is_sender && !(isCurrent(sender, now) && mayBeSender(relay, sender.pub_key))) continue;
++        for (int l = 0; l < sender.num_links; l++) {
++          const Link& link = sender.links[l];
++          if (!sameId(link.id, e.pub_key)) continue;
++          uint32_t loss = lossAt(link.out != NOT_REPORTED ? link.out : link.in - ONE_WAY_ALLOWANCE);
++          missed = missed * (is_sender ? loss : 256 - (256 - loss) * TRUST_IN_1_BYTE / 100) / 256;
++          break;
++        }
++      }
++      if (missed > (1 << 16) * MAX_OLD_MISSED / 100) return false;
++      continue;
++    }
 +
 +    // The fewer links it has, the less it can be left to chance: 5% for each, up to 50%
-+    uint32_t missed = mayBeSender(relay, e.pub_key) ? (1 << 16) * (100 - TRUST_IN_1_BYTE) / 100 : 1 << 16;
 +    uint32_t limit = (e.num_links < 10 ? e.num_links : 10) * (1 << 16) / 20;
 +    for (int k = 0; k < e.num_links && missed > limit; k++) {
 +      uint32_t loss = 256;
@@ -944,11 +1045,19 @@ index 00000000..7cc25368
 +  return false;
 +}
 +
++bool NeighbourMaps::isTakingTurns(uint32_t now) const {
++  int n = 0, with_map = 0;
++  for (int i = 0; i < _num; i++) {
++    if (!isThere(_entries[i], now) || _entries[i].in_x16 < 16) continue;
++    n++;
++    if (isCurrent(_entries[i], now)) with_map++;
++  }
++  return with_map > 0 && with_map * 100 >= n * TURNS_FROM;
++}
++
 +int NeighbourMaps::getTurn(const mesh::Identity& self, const mesh::Packet* relay, uint32_t now) const {
-+  int with_map;
-+  count(now, with_map);
 +  // The last one in the path is ourselves.  Without another, the packet came straight from a person.
-+  if (with_map == 0 || (relay->getPathHashCount() > 1 && !relay->_from_known)) return -1;
++  if (!isTakingTurns(now) || (relay->getPathHashCount() > 1 && !relay->_from_known)) return -1;
 +
 +  const Entry* from = NULL;      // who sent the first copy.  Without its map, assume that everybody has heard it, and that it reaches nobody else
 +  for (int i = 0; relay->_from_known && i < _num && !from; i++) {
@@ -1006,10 +1115,10 @@ index 00000000..7cc25368
 +#endif
 diff --git a/src/helpers/NeighbourMaps.h b/src/helpers/NeighbourMaps.h
 new file mode 100644
-index 00000000..65f5b465
+index 00000000..a43894f8
 --- /dev/null
 +++ b/src/helpers/NeighbourMaps.h
-@@ -0,0 +1,124 @@
+@@ -0,0 +1,131 @@
 +#pragma once
 +
 +#include <Mesh.h>
@@ -1047,6 +1156,8 @@ index 00000000..65f5b465
 +  static const uint32_t GONE_OLD_SECS = 3*24*60*60;    // an older repeater may send nothing but an advert every 47 hours
 +  static const int ODD_SIGNAL = 10;              // a signal that differs by more than this from what is usual may be from somebody else
 +  static const int MAX_TURN = 8;
++  static const int TURNS_FROM = 80;              // percent: with fewer new repeaters around, waiting in turn costs time and saves nothing
++  static const int MAX_OLD_MISSED = 15;          // percent: a relay is left out if an older neighbour has missed the packet with at most this chance
 +  static const int TRUST_IN_1_BYTE = 60;         // percent: that an ID of 1 byte in a path belongs to the neighbour that it fits
 +
 +  // Times ('now') are in seconds since start.
@@ -1088,8 +1199,13 @@ index 00000000..65f5b465
 +  bool isEverybodyCovered(const mesh::Packet* relay, uint32_t now) const;
 +
 +  /**
++   * \returns  true if most repeaters around us send maps, so that it pays to relay floods in turn.  Older ones do not wait for others.
++   */
++  bool isTakingTurns(uint32_t now) const;
++
++  /**
 +   * \brief  How many of our neighbours should relay this before us, because theirs would reach more repeaters that lack it?
-+   * \returns  the time to leave to them, in halves of the packet's airtime: 0..2*MAX_TURN, or -1 if we cannot tell: there are no maps yet, or it is not clear which neighbour sent the first copy
++   * \returns  the time to leave to them, in halves of the packet's airtime: 0..2*MAX_TURN, or -1 if we cannot tell: too few send maps, or it is not clear which neighbour sent the first copy
 +   */
 +  int getTurn(const mesh::Identity& self, const mesh::Packet* relay, uint32_t now) const;
 +
@@ -1134,6 +1250,34 @@ index 00000000..65f5b465
 +  static void read(Entry& e, float snr, uint8_t sf, uint32_t now);
 +  bool isCurrent(const Entry& e, uint32_t now) const { return e.map_at != 0 && now - e.map_at < MAX_AGE_SECS; }
 +};
+diff --git a/src/helpers/RoutingPolicy.h b/src/helpers/RoutingPolicy.h
+index 225e5cd4..a21b042d 100644
+--- a/src/helpers/RoutingPolicy.h
++++ b/src/helpers/RoutingPolicy.h
+@@ -44,6 +44,23 @@ inline ReplyRoute chooseReplyRoute(bool inbound_is_flood, bool have_supplied_pat
+   return REPLY_ROUTE_FLOOD;
+ }
+ 
++// The type numbers below are those of version 1.  A later version may use the same number for something else.
++inline bool isGroupFlood(const Packet* packet) {
++  uint8_t type = packet->getPayloadType();
++  return packet->isRouteFlood() && packet->getPayloadVer() == PAYLOAD_VER_1
++    && (type == PAYLOAD_TYPE_GRP_TXT || type == PAYLOAD_TYPE_GRP_DATA);
++}
++
++/**
++ * \param  load  share of the last minute filled by packets heard, 0..1
++ * \returns  chance (out of 1000) of not relaying a group flood: none up to 5% load, then rising to all of them at 68%
++ */
++inline uint32_t groupRelayDropPerMille(float load) {
++  if (load <= 0.05f) return 0;
++  uint32_t p = (uint32_t)((load - 0.05f) / 0.95f * 1500.0f);
++  return p > 1000 ? 1000 : p;
++}
++
+ /**
+  * \brief  Which transport scope a flooded reply should be sent with.
+  */
 diff --git a/src/helpers/StaticPoolPacketManager.cpp b/src/helpers/StaticPoolPacketManager.cpp
 index 8a8eefe8..a94ac8ca 100644
 --- a/src/helpers/StaticPoolPacketManager.cpp

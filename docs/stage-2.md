@@ -1,5 +1,7 @@
 # Stage 2: introducing version 2
 
+*This document covers [parts 3 and 4 of the proposal](../README.md#the-four-parts): version 2 messages between two people, and native version 2 packets between repeaters. File names and some links use the older name "stage 2".*
+
 In this stage, nodes learn to read version 2, and repeaters learn to forward packet versions that they do not know. Private messages between two updated people use version 2 immediately. They are carried inside version 1 packets, so older repeaters forward them. Nothing changes for other people.
 
 ## How old repeaters treat new packets
@@ -61,6 +63,18 @@ Adverts have two spare 2-byte fields, which all releases read past. The first on
 | 6 | owner allows native version 2 packets |
 | 7-15 | reserved, zero |
 
+### Height and gain of the antenna
+
+The second spare field states where the antenna is ([patch 0007](../patches)). It is independent of version 2. Repeaters do not use it. It is meant for maps: with position and height, an application can calculate whether two repeaters that do not hear each other have a line of sight, find areas without coverage, and show where another repeater would be most useful.
+
+| Bits | Meaning |
+|---|---|
+| 0-11 | height. 0 = not stated |
+| 12-14 | gain of the antenna: not stated, 0, 2, 3, 5, 6, 8, 10 dBi or more |
+| 15 | 0: the height is in metres above the ground, and was entered by the owner. 1: it is the altitude above sea level from GPS, in steps of 2 m, beginning at 500 m below sea level |
+
+A device with GPS sends its altitude without any setting, if its owner shares the position in adverts and the name still fits. `set antenna.height` and `set antenna.gain` enter the values by hand.
+
 ## Conditions for each feature
 
 | Feature | Nodes that must support it | How this is determined |
@@ -69,48 +83,57 @@ Adverts have two spare 2-byte fields, which all releases read past. The first on
 | Version 2 group channel | every member | somebody creates a channel with [`v2:` in front of its name](v2-spec.md#10-groups). Its messages are always carried. Members with older firmware see nothing |
 | Hop receipts and detours | two neighbouring repeaters | from each other's maps |
 | Native private messages on a known route | every repeater on it | from their adverts |
-| Native private messages as a flood | nearly all repeaters that the sender has heard | by the rules below |
+| Native private messages as a flood | enough repeaters between the two people | by the receipts, [for each contact](#when-to-use-native-packets) |
 | End of version 1 | everyone | not automatic |
 
-## When an area switches over
+## When to use native packets
 
-Native packets are an optional improvement (stage 3). They allow better routes. Nothing else depends on them. An "area" is not a region on a map. Each node has its own: the repeaters that relayed something that it received in the past 7 days. Two nodes that are close to each other have similar lists.
+Native packets ([part 4](../README.md#the-four-parts)) allow better routes. Nothing else depends on them. Older repeaters drop them. A sender cannot know every repeater in a large network, and does not have to: an attempt that is not confirmed is followed by one that is carried.
 
-**Group messages are always carried.** They have no receipts, so nobody would notice if an old repeater dropped one. A sender cannot know every repeater in a large network. With 1-byte IDs, it can also confuse an old repeater with an updated one. Carrying the message avoids the question. The costs are one more byte, less exact IDs, and that version 1 packets have to be forwarded for as long as groups need them.
+**Group messages are always carried.** They have no receipts, so nobody would notice if an old repeater dropped one. The costs are two more bytes, less exact IDs, and that version 1 packets have to be forwarded for as long as groups need them.
 
-**Known routes.** A private message goes native if every repeater on the route is ready. The sender knows this from their signed adverts. A repeater that is not known, or that shares its ID with a different kind, counts as not ready. This needs 2-byte IDs. With 1-byte IDs, which are the default, the message is carried.
+**Known routes.** A private message goes native if every repeater on the route is ready. The sender knows this from their signed adverts, or because the route was found by a native flood. A repeater that is not known, or that shares its ID with a different kind, counts as not ready. This needs 2-byte IDs. A route that was found by a carried flood has 1-byte IDs by default, and messages on it are carried. A detour for a native packet uses only repeaters that are ready.
 
-**Floods.** Only the first attempt at a private message can be a native flood, and only while the node's state is "on". If the message is not confirmed, the next attempt is carried.
+**Floods.** At most the first flood of a message is native. Whether it is depends on the contact:
 
-![People reached by a native version 2 flood, by share of repeaters that can relay it, on a network with hubs](figures/native-threshold.png)
+1. The first flood to a contact is always carried. Every message states whether at least half of the repeaters around its sender are new, so the answer tells how things are at the other end.
+2. If at least half are new at both ends, the first flood of the next message is native. Otherwise, seven carried ones go first.
+3. After that, the receipts decide. Each native flood that is confirmed halves the interval between native floods, and each one that is not confirmed doubles it, up to one in 32. A receipt that arrives after the next attempt still counts.
+4. If the sender hears repeaters, but none that is new, the flood is carried.
 
-In the model, a native flood reaches as many people as today's floods do, on average, once slightly more than 80% of the repeaters are ready. The worst-served tenth depend on single repeaters. With 95% ready, they still receive slightly fewer messages than today. A trial therefore starts at 95%, and measures whether native packets arrive before private messages use them.
+What has been learnt is kept in flash memory together with the counters. `get v2 <name>` shows it, and `get v2.native` counts native floods and how many were confirmed. `set v2.flood v1` or `v2` replaces these rules by a fixed choice.
 
-```mermaid
-stateDiagram-v2
-    direction LR
-    Dormant --> Trial: 95% of repeaters ready for 7 days
-    Trial --> On: version 2 adverts arrive 90% as often as version 1
-    On --> Trial: below 75% for 7 days
-    Trial --> Dormant: below 90% ready
-    On --> Dormant: below 90% ready
-```
+**Which repeaters are ready.** A repeater is ready if it can read version 2 (bits 0-3) and its owner allows it (bit 6). Bit 4 is not enough: a repeater that forwards version 2 without understanding it does not add its link to the route cost, so routes through it look better than they are.
 
-| State | Private messages as a flood | Group messages | Adverts from repeaters |
-|---|---|---|---|
-| Dormant | carried | carried on version 2 channels | version 1 |
-| Trial | carried | carried | one in four native |
-| On | native first, then carried | carried | one in four native |
+**Owners decide.** Clearing bit 6 with `set v2.native off` keeps a repeater off native routes, and prevents a companion from sending native packets.
 
-Each node works this out once a day. `get v2.native` shows the result.
+### Effect in the simulator
 
-**Which repeaters count.** A repeater counts if its ID appeared in the path of a received packet in the past week. It is ready if it can read version 2 (bits 0-3) and its owner allows it (bit 6). Bit 4 is not enough: a repeater that forwards version 2 without understanding it does not add its link to the route cost, so routes through it look better than they are. If a ready and an unready repeater share an ID, neither counts. At least 3 repeaters must be seen.
+Private messages between people who have both updated, while only a part of the repeaters has. "Carried" is part 3 alone, "native" is part 4 with the rules above. Medium traffic, 8 random networks for each row.
 
-**What the trial measures.** Repeaters send adverts about every 47 hours. During a trial, one in four is native, and each node compares how many of each kind arrive over 28 days. This takes no additional airtime. Nodes with older firmware miss one advert in four during this time. The state changes to "on" after 7 days in a row in which native adverts arrived at least 90% as often, with at least 30 counted. It returns to the trial after 7 days in a row below 75%.
+<!-- table: native_floods -->
+| Carried → native | Confirmed in 30 s | Confirmed | Requests answered | Messages with a native flood | Of these floods, confirmed |
+|---|---:|---:|---:|---:|---:|
+| With hubs, 25% of repeaters updated | 31% → 32% | 55% → 55% | 49% → 47% | 2% | 17% |
+| With hubs, 50% of repeaters updated | 30% → 33% | 61% → 63% | 53% → 55% | 17% | 41% |
+| With hubs, 75% of repeaters updated | 30% → 41% | 66% → 76% | 62% → 62% | 39% | 47% |
+| With hubs, 90% of repeaters updated | 31% → 40% | 71% → 80% | 67% → 67% | 47% | 52% |
+| With hubs, 100% of repeaters updated | 33% → 42% | 79% → 86% | 68% → 70% | 51% | 54% |
+| Dense, 25% of repeaters updated | 62% → 62% | 87% → 87% | 70% → 70% | 0% | 50% |
+| Dense, 50% of repeaters updated | 58% → 60% | 93% → 93% | 78% → 79% | 22% | 54% |
+| Dense, 75% of repeaters updated | 50% → 57% | 95% → 97% | 85% → 85% | 44% | 61% |
+| Dense, 90% of repeaters updated | 53% → 55% | 97% → 97% | 89% → 88% | 43% | 63% |
+| Dense, 100% of repeaters updated | 60% → 61% | 98% → 98% | 92% → 92% | 43% | 65% |
+| Sparse, 25% of repeaters updated | 38% → 39% | 81% → 81% | 60% → 61% | 3% | 19% |
+| Sparse, 50% of repeaters updated | 38% → 41% | 85% → 86% | 70% → 70% | 20% | 48% |
+| Sparse, 75% of repeaters updated | 36% → 48% | 90% → 93% | 77% → 78% | 49% | 61% |
+| Sparse, 90% of repeaters updated | 37% → 51% | 91% → 96% | 79% → 81% | 53% | 63% |
+| Sparse, 100% of repeaters updated | 38% → 50% | 93% → 96% | 81% → 81% | 56% | 69% |
+<!-- end -->
 
-**Owners decide.** Clearing bit 6 removes a repeater from the count, and prevents the node itself from sending native packets.
+With few new repeaters, native floods rarely arrive, and are rarely sent. With half or more, they bring faster and more reliable delivery. Always sending the first flood as a native packet would be slightly better after a full update, but in sparse networks with one in four repeaters updated it cost about 10 percentage points of the confirmed messages.
 
-**No downgrades.** Once a contact has sent a valid version 2 message, version 1 messages in that contact's name are refused. This ends when a newer advert of the contact no longer has bit 5, for example because it returned to older firmware. Adverts are signed, so nobody else can cause this. A contact can also have forgotten that we read version 2, because it removed us and added us again. The refusal is therefore answered with a short version 2 route return, which reminds it. If one identity is used on two radios, both have to be updated.
+Drafts 8 to 10 had rules for a whole area: native floods began when 95% of the known repeaters had been ready for a week, and one advert in four was sent as version 2 for a trial of four weeks. This wasted the time in which only a part of the repeaters is updated, and treated all contacts of a person in the same way.
 
 ### Borders
 
@@ -119,31 +142,26 @@ If one part of a large network has been updated and another has not, the effect 
 | Message | At an old repeater that the sender does not know about |
 |---|---|
 | Group message | No effect. It is carried, and the old repeater forwards it |
-| Private message as a flood | The first attempt is lost if it was native. The second one is carried. The cost is one timeout |
+| Private message as a flood | The first attempt is lost if it was native. The second one is carried. The cost is one timeout, and the sender learns from it |
 | Private message on a known route | No effect. A repeater that is not known counts as not ready |
 
-This was tested on a PC with the message code of v1.13.0 and v1.19.0 in the old repeater, and all other nodes set to "on". All group messages arrived. All private messages arrived by the second attempt.
+This was tested on a PC with the message code of v1.13.0 and v1.19.0 in the old repeater. All group messages arrived. All private messages arrived by the second attempt.
 
-A repeater with an old neighbour could also put a native packet into a version 1 packet before relaying it. This would only save the timeout for some private messages, so it is not planned.
+In the simulator, one half of the area had new repeaters and the other half old ones:
 
-### Why 28 days, 90% and 75%
-
-With one advert every 47 hours, there is little evidence, and chance has a large effect. An earlier draft used one week of adverts, with limits of 95% and 85%. In a [small model](../simulator/switching.c) of a node that listens to adverts for three years, this hardly ever worked, even if native packets always arrived:
-
-<!-- table: switching -->
-| Repeaters heard | Version 2 gets through, against version 1 | Time switched on: 7 days, 95%, 85% | Time switched on: 28 days, 90%, 75% | Days until on (median) | Falls back, times a year |
-|---|---:|---:|---:|---:|---:|
-| 15 | 100% | 0% | 96% | 31 | 0.07 |
-| 15 | 90% | 0% | 81% | 59 | 0.71 |
-| 15 | 70% | 0% | 2% | rarely on |  |
-| 40 | 100% | 0% | 98% | 16 | 0.00 |
-| 40 | 90% | 0% | 94% | 30 | 0.07 |
-| 40 | 70% | 0% | 0% | rarely on |  |
-| 80 | 100% | 17% | 99% | 11 | 0.00 |
-| 80 | 90% | 0% | 96% | 31 | 0.00 |
-| 80 | 70% | 0% | 0% | rarely on |  |
+<!-- table: border -->
+| The two people. Carried → native | Confirmed in 30 s | Confirmed |
+|---|---:|---:|
+| With hubs, both among new repeaters | 34% → 51% | 80% → 86% |
+| With hubs, one on each side | 32% → 29% | 62% → 63% |
+| With hubs, both among old repeaters | 33% → 36% | 51% → 56% |
+| Sparse, both among new repeaters | 55% → 65% | 94% → 97% |
+| Sparse, one on each side | 28% → 31% | 81% → 85% |
+| Sparse, both among old repeaters | 45% → 43% | 79% → 78% |
 <!-- end -->
 
-Nodes that hear only about 10 repeaters rarely collect 30 native adverts in 28 days, so they usually remain in the trial, and their messages are carried.
+### No downgrades
 
-The prototype implements these rules. [`mcv2_activation.h`](../reference/cpp/mcv2_activation.h) contains them separately, with tests.
+Once a contact has sent a valid version 2 message, version 1 messages in that contact's name are refused. This ends when a newer advert of the contact no longer has bit 5, for example because it returned to older firmware. Adverts are signed, so nobody else can cause this. A contact can also have forgotten that we read version 2, because it removed us and added us again. The refusal is therefore answered with a short version 2 route return, which reminds it. If one identity is used on two radios, both have to be updated.
+
+The prototype implements these rules. [`mcv2_choice.h`](../reference/cpp/mcv2_choice.h) contains them separately, with tests.

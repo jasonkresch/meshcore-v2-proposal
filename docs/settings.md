@@ -37,7 +37,8 @@ Everything on this page is in the [prototype firmware](https://github.com/jasonk
 | `relay.timing` | `auto` | 🟡 Command | `manual` brings `txdelay` and `rxdelay` back |
 | `cad` (exists) | **`on`**, was `off` | 🟡 Command | Channel sensing. Switched on once at the first start after the update, and then left as the owner sets it |
 | `txdelay`, `rxdelay` (exist) | unchanged | 🟠 App: nice to have | Not used for floods while `relay.timing` is `auto`. An app that shows them should say so |
-| `v2.native` | `on` | 🟡 Command | Lets this repeater take part in stage 3, which is optional |
+| `antenna.height`, `antenna.gain` | not stated | 🟡 Command, 🟠 App: nice to have | Metres above the ground, and dBi, sent in adverts for maps. **Please enter the height.** A device with GPS that shares its position sends its altitude by itself |
+| `v2.native` | `on` | 🟡 Command | Lets private messages pass this repeater as [native version 2 packets](stage-2.md#when-to-use-native-packets). `off`: they are carried inside version 1 |
 | `get maps`, `get detours`, `get relay.cancel`, `get v2.native` | | 🟠 App: nice to have | Text for now. Good material for a screen that shows links, dependents and which repeaters are ready |
 
 ## Companions
@@ -47,11 +48,12 @@ Everything on this page is in the [prototype firmware](https://github.com/jasonk
 | Retry timers and attempts | by the repeaters around | 🟢 Automatic | New timers where at least half of the repeaters are new, else today's. The app gets the time to wait from the firmware, as today |
 | Version 2 for private messages | per contact | 🟢 Automatic | As soon as both have it. No way back to version 1 without a signed advert |
 | Key renewal | per contact | 🟢 Automatic | [Fresh keys](v2-spec.md#7-key-renewal) soon after first contact, then every 30 days or 1,000 messages |
-| Native version 2, only for private messages | by what the repeaters can do | 🟢 Automatic | [Stage 3](stage-2.md#when-an-area-switches-over), optional |
+| Native version 2, only for private messages | learnt for each contact | 🟢 Automatic | [By the receipts](stage-2.md#when-to-use-native-packets). Without one, the next attempt is carried inside version 1 |
 | `path.hash.mode` (exists) | unchanged, 1 byte | 🟡 Command | Length of the IDs in paths. Also applies to version 2 messages inside version 1. Firmware 1.13 and older [drops longer ones](operators.md#length-of-ids-in-paths) |
 | **Secure group channel** | by its name | 🟢 Automatic | A channel whose name begins with `v2:` uses version 2, and with `v2s:` it is signed as well. The name is part of the link or QR code, so [today's apps can create and share one](v2-spec.md#10-groups) |
 | `v2` | `on` | 🟡 Command | Sends private messages in version 2 |
-| `v2.native` | `on` | 🟡 Command | Sends private messages as native version 2 where the repeaters are ready. Group messages never |
+| `v2.native` | `on` | 🟡 Command | `off`: never sends native version 2 packets |
+| `v2.flood` | `auto` | 🟡 Command, 🟠 App: nice to have | How the first flood of a private message is sent. `v1`: always carried inside version 1, which every repeater passes on. `v2`: always native, which finds better routes, but ends at older repeaters. `auto`: whichever works for this contact |
 | `v2.restart <name>` | | 🟡 Command | Begins anew with a contact, if messages can't be read any more |
 | `home.repeater` | `auto` | 🟡 Command, 🟠 App: nice to have | Tells the best repeater that you depend on it. `off` for those who don't want to transmit unasked, about twice a day |
 | `cad` | **`on`**, was `off` | 🟡 Command | Channel sensing |
@@ -68,6 +70,8 @@ Room servers and sensors have hop retries, channel sensing and the home repeater
 | **"Heard by N repeaters"**: explain that fewer is normal now | 🟠 App: nice to have | May look like worse reception |
 | **Dim `txdelay` and `rxdelay`** while the timing is automatic | 🟠 App: nice to have | The values can be changed, but do nothing |
 | **Switches for `relay.cancel`, `maps`, `home.repeater` and `v2.native`** | 🟠 App: nice to have | Text commands |
+| **Choice between version 1 and version 2 for the flood of a single message** | 🟠 App: nice to have | The firmware decides, or `set v2.flood` for all messages |
+| **Height and gain of antennas on maps,** with lines of sight and areas without coverage | 🟠 App: nice to have | The fields are in the adverts. The companion hands them to the app only as part of the raw packet |
 | **A map of links** from `get maps`, to help with planning | 🟠 App: nice to have | Text |
 
 **Nothing needs a new app any more.** Earlier drafts said that secure channels did. Two workarounds changed that: the channel's name says that it is secure, and notices arrive as messages. Both do their job, but neither is pretty. A notice that looks like a message could also be imitated by the contact itself, so the companion protocol should get a proper way to send one. That is worth agreeing on with the app's developers early.

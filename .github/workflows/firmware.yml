@@ -23,7 +23,7 @@ jobs:
           for p in ../patches/*.patch; do git apply "$p"; done
       - working-directory: MeshCore
         env:
-          PLATFORMIO_BUILD_FLAGS: -D ADAPTIVE_RELAY -D NEIGHBOUR_MAPS -D CHANNEL_SENSING -D RELAY_NEWER_VERSIONS -D TELL_HOME_REPEATER -D ADV_CAPABILITIES=0x0011
+          PLATFORMIO_BUILD_FLAGS: -D ADAPTIVE_RELAY -D NEIGHBOUR_MAPS -D CHANNEL_SENSING -D PRIVATE_FIRST -D ADVERT_ANTENNA -D RELAY_NEWER_VERSIONS -D TELL_HOME_REPEATER -D ADV_CAPABILITIES=0x0011
         run: pio run -e ${{ matrix.env }}
       # These functions exist only if the build options above took effect. They are virtual, so the linker keeps them.
       - name: The patched code is in the firmware

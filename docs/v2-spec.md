@@ -1,4 +1,4 @@
-# Version 2 specification (draft 5)
+# Version 2 specification (draft 6)
 
 **This is a draft for discussion. No cryptographer has reviewed it. Please don't use it to protect real messages.**
 
@@ -17,12 +17,13 @@ These let a repeater pass on packets it can't read. [Patch 0003](../patches) imp
 3. Anything between the path and those 8 bytes belongs to the version. Relays that know the version may update it.
 4. A repeater that does not know the version adds or removes its own ID in the path, exactly as in version 1, and changes nothing else.
 5. All unknown versions together may take up at most a tenth of a repeater's airtime.
+6. A repeater that knows the version, but not the packet type, passes the packet on too. In version 2, it treats the hop field as described below. New types can then be added later without an update of every repeater.
 
 Header bits 6-7 allow four versions. The last one should be kept for a format with a larger version field.
 
 Rule 2 is there because version 2 relays update a hop field. If other repeaters compared the whole packet, every updated copy would look new to them, and floods would multiply.
 
-A repeater that passes a packet on without understanding it also leaves its link out of the route cost and its ID out of the list of hops passed. Routes through it then look better than they are. That is acceptable for a few stragglers, but it's why such repeaters [don't count as ready](stage-2.md#when-an-area-switches-over).
+A repeater that passes a packet on without understanding it also leaves its link out of the route cost and its ID out of the list of hops passed. Routes through it then look better than they are. That is acceptable for a few stragglers, but it's why such repeaters [don't count as ready](stage-2.md#when-to-use-native-packets).
 
 ## 2. Packet layout
 
@@ -51,9 +52,10 @@ The **route cost** is the expected number of transmissions so far, in eighths, a
 | 2 | Receipt | counter (4), receipt tag (4) |
 | 3 | Route return | as Message. The plaintext holds the routes |
 | 4 | Route broken | reporting repeater (2), silent repeater (2), first 4 bytes of the affected packet's tag. Routed back to the sender |
-| 5 | Advert | public key (32), time (4), advert data, signature (64) |
+| 5 | Reserved for adverts | not used. Adverts are sent in version 1, which everybody reads |
 | 6 | Hop receipt | first 4 bytes of the packet's tag, status (1, 0 = has it). Sent to nodes in range only, never relayed |
 | 7 | Local flood | the fixed part of a message, unchanged and still sealed as type 0. See [somebody has moved](#8-delivery) |
+| 8-15 | Reserved | repeaters pass them on (rule 6) |
 
 "To" and "from" are the first 2 bytes of the public keys. They are only hints, so a node tries every contact that matches.
 
@@ -61,7 +63,7 @@ Counters and times are little-endian, as in version 1.
 
 ### Plaintext
 
-The first byte is part of the encrypted text. Its low half says what follows. Its high half is reserved, and 0.
+The first byte is part of the encrypted text. Its low half says what follows. In private messages and route returns, bit 4 is set if at least half of the repeaters that the sender hears know version 2. The other end uses this to [decide about native floods](stage-2.md#when-to-use-native-packets). Bits 5-7 are reserved: send 0, and ignore them.
 
 | Value | Then |
 |---|---|
@@ -177,11 +179,11 @@ Times are for the default radio settings. `t` is the packet's airtime.
 
 **Floods.** Native version 2 floods follow the same rules as in stage 1: repeaters [take turns](stage-1.md#taking-turns), [leave out a relay](stage-1.md#leaving-out-needless-relays) only if every neighbour is covered, and [home repeaters](stage-1.md#home-repeaters) never do. In addition, a repeater that received a weak copy waits up to 1.5`t` longer, so that good links go first.
 
-**Finding a route.** The sender floods the message, and each relay adds the cost of its link. A relay that hears a cheaper copy while its own is waiting sends the cheaper one. The recipient waits 0.6 s + 2`t` after the first copy, then answers with the cheapest route and the next cheapest that differs. It sends the answer back along the cheapest route. If the sender has to flood a second time, the answer is flooded too.
+**Finding a route.** Only the first flood of a message can be native. The sender floods the message, and each relay adds the cost of its link. A relay that hears a cheaper copy while its own is waiting sends the cheaper one. The recipient waits 0.6 s + 2`t` after the first copy, then answers with the cheapest route and the next cheapest that differs. It sends the answer back along the cheapest route. If the sender has to flood a second time, the answer is flooded too.
 
 **Along a route.** Each repeater moves its ID from the path to the hops passed, and passes the packet on after a random 0 to 0.3`t`. Then it listens for the next one to do the same, and sends again if it doesn't, with the [waits of stage 1](stage-1.md#hop-retries). A repeater that receives a packet it has already forwarded answers with a hop receipt, so that the one before it can stop. The last repeater sends a receipt twice, because nobody confirms that one.
 
-**Detour.** After the last try without an answer, the repeater looks in its [neighbour maps](stage-1.md#neighbour-map) for one that hears it and is heard by the hop after the silent one. That one must be [ready for native packets](stage-2.md#when-an-area-switches-over), or it would drop them. The repeater puts it in the path instead and tries again, with the hops passed as before. On arrival, the recipient sees which way the packet really came.
+**Detour.** After the last try without an answer, the repeater looks in its [neighbour maps](stage-1.md#neighbour-map) for one that hears it and is heard by the hop after the silent one. That one must be [ready for native packets](stage-2.md#when-to-use-native-packets), or it would drop them. The repeater puts it in the path instead and tries again, with the hops passed as before. On arrival, the recipient sees which way the packet really came.
 
 **Route broken.** Without a detour, the repeater reports back to the sender along the hops passed. The sender then sends the message again by itself, along the backup route if it has one, and as a flood otherwise. In a message sent along another route in this way, bit 7 of the hop field is set. The recipient then answers with a route return, along the way the message came, so that both sides use the working route from then on. The report is not authenticated. All it can do is change which route is tried next.
 
@@ -193,7 +195,7 @@ Times are for the default radio settings. `t` is the packet's airtime.
 
 ## 9. Inside a version 1 packet
 
-Group messages always travel in a version 1 "group data" packet, and private messages do so wherever a [native packet](stage-2.md#when-an-area-switches-over) might not arrive. [Every release since 1.0.0](stage-2.md#how-old-repeaters-treat-new-packets) passes such packets on:
+Group messages always travel in a version 1 "group data" packet, and private messages do so wherever a [native packet](stage-2.md#when-to-use-native-packets) might not arrive. [Every release since 1.0.0](stage-2.md#how-old-repeaters-treat-new-packets) passes such packets on:
 
 ```
 | v1 header, type 6 | region codes | path length | path | F2 | v2 header, route bits 0 | fixed part |

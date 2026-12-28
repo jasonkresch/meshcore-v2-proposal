@@ -1,11 +1,6 @@
 #!/usr/bin/env python3
-"""Fills in the result tables of the Markdown files, between <!-- table: name --> and <!-- end -->.
-
-Also runs switching.c, which takes about 10 seconds, and keeps its output in results/switching.csv.
-"""
-import csv
+"""Fills in the result tables of the Markdown files, between <!-- table: name --> and <!-- end -->."""
 import re
-import subprocess
 
 import summarise
 
@@ -112,9 +107,9 @@ MAIN = [("People reached by a group message", "group_reach"), ("Worst-served ten
 
 
 def final(t):
-    kinds = ("today", "stage 1", "native")
+    kinds = ("today", "stage 1", "v2")
     rows = [[name, *(share(t["final", f"{level}/{kind}"][field]) for level in ("quiet", "medium", "busy") for kind in kinds)] for name, field in MAIN]
-    return grid(["Higher is better", "Quiet: today", "Stage 1", "Native v2", "Medium: today", "Stage 1", "Native v2", "Busy: today", "Stage 1", "Native v2"], rows)
+    return grid(["Higher is better", *(f"{h}{k}" for h in ("Quiet: ", "Medium: ", "Busy: ") for k in ("today", "parts 1 and 2", "all four"))], rows)
 
 
 COLUMNS = [("Group messages reach", "group_reach"), ("Worst served", "worst_served"), ("Private, confirmed in 30 s", "confirmed_in_30s"), ("Private, confirmed", "confirmed"),
@@ -171,26 +166,65 @@ def totals(t):
     return grid(["Simulated so far", ""], [["Runs", f"{n['runs']:,}"], ["Hours of network time", f"{n['hours']:,.0f}"], ["Messages followed from sender to recipients", f"{n['messages'] / 1e6:.1f} million"]])
 
 
-def switching():
-    out = subprocess.run([str(summarise.ex.HERE / "switching")], capture_output=True, text=True, check=True).stdout
-    (summarise.ex.HERE / "results/switching.csv").write_text(out)
-    found = {(r["rule"], int(r["repeaters_heard"]), int(r["v2_arrives_percent"])): r for r in csv.DictReader(out.splitlines())}
+SHAPE_NAMES = {"hubs": "With hubs", "dense": "Dense", "sparse": "Sparse"}
+PART_NAMES = {"1 logic": "Part 1", "2 maps": "Parts 1 and 2", "3 messages": "Parts 1 to 3", "4 packets": "All four parts"}
+
+
+def four_parts(t, share_updated="1"):
     rows = []
-    for heard in (15, 40, 80):
-        for arrives in (100, 90, 70):
-            row = [f"{heard}", f"{arrives}%"]
-            for rule in ("proposal draft 2", "proposed"):
-                r = found[rule, heard, arrives]
-                row.append(f"{float(r['time_on_percent']):.0f}%")
-            often = float(r["time_on_percent"]) >= 5
-            rows.append(row + [r["median_days_until_on"] if often else "rarely on", r["fallbacks_per_year_on"] if often else ""])
-    return grid(["Repeaters heard", "Version 2 gets through, against version 1", "Time switched on: 7 days, 95%, 85%", "Time switched on: 28 days, 90%, 75%",
-                 "Days until on (median)", "Falls back, times a year"], rows)
+    for shape, name in SHAPE_NAMES.items():
+        for part, part_name in {"today": "today", **PART_NAMES}.items():
+            r = t["mixed", f"{shape}/today" if part == "today" else f"{shape}/{share_updated}/{part}"]
+            rows.append([f"**{name},** {part_name}" if part == "today" else part_name, *(share(r[f]) for _, f in COLUMNS)])
+    return grid(["Higher is better", *(c for c, _ in COLUMNS)], rows)
+
+
+def native_floods(t):
+    rows = []
+    for shape, name in SHAPE_NAMES.items():
+        for x in ("0.25", "0.5", "0.75", "0.9", "1"):
+            a, b = t["mixed", f"{shape}/{x}/3 messages"], t["mixed", f"{shape}/{x}/4 packets"]
+            rows.append([f"{name}, {float(x):.0%} of repeaters updated", *(pairs((a, b), f) for f in ("confirmed_in_30s", "confirmed", "answered")), share(b["native_floods"]), share(b["native_floods_ok"])])
+    return grid(["Carried → native", "Confirmed in 30 s", "Confirmed", "Requests answered", "Messages with a native flood", "Of these floods, confirmed"], rows)
+
+
+def border(t):
+    rows = []
+    for shape in ("hubs", "sparse"):
+        a, b = t["where", f"{shape}/0.5/one side/3 messages"], t["where", f"{shape}/0.5/one side/4 packets"]
+        for key, name in (("both_among_new", "both among new repeaters"), ("one_of_each", "one on each side"), ("both_among_old", "both among old repeaters")):
+            rows.append([f"{SHAPE_NAMES[shape]}, {name}", *(pairs((a, b), f"{key}_{f}") for f in ("in_30s", "confirmed"))])
+    return grid(["The two people. Carried → native", "Confirmed in 30 s", "Confirmed"], rows)
+
+
+def draft10(t):
+    rows = []
+    for shape, name in SHAPE_NAMES.items():
+        x = [t["mixed", f"{shape}/today"], *(t["mixed", f"{shape}/{k}"] for u in ("0.25", "0.5", "0.75") for k in (f"{u}/draft 10", f"{u}/2 maps"))]
+        for title, f in (("private messages confirmed in 30 s", "confirmed_in_30s"), ("group messages reach", "group_reach"), ("channel in use", "channel_busy")):
+            rows.append([f"{name}: {title}", share(x[0][f]), *(pairs(x[i:i + 2], f) for i in (1, 3, 5))])
+    return grid(["Draft 10 → now", "Nobody updated", "25% of repeaters updated", "50%", "75%"], rows)
+
+
+WHERE_NAMES = {"anywhere": "at random", "hubs first": "the best-connected first", "hubs last": "the best-connected last", "one side": "all on one side of the area", "two quarters": "in two opposite quarters"}
+
+
+def where(t):
+    rows = []
+    for shape in ("hubs", "sparse"):
+        rows.append([f"**{SHAPE_NAMES[shape]},** nobody", *(share(t["where", f"{shape}/today"][f]) for _, f in COLUMNS), "", ""])
+        for x in ("0.25", "0.5"):
+            for key, name in WHERE_NAMES.items():
+                r = t.get(("where", f"{shape}/{x}/{key}/4 packets"))
+                if r:
+                    change = [f"{100 * (r[f'reach_among_{k}'] - r[f'reach_among_{k}_today']):+.0f}" for k in ("new", "old")]
+                    rows.append([f"{float(x):.0%}, {name}", *(share(r[f]) for _, f in COLUMNS), *change])
+    return grid(["Repeaters updated", *(c for c, _ in COLUMNS), "Group messages, change for people among new repeaters", "... among old ones"], rows)
 
 
 if __name__ == "__main__":
     t = summarise.table()
-    tables = dict(switching=switching(), hubs=hubs(t), airtime=airtime(t), density=airtime(t, DENSITY_NAMES), window=window(t), in_turn=in_turn(t), guard=guard(t), changeover=changeover(t),
+    tables = dict(four_parts=four_parts(t), half=four_parts(t, "0.5"), native_floods=native_floods(t), border=border(t), where=where(t), draft10=draft10(t), hubs=hubs(t), airtime=airtime(t), density=airtime(t, DENSITY_NAMES), window=window(t), in_turn=in_turn(t), guard=guard(t), changeover=changeover(t),
                   final=final(t), vary=vary(t), alone=alone(t), update=update(t), density_final=density_final(t), short_ids_final=short_ids_final(t), totals=totals(t))
     for path in (ROOT / "README.md", ROOT / "docs/stage-1.md", ROOT / "docs/stage-2.md", ROOT / "docs/real-networks.md", ROOT / "docs/operators.md", ROOT / "patches/README.md", ROOT / "simulator/README.md"):
         text = path.read_text()

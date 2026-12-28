@@ -1,5 +1,5 @@
 diff --git a/docs/cli_commands.md b/docs/cli_commands.md
-index f1b06de1..3dfa2637 100644
+index f1b06de1..f6a3531a 100644
 --- a/docs/cli_commands.md
 +++ b/docs/cli_commands.md
 @@ -595,6 +595,44 @@ Refer to the node's manual for the correct settings to use.
@@ -47,6 +47,29 @@ index f1b06de1..3dfa2637 100644
  #### View or change the retransmit delay factor for flood traffic
  **Usage:**
  - `get txdelay`
+@@ -1190,6 +1228,22 @@ Covers serial NMEA receivers (`MicroNMEALocationProvider`).
+ 
+ ---
+ 
++#### View or change the height and gain of the antenna
++**Usage:**
++- `get antenna`
++- `set antenna.height <metres>`
++- `set antenna.gain <dBi|off>`
++
++**Parameters:**
++- `metres`: height of the antenna above the ground, `0` = not stated
++- `dBi`: gain of the antenna, rounded down to 0, 2, 3, 5, 6, 8 or 10
++
++**Default:** not stated. If the node shares its GPS position (`gps advert share`), its altitude is sent as long as the name does not have to be shortened for it.
++
++**Note:** Sent in adverts, so that maps can work out which places and repeaters it can see. The height above the ground is the better value for a fixed node, because altitudes from GPS are often wrong by 10 m or more.
++
++---
++
+ #### Set this node's location based on the GPS coordinates
+ **Usage:** 
+ - `gps setloc`
 diff --git a/docs/companion_cli.md b/docs/companion_cli.md
 index 0399dc3e..65d1881e 100644
 --- a/docs/companion_cli.md
@@ -106,16 +129,17 @@ index ad11001b..43b07805 100644
  
  | Value  | Version | Description                                      |
 diff --git a/docs/payloads.md b/docs/payloads.md
-index 493f628c..d9033de6 100644
+index 493f628c..ef8481b8 100644
 --- a/docs/payloads.md
 +++ b/docs/payloads.md
-@@ -53,10 +53,20 @@ Appdata Flags
+@@ -53,10 +53,28 @@ Appdata Flags
  | `0x03` | is room server | advert is for a room server           |
  | `0x04` | is sensor      | advert is for a sensor server         |
  | `0x10` | has location   | appdata contains lat/long information |
 -| `0x20` | has feature 1  | Reserved for future use.              |
+-| `0x40` | has feature 2  | Reserved for future use.              |
 +| `0x20` | has feature 1  | appdata contains capability bits, see below |
- | `0x40` | has feature 2  | Reserved for future use.              |
++| `0x40` | has feature 2  | appdata contains the antenna, see below |
  | `0x80` | has name       | appdata contains a node name          |
  
 +Capability bits (feature 1). Sent only by nodes that have something to state. Older firmware reads past them.
@@ -128,10 +152,18 @@ index 493f628c..d9033de6 100644
 +| `0x0040` | owner allows version 2 packets to be sent as such       |
 +| others   | reserved, zero                                          |
 +
++Antenna (feature 2). Sent if the owner has entered it, or if the node shares its GPS position. Older firmware reads past it.
++
++| Bits     | Description                                             |
++|----------|---------------------------------------------------------|
++| `0x0FFF` | height, 0 = not stated                                  |
++| `0x7000` | gain: 0 = not stated, 1 to 7 = 0, 2, 3, 5, 6, 8 dBi, 10 dBi or more |
++| `0x8000` | 0: height in metres above the ground, entered by the owner. 1: altitude above sea level from GPS, in steps of 2 m from -500 m |
++
  ## Acknowledgement
  
  An acknowledgement that a message was received. Note that for returned path messages, an acknowledgement can be sent in the "extra" payload (see [Returned Path](#returned-path)) instead of as a separate acknowledgement packet. CLI commands do not cause acknowledgement responses, neither discrete nor extra.
-@@ -318,6 +328,33 @@ The data contained in the ciphertext uses the format below:
+@@ -318,6 +336,33 @@ The data contained in the ciphertext uses the format below:
  | tag          | 4               | reflected back from DISCOVER_REQ           |
  | pubkey       | 8 or 32         | node's ID (or prefix)                      |
  
@@ -167,10 +199,10 @@ index 493f628c..d9033de6 100644
  
 diff --git a/docs/v2_test_guide.md b/docs/v2_test_guide.md
 new file mode 100644
-index 00000000..66f16dfa
+index 00000000..cec00e78
 --- /dev/null
 +++ b/docs/v2_test_guide.md
-@@ -0,0 +1,153 @@
+@@ -0,0 +1,156 @@
 +# Testing the version 2 prototype
 +
 +This branch is an experiment for the [MeshCore version 2 proposal](https://github.com/jasonkresch/meshcore-v2-proposal). It is not a MeshCore release. Please don't report problems with it to the MeshCore developers.
@@ -187,10 +219,11 @@ index 00000000..66f16dfa
 +| Detours around a silent repeater | repeater | a message still arrives when a repeater on its way is switched off |
 +| Taking turns, and leaving out relays that nobody needs | repeater | `get relay.cancel` counts them, but not in the first 15 hours |
 +| Home repeater: whoever hears few repeaters tells the best one, and that one never stays silent | companion, room server, sensor | `get home.repeater` |
++| Height and gain of the antenna in adverts, for maps | repeater, room server, sensor | `get antenna`. Enter them with `set antenna.height 12` and `set antenna.gain 5`. With a GPS and `gps advert share`, the altitude is sent by itself |
 +| Channel sensing (`cad`) is on | all | switched on once at the first start, and then as you set it |
 +| Private messages in version 2 | companion | `[v2]` beside the sender's name on the screen, once both sides have this firmware |
 +| Fresh keys now and then | companion | nothing. `get v2 <name>` shows how often |
-+| Version 2 packets sent directly, instead of inside version 1. Only for private messages | all | nothing. `get v2.native` shows the state |
++| Version 2 packets sent as such, instead of inside version 1. Only for private messages, and only where repeaters pass them on | all | `get v2.native` counts them |
 +| Secure and signed group channels. Always inside version 1 packets, so that old repeaters forward them | companion | see [below](#secure-group-channels) |
 +
 +Repeater logins, requests, commands and telemetry still work as in version 1. The phone app needs no change.
@@ -255,9 +288,9 @@ index 00000000..66f16dfa
 +
 +**9. Fresh keys.** After about four messages back and forth, `get v2 <name>` should say `keys renewed: 1 times` on both sides. Restart one side in the middle of it and try again.
 +
-+**10. Direct version 2 packets.** Normally a radio starts to use them only after several weeks. To test them now, enter `v2.area 2` on both companions, after every repeater has sent an advert that they have received. `get v2` then counts private messages sent `native`. The setting lasts until the radio changes it by itself.
++**10. Native version 2 packets.** The first flood to a contact is always carried inside version 1. After its answer, a companion sends the next ones as version 2 packets, if at least half of the repeaters around both companions are new. To cause a flood, reset the path in the app before you send. `get v2.native` counts these floods, and how many were confirmed. `get v2 <name>` shows how often this contact gets one.
 +
-+**11. An old repeater that nobody knows about.** Do test 10 with a repeater between the companions that has normal firmware, if possible version 1.13 or older. The first attempt at a private message is lost there, and the second one should arrive. Messages in a `v2:` channel should all arrive at the first attempt, because they are never sent directly.
++**11. An old repeater in the way.** Do test 10 with a repeater between the companions that has normal firmware, if possible version 1.13 or older, and enter `set v2.flood v2` on both companions. The first attempt at a private message is lost there, and the second one should arrive. With `set v2.flood auto`, fewer and fewer first attempts should be native. Messages in a `v2:` channel should all arrive at the first attempt, because they are always carried inside version 1.
 +
 +**12. Long messages.** The longest the app allows, and some with emoji or non-Latin letters.
 +
@@ -282,7 +315,8 @@ index 00000000..66f16dfa
 +| `get v2 Alice` | what the next message to Alice will use, the counters, and how often keys were renewed |
 +| `set v2 off` | use version 1 only. Send an advert afterwards |
 +| `v2.restart Alice` | begin anew with Alice, if nothing gets through any more |
-+| `get v2.native`, `set v2.native off` | whether private messages may be sent as direct version 2 packets, and whether the repeaters around are ready for that |
++| `get v2.native`, `set v2.native off` | whether private messages may be sent as native version 2 packets, how many repeaters are ready for that, and how many native floods were confirmed |
++| `get v2.flood`, `set v2.flood v1` | how the first flood of a private message is sent. `auto`: whichever works for this contact. `v1`: always carried inside version 1, which every repeater passes on. `v2`: always native, which finds better routes, but stops at old repeaters |
 +| `get home.repeater`, `set home.repeater off` | which repeater you depend on, and whether to tell it |
 +
 +There are two ways to enter them:
@@ -300,7 +334,8 @@ index 00000000..66f16dfa
 +| `set relay.timing manual` | use `txdelay` and `rxdelay` again |
 +| `set maps off` | send no maps. Then it relays everything, and takes no detours |
 +| `get detours` | how often it went around a silent repeater |
-+| `get v2.native`, `set v2.native off` | as for companions |
++| `get antenna` | the height and gain that its adverts state |
++| `get v2.native`, `set v2.native off` | how many repeaters are ready for native version 2 packets, and whether this one is |
 +
 +In the answer to `get v2`, `repeats` counts further attempts at a message that had already arrived, which were shown only once. `v1 refused` counts version 1 messages in the name of a contact that uses version 2; it should stay 0 except in test 6, or after somebody removed a contact and added it again. `unreadable` counts messages that seemed to be for this radio, but open with none of its keys. If it says `SELF-TEST FAILED`, the encryption gave a wrong result at start and version 2 stays off: please report that. `stack` is the least memory that was ever left to the main program. Please report it if it drops below 500.
 +
@@ -314,14 +349,14 @@ index 00000000..66f16dfa
 +- After removing a contact and adding it again, old messages from that contact, recorded by someone, could be shown once more.
 +- If the storage is erased and the identity restored, the clock must be right before the first message is sent. The app sets it on connecting.
 +- Anybody can write repeaters' names into the path of a packet. Somebody close to a repeater, with a signal as strong as one of its neighbours, can make it believe that a packet has been relayed. Then it may leave out its own relay. It takes a transmitter on the spot, and `set relay.cancel off` prevents it.
-+- Repeaters recognise a direct version 2 packet by its last 8 bytes, and cannot check whether it is genuine. Somebody who sends a damaged copy with the same last 8 bytes can keep repeaters from forwarding the real one. The next attempt has other bytes. Packets inside version 1 are not affected.
-+- A radio identifies the repeaters on a route by 2-byte IDs. With routes of 1-byte IDs, which is the default, messages on known routes always go inside version 1.
++- Repeaters recognise a native version 2 packet by its last 8 bytes, and cannot check whether it is genuine. Somebody who sends a damaged copy with the same last 8 bytes can keep repeaters from forwarding the real one. The next attempt has other bytes. Packets inside version 1 are not affected.
++- A radio identifies the repeaters on a route by 2-byte IDs. A route that was found inside version 1 has 1-byte IDs, which is the default, so messages on it go inside version 1. A route that was found by a native flood has 2-byte IDs.
 +- If the same identity is used on two radios, both need this firmware. Otherwise the version 1 messages of the older one are refused.
 +- The marker byte (`F2`), the advert bits and the control packets (`A0`, `B0`) are not agreed with the MeshCore developers and may change. Then all test devices need the new firmware.
 +
 +## How it was tested so far
 +
-+[`test/v2_network`](../test/v2_network) runs the real message code of this branch, of version 1.19.0 and of version 1.13.0 on one simulated radio network: every combination of old and new, lost frames, restarts at every point of a key renewal, failing or lost storage, changed, forged and repeated frames, repeaters that die, people who move, old repeaters that a sender does not know about, and the change to direct packets over four simulated months. [`test/v2_crypto`](../test/v2_crypto) checks the cryptography against published test vectors. [`test/v2_storage`](../test/v2_storage) cuts the power at every step of saving. [`test/flasher`](../test/flasher) compares the web flasher with Adafruit's own tool. None of them says anything about timing on the air, range, or how it does on a busy channel.
++[`test/v2_network`](../test/v2_network) runs the real message code of this branch, of version 1.19.0 and of version 1.13.0 on one simulated radio network: every combination of old and new, lost frames, restarts at every point of a key renewal, failing or lost storage, changed, forged and repeated frames, repeaters that die, people who move, old repeaters that a sender does not know about, and how senders learn whether native floods get through. [`test/v2_crypto`](../test/v2_crypto) checks the cryptography against published test vectors. [`test/v2_storage`](../test/v2_storage) cuts the power at every step of saving. [`test/flasher`](../test/flasher) compares the web flasher with Adafruit's own tool. None of them says anything about timing on the air, range, or how it does on a busy channel.
 +
 +Written with Claude (Anthropic).
 diff --git a/examples/companion_radio/DataStore.cpp b/examples/companion_radio/DataStore.cpp
@@ -456,7 +491,7 @@ index b2100fed..26ed4e53 100644
    void migrateToSecondaryFS();
    uint8_t getBlobByKey(const uint8_t key[], int key_len, uint8_t dest_buf[]);
 diff --git a/examples/companion_radio/MyMesh.cpp b/examples/companion_radio/MyMesh.cpp
-index 8fe8c0eb..98a74def 100644
+index 8fe8c0eb..8f060c32 100644
 --- a/examples/companion_radio/MyMesh.cpp
 +++ b/examples/companion_radio/MyMesh.cpp
 @@ -1,4 +1,7 @@
@@ -571,7 +606,7 @@ index 8fe8c0eb..98a74def 100644
          } else {
            writeErrFrame(ERR_CODE_FILE_IO_ERROR);
          }
-@@ -2094,6 +2144,128 @@ void MyMesh::saveContacts() {
+@@ -2094,6 +2144,139 @@ void MyMesh::saveContacts() {
    _store->saveContacts(this, save_filter);
  }
  
@@ -615,7 +650,7 @@ index 8fe8c0eb..98a74def 100644
 +    v2_group_floor = v2_group_highest > 60 ? v2_group_highest - 60 : 0;      // anything older may have been shown before
 +  }
 +#ifdef V2_NATIVE
-+  if (!_store->loadV2Blob("/v2area", 1, (uint8_t *)&v2_area, sizeof(v2_area))) v2_area.reset();
++  if (!_store->loadV2Blob("/v2reps", 1, (uint8_t *)&v2_repeaters, sizeof(v2_repeaters))) v2_repeaters.reset();
 +#endif
 +}
 +
@@ -656,10 +691,9 @@ index 8fe8c0eb..98a74def 100644
 +  }
 +#ifdef V2_NATIVE
 +  if (strcmp(command, "get v2.native") == 0) {
-+    static const char* const names[] = {"dormant", "trial", "on"};
-+    mcv2::Report r = v2_area.report();
-+    sprintf(reply, "> %s, area %s, %d of %d repeaters ready, %d days towards a change, adverts in 28 days: %d v1, %d v2, broken routes %lu", isV2NativeAllowed() ? "on" : "off",
-+      names[(int)v2_area.state()], r.repeaters_ready, r.repeaters_seen, v2_area.days(), r.plain_adverts, r.native_adverts, (unsigned long)v2_stats.routes_broken);
++    int ready, n = v2_repeaters.count(ready);
++    sprintf(reply, "> %s, %d of %d repeaters in the past week are ready, native floods %lu, confirmed %lu, broken routes %lu", isV2NativeAllowed() ? "on" : "off", ready, n,
++      (unsigned long)v2_stats.native_floods, (unsigned long)v2_stats.native_floods_ok, (unsigned long)v2_stats.routes_broken);
 +    return true;
 +  }
 +  if (strcmp(command, "set v2.native on") == 0 || strcmp(command, "set v2.native off") == 0) {
@@ -668,11 +702,20 @@ index 8fe8c0eb..98a74def 100644
 +    strcpy(reply, "OK - now send an advert");
 +    return true;
 +  }
-+  if (memcmp(command, "v2.area ", 8) == 0) {       // for tests: 0 = dormant, 1 = trial, 2 = on
-+    int a = command[8] - '0';
-+    if (a < 0 || a > 2) { strcpy(reply, "Error, must be: 0, 1 or 2"); return true; }
-+    v2_area.force((mcv2::Area)a);
-+    strcpy(reply, "OK - until the next change");
++  static const char* const floods[] = {"auto", "v1", "v2"};       // as in V2Floods
++  if (strcmp(command, "get v2.flood") == 0) {
++    sprintf(reply, "> %s", floods[getV2Floods()]);
++    return true;
++  }
++  if (memcmp(command, "set v2.flood ", 13) == 0) {
++    for (int i = 0; i < 3; i++) {
++      if (strcmp(&command[13], floods[i]) != 0) continue;
++      _prefs.v2_floods = i;
++      savePrefs();
++      strcpy(reply, "OK");
++      return true;
++    }
++    strcpy(reply, "Error, must be: auto, v1 or v2");
 +    return true;
 +  }
 +#endif
@@ -690,6 +733,9 @@ index 8fe8c0eb..98a74def 100644
 +      const V2State& s = contact->v2;
 +      sprintf(reply, "> %s: next message in %s, advert says %04X, has written v2: %s, keys renewed: %d times, sent up to %lu, received up to %lu", contact->name,
 +        usesV2(*contact) ? "v2" : "v1", s.caps, s.isUsed() ? "yes" : "no", getV2Epoch(*contact), (unsigned long)s.sent.next(), (unsigned long)s.window.highest());
++    #ifdef V2_NATIVE
++      if (s.floods.isKnown()) sprintf(&reply[strlen(reply)], ", native floods: 1 in %d", 1 << s.floods.level());
++    #endif
 +    }
 +    return true;
 +  }
@@ -700,7 +746,7 @@ index 8fe8c0eb..98a74def 100644
  void MyMesh::enterCLIRescue() {
    _cli_rescue = true;
    cli_command[0] = 0;
-@@ -2126,7 +2298,33 @@ bool MyMesh::handleCommand(const char* command, uint32_t sender_timestamp, char*
+@@ -2126,7 +2309,33 @@ bool MyMesh::handleCommand(const char* command, uint32_t sender_timestamp, char*
      return true;
    }
  
@@ -734,7 +780,7 @@ index 8fe8c0eb..98a74def 100644
      board.reboot(); // doesn't return
      return true;
    }
-@@ -2479,6 +2677,10 @@ void MyMesh::checkCLIRescueCmd() {
+@@ -2479,6 +2688,10 @@ void MyMesh::checkCLIRescueCmd() {
          savePrefs();
          saveContacts();
          saveChannels();
@@ -745,7 +791,7 @@ index 8fe8c0eb..98a74def 100644
          Serial.println("  > erase and rebuild done");
        } else {
          Serial.println("  Error: erase failed");
-@@ -2659,14 +2861,31 @@ void MyMesh::loop() {
+@@ -2659,14 +2872,31 @@ void MyMesh::loop() {
  #endif
    }
  
@@ -778,7 +824,7 @@ index 8fe8c0eb..98a74def 100644
    return _mgr->getOutboundTotal() > 0 || dirty_contacts_expiry != 0;
  }
 diff --git a/examples/companion_radio/MyMesh.h b/examples/companion_radio/MyMesh.h
-index 3da71d41..2afc1a4d 100644
+index 3da71d41..8bb316cd 100644
 --- a/examples/companion_radio/MyMesh.h
 +++ b/examples/companion_radio/MyMesh.h
 @@ -11,7 +11,7 @@
@@ -786,7 +832,7 @@ index 3da71d41..2afc1a4d 100644
  
  #ifndef FIRMWARE_VERSION
 -#define FIRMWARE_VERSION "v1.19.0"
-+#define FIRMWARE_VERSION "v1.19.0-v2test4"
++#define FIRMWARE_VERSION "v1.19.0-v2test5"
  #endif
  
  #if defined(NRF52_PLATFORM) || defined(STM32_PLATFORM)
@@ -804,7 +850,7 @@ index 3da71d41..2afc1a4d 100644
  #include <helpers/TransportKeyStore.h>
  #include <helpers/MeshEventListener.h>
  
-@@ -173,6 +180,29 @@ protected:
+@@ -173,6 +180,33 @@ protected:
    bool onChannelLoaded(uint8_t channel_idx, const ChannelDetails& ch) override { return setChannel(channel_idx, ch); }
    bool getChannelForSave(uint8_t channel_idx, ChannelDetails& ch) override { return getChannel(channel_idx, ch); }
  
@@ -813,6 +859,9 @@ index 3da71d41..2afc1a4d 100644
 +#endif
 +#ifdef ADAPTIVE_RETRY
 +  bool isEveryHopRetried() const override { return census.areMostRepeatersNew(uptimeSecs()); }
++#ifdef ENABLE_V2
++  bool canV2FloodLeave() const override { return census.count(uptimeSecs()) == 0 || census.countNew(uptimeSecs()) > 0; }
++#endif
 +#endif
 +
 +#ifdef ENABLE_V2
@@ -826,7 +875,8 @@ index 3da71d41..2afc1a4d 100644
 +  void onV2Notice(const ContactInfo& contact, const char* text) override;
 +#ifdef V2_NATIVE
 +  bool isV2NativeAllowed() const override { return !_prefs.v2_native_off; }
-+  void saveV2Area() override { _store->saveV2Blob("/v2area", 1, (const uint8_t *)&v2_area, sizeof(v2_area)); }
++  void saveV2Repeaters() override { _store->saveV2Blob("/v2reps", 1, (const uint8_t *)&v2_repeaters, sizeof(v2_repeaters)); }
++  V2Floods getV2Floods() const override { return (V2Floods)(_prefs.v2_floods % 3); }
 +  int getMargin(const mesh::Packet* packet) const override { return (int)(packet->getSNR() + 2.5f*(_prefs.sf - 4)); }
 +#endif
 +#endif
@@ -834,7 +884,7 @@ index 3da71d41..2afc1a4d 100644
    void clearPendingReqs() {
      pending_login = pending_status = pending_telemetry = pending_discovery = pending_req = 0;
    }
-@@ -216,7 +246,17 @@ private:
+@@ -216,7 +250,17 @@ private:
    // helpers, short-cuts
    void saveChannels() { _store->saveChannels(this); }
    void saveContacts();
@@ -853,10 +903,10 @@ index 3da71d41..2afc1a4d 100644
    NodePrefs _prefs;
    uint32_t pending_login;
 diff --git a/examples/simple_repeater/MyMesh.cpp b/examples/simple_repeater/MyMesh.cpp
-index 797a975a..2f623880 100644
+index 797a975a..aa90035a 100644
 --- a/examples/simple_repeater/MyMesh.cpp
 +++ b/examples/simple_repeater/MyMesh.cpp
-@@ -112,7 +112,41 @@ void MyMesh::putNeighbour(const mesh::Identity &id, uint32_t timestamp, float sn
+@@ -112,8 +112,42 @@ void MyMesh::putNeighbour(const mesh::Identity &id, uint32_t timestamp, float sn
    neighbour->heard_timestamp = getRTCClock()->getCurrentTime();
    neighbour->snr = (int8_t)(snr * 4);
  #endif
@@ -875,16 +925,16 @@ index 797a975a..2f623880 100644
 +  int len = maps.createMap(self_id, getRTCClock()->getCurrentTimeUnique(), uptimeSecs(), data);
 +  mesh::Packet* pkt = len ? createControlData(data, len) : NULL;
 +  if (pkt) sendZeroHop(pkt);
-+}
-+
+ }
+ 
 +#ifdef V2_NATIVE
-+static bool isReadyForNative(const uint8_t* pub_key, const void* area) { return ((const mcv2::AreaWatch *)area)->isReady(pub_key); }
++static bool isReadyForNative(const uint8_t* pub_key, const void* table) { return ((const mcv2::RepeaterTable *)table)->isReady(pub_key); }
 +#endif
 +
 +bool MyMesh::findDetour(mesh::Packet* packet) {
 +  if (packet->getPayloadVer() != PAYLOAD_VER_1) {      // an older repeater would drop it
 +#ifdef V2_NATIVE
-+    if (!maps.findDetour(self_id, packet, uptimeSecs(), isReadyForNative, &v2_area)) return false;
++    if (!maps.findDetour(self_id, packet, uptimeSecs(), isReadyForNative, &v2_repeaters)) return false;
 +#else
 +    return false;
 +#endif
@@ -893,29 +943,13 @@ index 797a975a..2f623880 100644
 +  }
 +  n_detours++;
 +  return true;
- }
++}
 +#endif
- 
++
  uint8_t MyMesh::handleLoginReq(const mesh::Identity& sender, const uint8_t* secret, uint32_t sender_timestamp, const uint8_t* data, bool is_flood) {
    ClientInfo* client = NULL;
-@@ -524,10 +558,15 @@ int MyMesh::handleRequest(ClientInfo *from, uint32_t sender_timestamp, uint8_t r
-   return 0; // unknown command
- }
- 
--mesh::Packet *MyMesh::createSelfAdvert() {
-+mesh::Packet *MyMesh::createSelfAdvert(bool flood) {
-   uint8_t app_data[MAX_ADVERT_DATA_SIZE];
-   uint8_t app_data_len = _cli.buildAdvertData(ADV_TYPE_REPEATER, app_data);
- 
-+#ifdef V2_NATIVE
-+  // While nearly all repeaters around are ready, one in four goes out as version 2, so that everybody can see whether that gets through
-+  if (flood && !_prefs.v2_native_off && v2_area.state() != mcv2::Area::DORMANT
-+    && (n_flood_adverts++ + self_id.pub_key[5]) % mcv2::NATIVE_ADVERT_EVERY == 0) return createNativeAdvert(self_id, app_data, app_data_len);
-+#endif
-   return createAdvert(self_id, app_data, app_data_len);
- }
- 
-@@ -624,10 +663,22 @@ void MyMesh::logRxRaw(float snr, float rssi, const uint8_t raw[], int len) {
+   if (data[0] == 0) {   // blank password, just check if sender is in ACL
+@@ -624,10 +658,22 @@ void MyMesh::logRxRaw(float snr, float rssi, const uint8_t raw[], int len) {
  #endif
  }
  
@@ -939,7 +973,7 @@ index 797a975a..2f623880 100644
    }
  #endif
  
-@@ -653,7 +704,7 @@ void MyMesh::logRx(mesh::Packet *pkt, int len, float score) {
+@@ -653,7 +699,7 @@ void MyMesh::logRx(mesh::Packet *pkt, int len, float score) {
  void MyMesh::logTx(mesh::Packet *pkt, int len) {
  #ifdef WITH_BRIDGE
    if (_prefs.bridge_pkt_src == 0) {
@@ -948,7 +982,7 @@ index 797a975a..2f623880 100644
    }
  #endif
  
-@@ -688,14 +739,52 @@ void MyMesh::logTxFail(mesh::Packet *pkt, int len) {
+@@ -688,14 +734,52 @@ void MyMesh::logTxFail(mesh::Packet *pkt, int len) {
  }
  
  int MyMesh::calcRxDelay(float score, uint32_t air_time) const {
@@ -1001,31 +1035,31 @@ index 797a975a..2f623880 100644
  uint32_t MyMesh::getDirectRetransmitDelay(const mesh::Packet *packet) {
    uint32_t t = (_radio->getEstAirtimeFor(packet->getPathByteLen() + packet->payload_len + 2) * _prefs.direct_tx_delay_factor);
    return getRNG()->nextInt(0, 5*t + 1);
-@@ -709,7 +798,42 @@ bool MyMesh::isResendChannelActive() {
+@@ -709,7 +793,42 @@ bool MyMesh::isResendChannelActive() {
    return radio_driver.isReceivingPacket() || (margin >= RESEND_INTERFERENCE_MARGIN);
  }
  
 +#ifdef V2_NATIVE
 +#define V2_FIRST_DAY     20089      // 1 January 2025.  Without a battery, the clock starts at some earlier date
-+#define V2_AREA_FILE     "/v2area"
++#define V2_REPEATERS_FILE   "/v2reps"
 +
-+void MyMesh::loadV2Area() {
++void MyMesh::loadV2Repeaters() {
 +#if defined(RP2040_PLATFORM)
-+  File f = _fs->open(V2_AREA_FILE, "r");
++  File f = _fs->open(V2_REPEATERS_FILE, "r");
 +#else
-+  File f = _fs->open(V2_AREA_FILE);
++  File f = _fs->open(V2_REPEATERS_FILE);
 +#endif
 +  if (!f) return;
-+  if (f.size() != sizeof(v2_area) || f.read((uint8_t *)&v2_area, sizeof(v2_area)) != sizeof(v2_area)) v2_area.reset();
++  if (f.size() != sizeof(v2_repeaters) || f.read((uint8_t *)&v2_repeaters, sizeof(v2_repeaters)) != sizeof(v2_repeaters)) v2_repeaters.reset();
 +  f.close();
 +}
 +
-+// Once a day.  If power fails right now, a few weeks of counting are lost, and nothing else.
-+void MyMesh::saveV2Area() {
-+  _fs->remove(V2_AREA_FILE);
-+  File f = openAppend(V2_AREA_FILE);
++// Once a day.  If power fails right now, the table is lost, and fills again from adverts.
++void MyMesh::saveV2Repeaters() {
++  _fs->remove(V2_REPEATERS_FILE);
++  File f = openAppend(V2_REPEATERS_FILE);
 +  if (!f) return;
-+  f.write((const uint8_t *)&v2_area, sizeof(v2_area));
++  f.write((const uint8_t *)&v2_repeaters, sizeof(v2_repeaters));
 +  f.close();
 +}
 +#endif
@@ -1039,27 +1073,24 @@ index 797a975a..2f623880 100644
 +#endif
 +#ifdef V2_NATIVE
 +  uint32_t day = getRTCClock()->getCurrentTime() / 86400;
-+  if (pkt->isRouteFlood() && day > V2_FIRST_DAY) v2_area.onFlood(pkt->path, pkt->getPathHashSize(), pkt->getPathHashCount(), day, self_id.pub_key);
++  if (pkt->isRouteFlood() && day > V2_FIRST_DAY) v2_repeaters.onFlood(pkt->path, pkt->getPathHashSize(), pkt->getPathHashCount(), day, self_id.pub_key);
 +#endif
    if (pkt->getRouteType() == ROUTE_TYPE_TRANSPORT_FLOOD) {
      recv_pkt_region = region_map.findMatch(pkt, REGION_DENY_FLOOD);
    } else if (pkt->getRouteType() == ROUTE_TYPE_FLOOD) {
-@@ -807,6 +931,14 @@ void MyMesh::onAdvertRecv(mesh::Packet *packet, const mesh::Identity &id, uint32
+@@ -807,6 +926,11 @@ void MyMesh::onAdvertRecv(mesh::Packet *packet, const mesh::Identity &id, uint32
                            const uint8_t *app_data, size_t app_data_len) {
    mesh::Mesh::onAdvertRecv(packet, id, timestamp, app_data, app_data_len); // chain to super impl
  
 +#ifdef V2_NATIVE
 +  AdvertDataParser advert(app_data, app_data_len);
-+  uint32_t day = getRTCClock()->getCurrentTime() / 86400;
-+  if (advert.isValid() && advert.getType() == ADV_TYPE_REPEATER && day > V2_FIRST_DAY && !isShare(packet)) {
-+    v2_area.onAdvert(id.pub_key, advert.getFeat1(), packet->getPayloadVer() == PAYLOAD_VER_2, packet->isRouteFlood() && packet->getPathHashCount() > 0, day);
-+  }
++  if (advert.isValid() && advert.getType() == ADV_TYPE_REPEATER && !isShare(packet)) v2_repeaters.onAdvert(id.pub_key, advert.getFeat1());
 +#endif
 +
    // if this a zero hop advert (and not via 'Share'), add it to neighbours
    if (packet->getPathHashCount() == 0 && !isShare(packet)) {
      AdvertDataParser parser(app_data, app_data_len);
-@@ -1004,6 +1136,17 @@ void MyMesh::onControlDataRecv(mesh::Packet* packet) {
+@@ -1004,6 +1128,17 @@ void MyMesh::onControlDataRecv(mesh::Packet* packet) {
      }
      putNeighbour(id, rtc_clock.getCurrentTime(), packet->getSNR());
    }
@@ -1077,26 +1108,17 @@ index 797a975a..2f623880 100644
  }
  
  void MyMesh::sendNodeDiscoverReq() {
-@@ -1111,6 +1254,9 @@ void MyMesh::begin(FILESYSTEM *fs) {
+@@ -1111,6 +1246,9 @@ void MyMesh::begin(FILESYSTEM *fs) {
    // load persisted prefs
    _cli.loadPrefs(_fs);
    acl.load(_fs, self_id);
 +#ifdef V2_NATIVE
-+  loadV2Area();
++  loadV2Repeaters();
 +#endif
    // TODO: key_store.begin();
    region_map.load(_fs);
  
-@@ -1194,7 +1340,7 @@ bool MyMesh::formatFileSystem() {
- }
- 
- void MyMesh::sendSelfAdvertisement(int delay_millis, bool flood) {
--  mesh::Packet *pkt = createSelfAdvert();
-+  mesh::Packet *pkt = createSelfAdvert(flood);
-   if (pkt) {
-     if (flood) {
-       sendFloodScoped(default_scope, pkt, delay_millis, _prefs.path_hash_mode + 1);
-@@ -1440,6 +1586,30 @@ void MyMesh::handleCommand(uint32_t sender_timestamp, char *command, char *reply
+@@ -1440,6 +1578,30 @@ void MyMesh::handleCommand(uint32_t sender_timestamp, char *command, char *reply
        Serial.printf("\n");
      }
      reply[0] = 0;
@@ -1127,16 +1149,14 @@ index 797a975a..2f623880 100644
    } else if (memcmp(command, "discover.neighbors", 18) == 0) {
      const char* sub = command + 18;
      while (*sub == ' ') sub++;
-@@ -1449,6 +1619,31 @@ void MyMesh::handleCommand(uint32_t sender_timestamp, char *command, char *reply
+@@ -1449,6 +1611,29 @@ void MyMesh::handleCommand(uint32_t sender_timestamp, char *command, char *reply
        sendNodeDiscoverReq();
        strcpy(reply, "OK - Discover sent");
      }
 +#ifdef V2_NATIVE
 +  } else if (strcmp(command, "get v2.native") == 0) {
-+    static const char* const names[] = {"dormant", "trial", "on"};
-+    mcv2::Report r = v2_area.report();
-+    sprintf(reply, "> %s, area %s, %d of %d repeaters ready, %d days towards a change, adverts in 28 days: %d v1, %d v2", _prefs.v2_native_off ? "off" : "on",
-+      names[(int)v2_area.state()], r.repeaters_ready, r.repeaters_seen, v2_area.days(), r.plain_adverts, r.native_adverts);
++    int ready, n = v2_repeaters.count(ready);
++    sprintf(reply, "> %s, %d of %d repeaters in the past week are ready", _prefs.v2_native_off ? "off" : "on", ready, n);
 +  } else if (strcmp(command, "set v2.native on") == 0 || strcmp(command, "set v2.native off") == 0) {
 +    _prefs.v2_native_off = command[15] == 'f';
 +    savePrefs();
@@ -1159,22 +1179,13 @@ index 797a975a..2f623880 100644
    } else{
      _cli.handleCommand(sender_timestamp, command, reply);  // common CLI commands
    }
-@@ -1462,7 +1657,7 @@ void MyMesh::loop() {
-   mesh::Mesh::loop();
- 
-   if (next_flood_advert && millisHasNowPassed(next_flood_advert)) {
--    mesh::Packet *pkt = createSelfAdvert();
-+    mesh::Packet *pkt = createSelfAdvert(true);
-     uint32_t delay_millis = 0;
-     if (pkt) sendFloodScoped(default_scope, pkt, delay_millis, _prefs.path_hash_mode + 1);
- 
-@@ -1475,6 +1670,25 @@ void MyMesh::loop() {
+@@ -1475,6 +1660,25 @@ void MyMesh::loop() {
      updateAdvertTimer(); // schedule next local advert
    }
  
 +#ifdef V2_NATIVE
 +  uint32_t day = getRTCClock()->getCurrentTime() / 86400;
-+  if (day > V2_FIRST_DAY && v2_area.poll(day)) saveV2Area();
++  if (day > V2_FIRST_DAY && v2_repeaters.poll(day)) saveV2Repeaters();
 +#endif
 +
 +#ifdef NEIGHBOUR_MAPS
@@ -1195,7 +1206,7 @@ index 797a975a..2f623880 100644
      set_radio_at = 0;                                     // clear timer
      radio_driver.setParams(pending_freq, pending_bw, pending_sf, pending_cr);
 diff --git a/examples/simple_repeater/MyMesh.h b/examples/simple_repeater/MyMesh.h
-index dcb50ad6..1417a189 100644
+index dcb50ad6..52fcc3e7 100644
 --- a/examples/simple_repeater/MyMesh.h
 +++ b/examples/simple_repeater/MyMesh.h
 @@ -24,6 +24,15 @@
@@ -1209,7 +1220,7 @@ index dcb50ad6..1417a189 100644
 +  #include <helpers/Dependents.h>
 +#endif
 +#ifdef V2_NATIVE
-+  #include <helpers/v2/V2Area.h>
++  #include <helpers/v2/V2Repeaters.h>
 +#endif
  #include <helpers/AdvertDataHelpers.h>
  #include <helpers/ArduinoHelpers.h>
@@ -1219,11 +1230,11 @@ index dcb50ad6..1417a189 100644
  
  #ifndef FIRMWARE_VERSION
 -  #define FIRMWARE_VERSION   "v1.19.0"
-+  #define FIRMWARE_VERSION   "v1.19.0-v2test4"
++  #define FIRMWARE_VERSION   "v1.19.0-v2test5"
  #endif
  
  #define PACKET_LOG_FILE  "/packet_log"
-@@ -103,6 +112,25 @@ class MyMesh : public mesh::Mesh, public CommonCLICallbacks {
+@@ -103,6 +112,24 @@ class MyMesh : public mesh::Mesh, public CommonCLICallbacks {
  #if MAX_NEIGHBOURS
    NeighbourInfo neighbours[MAX_NEIGHBOURS];
  #endif
@@ -1240,25 +1251,15 @@ index dcb50ad6..1417a189 100644
 +  void sendNeighbourMap();
 +#endif
 +#ifdef V2_NATIVE
-+  mcv2::AreaWatch v2_area;
-+  uint8_t n_flood_adverts = 0;
-+  void loadV2Area();
-+  void saveV2Area();
++  mcv2::RepeaterTable v2_repeaters;
++  void loadV2Repeaters();
++  void saveV2Repeaters();
 +#endif
 +  uint32_t uptimeSecs() const { return _ms->getMillis() / 1000; }
    CayenneLPP telemetry;
    unsigned long set_radio_at, revert_radio_at;
    float pending_freq;
-@@ -123,7 +151,7 @@ class MyMesh : public mesh::Mesh, public CommonCLICallbacks {
-   uint8_t handleAnonClockReq(const mesh::Identity& sender, uint32_t sender_timestamp, const uint8_t* data);
-   int handleRequest(ClientInfo* sender, uint32_t sender_timestamp, uint8_t* payload, size_t payload_len);
-   int handleRequest(ClientInfo *sender, uint32_t sender_timestamp, uint8_t req_type, uint8_t *payload, size_t payload_len);
--  mesh::Packet* createSelfAdvert();
-+  mesh::Packet* createSelfAdvert(bool flood = false);
- 
-   File openAppend(const char* fname);
-   bool isLooped(const mesh::Packet* packet, const uint8_t max_counters[]);
-@@ -135,6 +163,14 @@ protected:
+@@ -135,6 +162,14 @@ protected:
    }
  
    bool allowPacketForward(const mesh::Packet* packet) override;
@@ -1268,12 +1269,12 @@ index dcb50ad6..1417a189 100644
 +  void noteSenders(mesh::Packet* relay, const mesh::Packet* copy) override { maps.noteSenders(relay, copy, _prefs.sf); }
 +  bool isRelayNeeded(const mesh::Packet* relay) override;
 +  void onRelayLeftOut(mesh::Packet* relay) override;
-+  uint32_t getSecondWait(const mesh::Packet* relay) override { return mayLeaveOutRelays() ? getRetransmitDelay(relay) : 0; }
++  uint32_t getSecondWait(const mesh::Packet* relay) override { return mayLeaveOutRelays() && maps.isTakingTurns(uptimeSecs()) ? getRetransmitDelay(relay) : 0; }
 +#endif
    const char* getLogDateTime() override;
    void logRxRaw(float snr, float rssi, const uint8_t raw[], int len) override;
  
-@@ -153,6 +189,17 @@ protected:
+@@ -153,6 +188,17 @@ protected:
      return _prefs.cad_enabled;
    }
    bool isResendChannelActive() override;   // non-invasive resend LBT (preamble/RSSI, no CAD)
@@ -1589,7 +1590,7 @@ index aaa32e0e..9e199bdb 100644
    uint32_t getNumSentDirect() const { return n_sent_direct; }
    uint32_t getNumRecvFlood() const { return n_recv_flood; }
 diff --git a/src/Mesh.cpp b/src/Mesh.cpp
-index dc54039a..5c9645f1 100644
+index dc54039a..de06e07b 100644
 --- a/src/Mesh.cpp
 +++ b/src/Mesh.cpp
 @@ -1,4 +1,5 @@
@@ -1598,7 +1599,7 @@ index dc54039a..5c9645f1 100644
  //#include <Arduino.h>
  
  namespace mesh {
-@@ -38,7 +39,208 @@ int Mesh::searchChannelsByHash(const uint8_t* hash, GroupChannel channels[], int
+@@ -38,7 +39,176 @@ int Mesh::searchChannelsByHash(const uint8_t* hash, GroupChannel channels[], int
    return 0;  // not found
  }
  
@@ -1628,35 +1629,6 @@ index dc54039a..5c9645f1 100644
 +}
 +
 +#ifdef V2_NATIVE
-+Packet* Mesh::createNativeAdvert(const LocalIdentity& id, const uint8_t* app_data, size_t app_data_len) {
-+  if (app_data_len == 0 || app_data_len > MAX_ADVERT_DATA_SIZE) return NULL;
-+  Packet* pkt = obtainNewPacket();
-+  if (pkt == NULL) return NULL;
-+  pkt->header = PAYLOAD_VER_2 << PH_VER_SHIFT | mcv2::ADVERT << PH_TYPE_SHIFT;
-+  uint8_t* fixed = &pkt->payload[1];
-+  uint32_t timestamp = _rtc->getCurrentTime();
-+  pkt->payload[0] = 0;       // cost
-+  memcpy(fixed, id.pub_key, PUB_KEY_SIZE);
-+  memcpy(&fixed[PUB_KEY_SIZE], &timestamp, 4);
-+  memcpy(&fixed[PUB_KEY_SIZE + 4], app_data, app_data_len);
-+  int signed_len = PUB_KEY_SIZE + 4 + app_data_len;
-+  id.sign(&fixed[signed_len], fixed, signed_len);
-+  pkt->payload_len = 1 + signed_len + SIGNATURE_SIZE;
-+  return pkt;
-+}
-+
-+bool Mesh::onNativeAdvertRecv(Packet* pkt, const uint8_t* fixed, size_t len) {
-+  int signed_len = len - SIGNATURE_SIZE, data_len = signed_len - PUB_KEY_SIZE - 4;
-+  Identity id(fixed);
-+  if (data_len > MAX_ADVERT_DATA_SIZE || self_id.matches(id.pub_key) || !id.verify(&fixed[signed_len], fixed, signed_len)) return false;
-+  uint32_t timestamp;
-+  uint8_t data[MAX_ADVERT_DATA_SIZE];
-+  memcpy(&timestamp, &fixed[PUB_KEY_SIZE], 4);
-+  memcpy(data, &fixed[PUB_KEY_SIZE + 4], data_len);
-+  onAdvertRecv(pkt, id, timestamp, data, data_len);
-+  return true;
-+}
-+
 +// The rules are in https://github.com/jasonkresch/meshcore-v2-proposal/blob/main/docs/v2-spec.md#8-delivery
 +DispatcherAction Mesh::onRecvNative(Packet* pkt) {
 +  mcv2::Native v2;
@@ -1675,11 +1647,8 @@ index dc54039a..5c9645f1 100644
 +    _tables->markSeen(pkt);
 +    pkt->payload[0] = cost;
 +    for (int i = 0; i < count; i++) if (self_id.isHashMatch(&pkt->path[i * mcv2::ID_SIZE], mcv2::ID_SIZE)) return ACTION_RELEASE;     // has been here
-+    if (v2.kind == mcv2::ADVERT) {
-+      if (!onNativeAdvertRecv(pkt, v2.fixed, v2.fixed_len)) return ACTION_RELEASE;
-+    }
 +  #ifdef ENABLE_V2
-+    else if (onV2Recv(pkt, v2.kind, v2.fixed, v2.fixed_len)) return ACTION_RELEASE;     // for us, so not passed on
++    if (onV2Recv(pkt, v2.kind, v2.fixed, v2.fixed_len)) return ACTION_RELEASE;     // for us, so not passed on
 +  #endif
 +    if (v2.kind == mcv2::RECEIPT) cancelPendingFinalHopResend(pkt);
 +    if (v2.kind == mcv2::LOCAL && pkt->payload[1]-- == 0) return ACTION_RELEASE;
@@ -1807,7 +1776,7 @@ index dc54039a..5c9645f1 100644
    if (pkt->isRouteDirect() && pkt->getPayloadType() == PAYLOAD_TYPE_TRACE) {
      if (pkt->path_len < MAX_PATH_SIZE) {
        // The generic resend-cancel block further down is never reached for TRACE (this branch always
-@@ -188,6 +390,7 @@ DispatcherAction Mesh::onRecvPacket(Packet* pkt) {
+@@ -188,6 +358,7 @@ DispatcherAction Mesh::onRecvPacket(Packet* pkt) {
  
        if (!_tables->wasSeen(pkt)) {
          _tables->markSeen(pkt);
@@ -1815,7 +1784,7 @@ index dc54039a..5c9645f1 100644
  
          // Detect the final relay hop: only our own hash remained in the path, so after
          // removeSelfFromPath() the destination is reached implicitly (it lives in the payload
-@@ -197,7 +400,7 @@ DispatcherAction Mesh::onRecvPacket(Packet* pkt) {
+@@ -197,7 +368,7 @@ DispatcherAction Mesh::onRecvPacket(Packet* pkt) {
          // mark this packet to allow exactly one ACK-cancellable resend (see resendPacket() and
          // cancelPendingFinalHopResend()): the resend self-cancels on the returning ACK, so the
          // destination is not flooded.
@@ -1824,7 +1793,7 @@ index dc54039a..5c9645f1 100644
            pkt->final_hop_ack_resend = true;
          }
  
-@@ -213,6 +416,7 @@ DispatcherAction Mesh::onRecvPacket(Packet* pkt) {
+@@ -213,6 +384,7 @@ DispatcherAction Mesh::onRecvPacket(Packet* pkt) {
  
  direct_path_done:
    if (pkt->isRouteFlood() && filterRecvFloodPacket(pkt)) return ACTION_RELEASE;
@@ -1832,7 +1801,7 @@ index dc54039a..5c9645f1 100644
  
    DispatcherAction action = ACTION_RELEASE;
  
-@@ -343,6 +547,14 @@ direct_path_done:
+@@ -343,6 +515,14 @@ direct_path_done:
          MESH_DEBUG_PRINTLN("%s Mesh::onRecvPacket(): incomplete data packet", getLogDateTime());
        } else if (!_tables->wasSeen(pkt)) {
          _tables->markSeen(pkt);
@@ -1847,7 +1816,7 @@ index dc54039a..5c9645f1 100644
          // scan channels DB, for all matching hashes of 'channel_hash' (max 4 matches supported ATM)
          GroupChannel channels[4];
          int num = searchChannelsByHash(&channel_hash, channels, 4);
-@@ -442,6 +654,40 @@ direct_path_done:
+@@ -442,6 +622,40 @@ direct_path_done:
    return action;
  }
  
@@ -1888,7 +1857,7 @@ index dc54039a..5c9645f1 100644
  void Mesh::removeSelfFromPath(Packet* pkt) {
    // remove our hash from 'path'
    pkt->setPathHashCount(pkt->getPathHashCount() - 1);  // decrement the count
-@@ -452,7 +698,7 @@ void Mesh::removeSelfFromPath(Packet* pkt) {
+@@ -452,7 +666,7 @@ void Mesh::removeSelfFromPath(Packet* pkt) {
    }
  }
  
@@ -1897,7 +1866,7 @@ index dc54039a..5c9645f1 100644
    // A destination has ACKed receipt. ACKs are produced in delivery order, so the OLDEST pending
    // final-hop resend is taken as the one for the message this ACK acknowledges (FIFO). Cancel
    // exactly one — the earliest still-queued resend. Called when an ACK is heard straight from a
-@@ -460,6 +706,7 @@ void Mesh::cancelPendingFinalHopResend() {
+@@ -460,6 +674,7 @@ void Mesh::cancelPendingFinalHopResend() {
    // zero-hop direct ACK) and when an ACK travels back along the return path with us as next hop.
    // The message is encrypted for the relay, so the ACK cannot be matched to it: an ACK for
    // another message, or of another neighbour, can cancel this resend instead.
@@ -1905,7 +1874,7 @@ index dc54039a..5c9645f1 100644
    //
    // The sending_attempts > 0 guard is essential: it selects only actual resends (the attempt
    // counter is bumped in resendPacket() before re-queueing) and never the original final-hop
-@@ -473,7 +720,7 @@ void Mesh::cancelPendingFinalHopResend() {
+@@ -473,7 +688,7 @@ void Mesh::cancelPendingFinalHopResend() {
    for (int i = 0; i < _mgr->getOutboundTotal(); i++) {
      Packet* queued = _mgr->getOutboundByIdx(i);
      if (queued && queued->final_hop_ack_resend && queued->sending_attempts > 0 &&
@@ -1914,7 +1883,7 @@ index dc54039a..5c9645f1 100644
        MESH_DEBUG_PRINTLN("%s Mesh::cancelPendingFinalHopResend(): ACK heard, canceling oldest "
                           "final-hop resend (queued) %s", getLogDateTime(), queued->getHashHex());
        Packet* removed = _mgr->removeOutboundByIdx(i);
-@@ -489,9 +736,23 @@ DispatcherAction Mesh::routeRecvPacket(Packet* packet) {
+@@ -489,12 +704,28 @@ DispatcherAction Mesh::routeRecvPacket(Packet* packet) {
      && n < 63 && (n + 1)*packet->getPathHashSize() <= MAX_PATH_SIZE   // count field is 6 bits: 64 would spill into hash size
      && allowPacketForward(packet)) {
      // append this node's hash to 'path'
@@ -1924,21 +1893,26 @@ index dc54039a..5c9645f1 100644
      self_id.copyHashTo(&packet->path[n * packet->getPathHashSize()], packet->getPathHashSize());
      packet->setPathHashCount(n + 1);
  
-+    if (isThinningGroupFloods()) {
-+    #ifdef NEIGHBOUR_MAPS
-+      // n == 0: we heard the sender itself, and may be the only repeater that did, so never thin those out
-+      if (n > 0 && isGroupFlood(packet) && _rng->nextInt(0, 1000) < groupRelayDropPerMille(getChannelLoad()) && !isRelayNeeded(packet)) {
-+        onRelayLeftOut(packet);
-+        return ACTION_RELEASE;
-+      }
-+    #endif
-+      return ACTION_RETRANSMIT_DELAYED(isUrgentFlood(packet) ? 1 : 10 + n, getRetransmitDelay(packet));
++  #ifdef NEIGHBOUR_MAPS
++    // n == 0: we heard the sender itself, and may be the only repeater that did, so never thin those out
++    if (isThinningGroupFloods() && n > 0 && isGroupFlood(packet) && _rng->nextInt(0, 1000) < groupRelayDropPerMille(getChannelLoad())
++      && !isRelayNeeded(packet)) {
++      onRelayLeftOut(packet);
++      return ACTION_RELEASE;
 +    }
++  #endif
 +
      uint32_t d = getRetransmitDelay(packet);
      // as this propagates outwards, give it lower and lower priority
++  #ifdef PRIVATE_FIRST
++    return ACTION_RETRANSMIT_DELAYED(isUrgentFlood(packet) ? 1 : 10 + n, d);
++  #else
      return ACTION_RETRANSMIT_DELAYED(packet->getPathHashCount(), d);   // give priority to closer sources, than ones further away
-@@ -783,6 +1044,7 @@ void Mesh::sendFlood(Packet* packet, uint32_t delay_millis, uint8_t path_hash_si
++  #endif
+   }
+   return ACTION_RELEASE;
+ }
+@@ -783,6 +1014,7 @@ void Mesh::sendFlood(Packet* packet, uint32_t delay_millis, uint8_t path_hash_si
      releasePacket(packet);   // the caller has handed the packet over, so return it to the pool
      return;
    }
@@ -1946,18 +1920,18 @@ index dc54039a..5c9645f1 100644
    if (path_hash_size == 0 || path_hash_size > 3) {
      MESH_DEBUG_PRINTLN("%s Mesh::sendFlood(): invalid path_hash_size", getLogDateTime());
      releasePacket(packet);
-@@ -796,7 +1058,9 @@ void Mesh::sendFlood(Packet* packet, uint32_t delay_millis, uint8_t path_hash_si
+@@ -796,7 +1028,9 @@ void Mesh::sendFlood(Packet* packet, uint32_t delay_millis, uint8_t path_hash_si
    _tables->markSeen(packet); // mark this packet as already sent in case it is rebroadcast back to us
  
    uint8_t pri;
 -  if (packet->getPayloadType() == PAYLOAD_TYPE_PATH) {
 +  if (packet->getPayloadVer() == PAYLOAD_VER_2) {
-+    pri = packet->getPayloadType() == mcv2::ADVERT ? 3 : 1;
++    pri = 1;
 +  } else if (packet->getPayloadType() == PAYLOAD_TYPE_PATH) {
      pri = 2;
    } else if (packet->getPayloadType() == PAYLOAD_TYPE_ADVERT) {
      pri = 3;   // de-prioritie these
-@@ -812,6 +1076,7 @@ void Mesh::sendFlood(Packet* packet, uint16_t* transport_codes, uint32_t delay_m
+@@ -812,6 +1046,7 @@ void Mesh::sendFlood(Packet* packet, uint16_t* transport_codes, uint32_t delay_m
      releasePacket(packet);   // the caller has handed the packet over, so return it to the pool
      return;
    }
@@ -1965,19 +1939,19 @@ index dc54039a..5c9645f1 100644
    if (path_hash_size == 0 || path_hash_size > 3) {
      MESH_DEBUG_PRINTLN("%s Mesh::sendFlood(): invalid path_hash_size", getLogDateTime());
      releasePacket(packet);
-@@ -827,7 +1092,9 @@ void Mesh::sendFlood(Packet* packet, uint16_t* transport_codes, uint32_t delay_m
+@@ -827,7 +1062,9 @@ void Mesh::sendFlood(Packet* packet, uint16_t* transport_codes, uint32_t delay_m
    _tables->markSeen(packet); // mark this packet as already sent in case it is rebroadcast back to us
  
    uint8_t pri;
 -  if (packet->getPayloadType() == PAYLOAD_TYPE_PATH) {
 +  if (packet->getPayloadVer() == PAYLOAD_VER_2) {
-+    pri = packet->getPayloadType() == mcv2::ADVERT ? 3 : 1;
++    pri = 1;
 +  } else if (packet->getPayloadType() == PAYLOAD_TYPE_PATH) {
      pri = 2;
    } else if (packet->getPayloadType() == PAYLOAD_TYPE_ADVERT) {
      pri = 3;   // de-prioritie these
 diff --git a/src/Mesh.h b/src/Mesh.h
-index b570a6dd..32467e45 100644
+index b570a6dd..8fe2a2bb 100644
 --- a/src/Mesh.h
 +++ b/src/Mesh.h
 @@ -1,6 +1,7 @@
@@ -2025,14 +1999,14 @@ index b570a6dd..32467e45 100644
    virtual bool allowPacketForward(const Packet* packet);
  
 +  /**
-+   * \returns  true to relay group floods last, and to relay fewer of them as the channel fills
++   * \returns  true to leave out needless relays of group floods sooner as the channel fills
 +   */
 +  virtual bool isThinningGroupFloods() const { return false; }
 +
    /**
     * \returns  number of milliseconds delay to apply to retransmitting the given packet.
     */
-@@ -72,6 +88,57 @@ protected:
+@@ -72,6 +88,52 @@ protected:
     */
    virtual uint8_t getExtraAckTransmitCount() const;
  
@@ -2077,11 +2051,6 @@ index b570a6dd..32467e45 100644
 +  virtual int getMargin(const Packet* packet) const { return (int)packet->getSNR() + 10; }
 +
 +  /**
-+   * \brief  An advert sent as version 2: public key, time, data, signature
-+   */
-+  bool onNativeAdvertRecv(Packet* packet, const uint8_t* fixed, size_t len);
-+
-+  /**
 +   * \brief  A packet of ours has not got past its first hop
 +   */
 +  virtual void onRouteBroken(const uint8_t* tag) { }
@@ -2090,16 +2059,6 @@ index b570a6dd..32467e45 100644
    /**
     * \brief  Perform search of local DB of peers/contacts.
     * \returns  Number of peers with matching hash
-@@ -196,6 +263,9 @@ public:
-   Packet* createRawData(const uint8_t* data, size_t len);
-   Packet* createTrace(uint32_t tag, uint32_t auth_code, uint8_t flags = 0);
-   Packet* createControlData(const uint8_t* data, size_t len);
-+#ifdef V2_NATIVE
-+  Packet* createNativeAdvert(const LocalIdentity& id, const uint8_t* app_data, size_t app_data_len);
-+#endif
- 
-   /**
-    * \brief  send a locally-generated Packet with flood routing
 diff --git a/src/Packet.cpp b/src/Packet.cpp
 index d1f2f5b2..49363578 100644
 --- a/src/Packet.cpp
@@ -2229,16 +2188,17 @@ index 17b7fd6b..6448be22 100644
     * \returns  one of ROUTE_ values
     */
 diff --git a/src/helpers/AdvertDataHelpers.h b/src/helpers/AdvertDataHelpers.h
-index f4e109e9..27e702ad 100644
+index f4e109e9..74a321e5 100644
 --- a/src/helpers/AdvertDataHelpers.h
 +++ b/src/helpers/AdvertDataHelpers.h
-@@ -12,16 +12,25 @@
+@@ -12,16 +12,53 @@
  //FUTURE: 5..15
  
  #define ADV_LATLON_MASK       0x10
 -#define ADV_FEAT1_MASK        0x20   // FUTURE
+-#define ADV_FEAT2_MASK        0x40   // FUTURE
 +#define ADV_FEAT1_MASK        0x20   // ADV_CAP_* bits
- #define ADV_FEAT2_MASK        0x40   // FUTURE
++#define ADV_FEAT2_MASK        0x40   // antenna, see AdvertAntenna
  #define ADV_NAME_MASK         0x80
  
 +// feature 1: what this node can do.  Sent only if ADV_CAPABILITIES is not zero.
@@ -2249,6 +2209,34 @@ index f4e109e9..27e702ad 100644
 +#ifndef ADV_CAPABILITIES
 +  #define ADV_CAPABILITIES     0
 +#endif
++
++/**
++ * \brief  Feature 2: how high the antenna is, and its gain.  With this and a terrain map, others can work out whom it can see.
++ *
++ *  Bits 0-11 are the height, 0 = not stated.  If bit 15 is not set, it is in metres above the ground, as the owner has entered it.  If it
++ *  is set, it comes from GPS: above sea level, in steps of 2 m from -500 m.  Bits 12-14 are the gain, as an index into GAINS.
++ */
++struct AdvertAntenna {
++  static const uint16_t HEIGHT_MASK = 0x0FFF, ABOVE_SEA = 0x8000;
++  static const int GAIN_SHIFT = 12, SEA_STEP = 2, SEA_MIN = -500;
++  static int gainOf(int index) { static const int8_t GAINS[] = {-1, 0, 2, 3, 5, 6, 8, 10}; return GAINS[index & 7]; }     // dBi.  -1 = not stated, 10 = or more
++
++  static uint16_t encodeGain(int dbi) {       // the highest that is not more than this
++    int i = 7;
++    while (i > 1 && gainOf(i) > dbi) i--;
++    return i << GAIN_SHIFT;
++  }
++  static uint16_t aboveGround(int metres) { return metres < 0 ? 0 : metres > HEIGHT_MASK ? HEIGHT_MASK : metres; }
++  static uint16_t aboveSea(int metres) {
++    int steps = (metres - SEA_MIN) / SEA_STEP;
++    return ABOVE_SEA | (steps < 1 ? 1 : steps > HEIGHT_MASK ? HEIGHT_MASK : steps);
++  }
++
++  static bool hasHeight(uint16_t f) { return (f & HEIGHT_MASK) != 0; }
++  static bool isAboveSea(uint16_t f) { return (f & ABOVE_SEA) != 0; }
++  static int getHeight(uint16_t f) { return isAboveSea(f) ? (f & HEIGHT_MASK) * SEA_STEP + SEA_MIN : f & HEIGHT_MASK; }
++  static int getGain(uint16_t f) { return gainOf(f >> GAIN_SHIFT); }
++};
 +
  class AdvertDataBuilder {
    uint8_t _type;
@@ -2261,7 +2249,7 @@ index f4e109e9..27e702ad 100644
  public:
    AdvertDataBuilder(uint8_t adv_type) : _type(adv_type), _name(NULL), _has_loc(false) { }
 diff --git a/src/helpers/BaseChatMesh.cpp b/src/helpers/BaseChatMesh.cpp
-index 48f1b05a..64b8d608 100644
+index 48f1b05a..37ab1964 100644
 --- a/src/helpers/BaseChatMesh.cpp
 +++ b/src/helpers/BaseChatMesh.cpp
 @@ -1,4 +1,7 @@
@@ -2307,41 +2295,18 @@ index 48f1b05a..64b8d608 100644
      app_data_len = builder.encodeTo(app_data);
    }
  
-@@ -132,6 +151,14 @@ void BaseChatMesh::onAdvertRecv(mesh::Packet* packet, const mesh::Identity& id,
+@@ -132,6 +151,10 @@ void BaseChatMesh::onAdvertRecv(mesh::Packet* packet, const mesh::Identity& id,
      return;
    }
  
 +#if defined(ENABLE_V2) && defined(V2_NATIVE)
-+  bool is_native = packet->getPayloadVer() == PAYLOAD_VER_2;
-+  uint32_t day = getRTCClock()->getCurrentTime() / 86400;
-+  if (parser.getType() == ADV_TYPE_REPEATER && day > V2_CLOCK_IS_SET / 86400) {
-+    v2_area.onAdvert(id.pub_key, parser.getFeat1(), is_native, packet->isRouteFlood() && packet->getPathHashCount() > 0, day);
-+  }
++  if (parser.getType() == ADV_TYPE_REPEATER) v2_repeaters.onAdvert(id.pub_key, parser.getFeat1());
 +#endif
 +
    ContactInfo* from = NULL;
    for (int i = 0; i < num_contacts; i++) {
      if (contacts[i].isEmptySlot()) continue;
-@@ -154,6 +181,18 @@ void BaseChatMesh::onAdvertRecv(mesh::Packet* packet, const mesh::Identity& id,
-     plen = packet->writeTo(temp_buf);
-     packet->header = save;
-   }
-+#if defined(ENABLE_V2) && defined(V2_NATIVE)
-+  if (is_native) {      // keep it as version 1, which everybody can read.  Both sign the same content
-+    const uint8_t* fixed = &packet->payload[1];
-+    int signed_len = PUB_KEY_SIZE + 4 + app_data_len;
-+    plen = 0;
-+    temp_buf[plen++] = PAYLOAD_TYPE_ADVERT << PH_TYPE_SHIFT | ROUTE_TYPE_FLOOD;
-+    temp_buf[plen++] = 0;    // no path
-+    memcpy(&temp_buf[plen], fixed, PUB_KEY_SIZE + 4); plen += PUB_KEY_SIZE + 4;
-+    memcpy(&temp_buf[plen], &fixed[signed_len], SIGNATURE_SIZE); plen += SIGNATURE_SIZE;
-+    memcpy(&temp_buf[plen], app_data, app_data_len); plen += app_data_len;
-+  }
-+#endif
- 
-   if (from && from->type == ADV_TYPE_NONE) {   // already in contacts, but from a temporary ANON_REQ ?
-     memset(from, 0, sizeof(*from));  // clear the anon/temp slot
-@@ -203,6 +242,9 @@ void BaseChatMesh::onAdvertRecv(mesh::Packet* packet, const mesh::Identity& id,
+@@ -203,6 +226,9 @@ void BaseChatMesh::onAdvertRecv(mesh::Packet* packet, const mesh::Identity& id,
    }
    from->last_advert_timestamp = timestamp;
    from->lastmod = getRTCClock()->getCurrentTime();
@@ -2351,7 +2316,7 @@ index 48f1b05a..64b8d608 100644
  
    onDiscoveredContact(*from, is_new, packet->path_len, packet->path);       // let UI know
  }
-@@ -251,6 +293,20 @@ void BaseChatMesh::onPeerDataRecv(mesh::Packet* packet, uint8_t type, int sender
+@@ -251,6 +277,20 @@ void BaseChatMesh::onPeerDataRecv(mesh::Packet* packet, uint8_t type, int sender
      size_t text_ofs = (flags == TXT_TYPE_SIGNED_PLAIN) ? 9 : 5;   // signed text starts after 4-byte sender prefix
      if (len < text_ofs || !mesh::isValidUtf8TextAndPadding(&data[text_ofs], len - text_ofs)) {
        MESH_DEBUG_PRINTLN("onPeerDataRecv: invalid text payload!");
@@ -2372,7 +2337,7 @@ index 48f1b05a..64b8d608 100644
      } else if (flags == TXT_TYPE_PLAIN) {
        from.lastmod = getRTCClock()->getCurrentTime(); // update last heard time
        onMessageRecv(from, packet, sender_timestamp, (const char *) &data[5]);  // let UI know
-@@ -416,6 +472,9 @@ int BaseChatMesh::searchChannelsByHash(const uint8_t* hash, mesh::GroupChannel d
+@@ -416,6 +456,9 @@ int BaseChatMesh::searchChannelsByHash(const uint8_t* hash, mesh::GroupChannel d
      // foreign message is delivered as if it belonged to that channel. Any node
      // with a free channel slot would otherwise act as a null-key sink.
      if (channels[i].name[0] == 0) continue;
@@ -2382,7 +2347,7 @@ index 48f1b05a..64b8d608 100644
      if (channels[i].channel.hash[0] == hash[0]) {
        dest[n++] = channels[i].channel;
      }
-@@ -487,16 +546,65 @@ mesh::Packet* BaseChatMesh::composeMsgPacket(const ContactInfo& recipient, uint3
+@@ -487,16 +530,65 @@ mesh::Packet* BaseChatMesh::composeMsgPacket(const ContactInfo& recipient, uint3
    return createDatagram(PAYLOAD_TYPE_TXT_MSG, recipient.id, recipient.getSharedSecret(self_id), temp, len);
  }
  
@@ -2449,7 +2414,7 @@ index 48f1b05a..64b8d608 100644
      rc = MSG_SEND_SENT_FLOOD;
    } else {
      sendDirect(pkt, recipient.out_path, recipient.out_path_len);
-@@ -538,6 +646,11 @@ bool BaseChatMesh::sendGroupMessage(uint32_t timestamp, mesh::GroupChannel& chan
+@@ -538,6 +630,11 @@ bool BaseChatMesh::sendGroupMessage(uint32_t timestamp, mesh::GroupChannel& chan
      return false;
    }
  
@@ -2461,7 +2426,7 @@ index 48f1b05a..64b8d608 100644
    uint8_t temp[5+MAX_TEXT_LEN+32];
    memcpy(temp, &timestamp, 4);   // mostly an extra blob to help make packet_hash unique
    temp[4] = 0;  // TXT_TYPE_PLAIN
-@@ -568,6 +681,14 @@ bool BaseChatMesh::sendGroupData(mesh::GroupChannel& channel, uint8_t* path, uin
+@@ -568,6 +665,14 @@ bool BaseChatMesh::sendGroupData(mesh::GroupChannel& channel, uint8_t* path, uin
      return false;
    }
  
@@ -2476,7 +2441,7 @@ index 48f1b05a..64b8d608 100644
    uint8_t temp[3 + MAX_GROUP_DATA_LENGTH];
    temp[0] = (uint8_t)(data_type & 0xFF);
    temp[1] = (uint8_t)(data_type >> 8);
-@@ -1020,6 +1141,10 @@ void BaseChatMesh::loop() {
+@@ -1020,6 +1125,10 @@ void BaseChatMesh::loop() {
      txt_send_timeout = 0;
    }
  
@@ -2488,20 +2453,19 @@ index 48f1b05a..64b8d608 100644
      onRecvPacket(_pendingLoopback);  // loop-back, as if received over radio
      releasePacket(_pendingLoopback);   // undo the obtainNewPacket()
 diff --git a/src/helpers/BaseChatMesh.h b/src/helpers/BaseChatMesh.h
-index b6aa79a8..62030cef 100644
+index b6aa79a8..b7875e26 100644
 --- a/src/helpers/BaseChatMesh.h
 +++ b/src/helpers/BaseChatMesh.h
-@@ -8,6 +8,9 @@
+@@ -8,6 +8,8 @@
  #define MAX_TEXT_LEN    (10*CIPHER_BLOCK_SIZE)  // must be LESS than (MAX_PACKET_PAYLOAD - 4 - CIPHER_MAC_SIZE - 1)
  
  #include "ContactInfo.h"
 +#ifdef V2_NATIVE
-+  #include <helpers/v2/V2Area.h>
 +#endif
  
  #define MAX_SEARCH_RESULTS   24
  
-@@ -74,6 +77,99 @@ class BaseChatMesh : public mesh::Mesh {
+@@ -74,6 +76,102 @@ class BaseChatMesh : public mesh::Mesh {
    uint8_t temp_buf[MAX_TRANS_UNIT];
    ConnectionInfo connections[MAX_CONNECTIONS];
  
@@ -2521,6 +2485,7 @@ index b6aa79a8..62030cef 100644
 +    uint8_t epoch;            // of the keys that it was sealed with
 +    uint8_t receipt_tag[4];   // what the receipt must have
 +    uint8_t tag[4];           // start of the packet's tag, by which repeaters report a broken route
++    uint8_t native_flood;     // 0 = it was none, 1 = waiting for an answer, 2 = taken for lost
 +    uint32_t counter;
 +    uint32_t ack;             // what the app was told to expect.  0 = free, or confirmed
 +  } v2_pending[8] = {};
@@ -2558,7 +2523,9 @@ index b6aa79a8..62030cef 100644
 +  mesh::Packet* createV2Packet(ContactInfo& to, mcv2::Kind kind, bool as_native, bool first_try, uint32_t counter, uint8_t* plain, size_t len, uint8_t& epoch);
 +  void sendV2Direct(mesh::Packet* pkt, const uint8_t* path, uint8_t path_len, uint32_t delay_millis);
 +  int  sendV2Message(ContactInfo& to, uint32_t timestamp, uint8_t attempt, const char* text, uint32_t& expected_ack, uint32_t& est_timeout);
-+  bool sendV2Attempt(ContactInfo& to, uint32_t timestamp, bool first_try, bool flood, bool new_route, const char* text, int text_len, uint32_t& ack, uint32_t& airtime, bool& native);
++  bool shouldFloodNative(ContactInfo& to);
++  void judgeNativeFlood(ContactInfo& to, V2Pending& w, bool arrived);
++  bool sendV2Attempt(ContactInfo& to, uint32_t timestamp, bool first_try, uint8_t flood, bool new_route, const char* text, int text_len, uint32_t& ack, uint32_t& airtime, bool& native);
 +  void sendV2Receipt(const ContactInfo& to, const uint8_t* receipt, bool as_native, const uint8_t* path, uint8_t path_len);
 +  V2Path reverseV2Path(const uint8_t* ids, uint8_t len);
 +  void sendV2Route(ContactInfo& to, V2Path route, V2Path backup, V2Path back, uint32_t confirms, bool as_native, uint32_t delay_millis);
@@ -2601,11 +2568,11 @@ index b6aa79a8..62030cef 100644
    mesh::Packet* composeMsgPacket(const ContactInfo& recipient, uint32_t timestamp, uint8_t attempt, const char *text, uint32_t& expected_ack);
    void sendAckTo(const ContactInfo& dest, const uint8_t* ack_hash, uint8_t ack_len=4);
  
-@@ -129,6 +225,80 @@ protected:
+@@ -129,6 +227,92 @@ protected:
    virtual void sendFloodScoped(const ContactInfo& recipient, mesh::Packet* pkt, uint32_t delay_millis=0);
    virtual void sendFloodScoped(const mesh::GroupChannel& channel, mesh::Packet* pkt, uint32_t delay_millis=0);
  
-+#ifdef ADAPTIVE_RETRY
++#if defined(ADAPTIVE_RETRY) || defined(ENABLE_V2)
 +  /**
 +   * \returns  true if most repeaters around us repeat what gets lost on the way.  Only then does it help to wait longer before trying
 +   *           again, and to look for another route early.
@@ -2669,9 +2636,21 @@ index b6aa79a8..62030cef 100644
 +  void onV2FloodCopy(const mesh::Packet* packet, const uint8_t* tag, uint8_t cost) override;
 +
 +#ifdef V2_NATIVE
-+  mcv2::AreaWatch v2_area;
++  mcv2::RepeaterTable v2_repeaters;
 +  virtual bool isV2NativeAllowed() const { return true; }
-+  virtual void saveV2Area() { }       // once a day
++  virtual void saveV2Repeaters() { }       // once a day
++
++  /**
++   * \brief  How to send the first flood of a message to a contact that knows version 2.  A native flood brings back a better route, and a
++   *         second one, but older repeaters do not pass it on.  Any further flood is carried inside version 1.
++   */
++  enum V2Floods : uint8_t { V2_FLOODS_AUTO, V2_FLOODS_CARRIED, V2_FLOODS_NATIVE };
++  virtual V2Floods getV2Floods() const { return V2_FLOODS_AUTO; }
++
++  /**
++   * \returns  false if this node hears repeaters, but none that passes on version 2
++   */
++  virtual bool canV2FloodLeave() const { return true; }
 +  mesh::DispatcherAction onRecvPacket(mesh::Packet* pkt) override;
 +  void onRouteBroken(const uint8_t* tag) override;
 +#else
@@ -2684,10 +2663,10 @@ index b6aa79a8..62030cef 100644
    virtual bool putBlobByKey(const uint8_t key[], int key_len, const uint8_t src_buf[], int len) { return false; }
 diff --git a/src/helpers/BaseChatMeshV2.cpp b/src/helpers/BaseChatMeshV2.cpp
 new file mode 100644
-index 00000000..e8d6ae18
+index 00000000..39e1c9d6
 --- /dev/null
 +++ b/src/helpers/BaseChatMeshV2.cpp
-@@ -0,0 +1,829 @@
+@@ -0,0 +1,869 @@
 +#ifdef ENABLE_V2
 +
 +// Private and group messages in version 2.
@@ -2917,11 +2896,28 @@ index 00000000..e8d6ae18
 +
 +bool BaseChatMesh::canGoNative(const ContactInfo& to, const uint8_t* path, uint8_t path_len) const {
 +#ifdef V2_NATIVE
-+  if (!isV2NativeAllowed() || (to.v2.caps & ADV_CAP_VERSION_MASK) < 2) return false;
-+  return path_len == OUT_PATH_UNKNOWN ? v2_area.state() == mcv2::Area::ON : v2_area.isRouteReady(path, path_len);
++  return isV2NativeAllowed() && (to.v2.caps & ADV_CAP_VERSION_MASK) >= 2 && path_len != OUT_PATH_UNKNOWN && v2_repeaters.isRouteReady(path, path_len);
 +#else
 +  return false;
 +#endif
++}
++
++// See mcv2::FloodChoice.  It begins only when the contact has written to us, and with that told whether there are new repeaters around it.
++bool BaseChatMesh::shouldFloodNative(ContactInfo& to) {
++#ifdef V2_NATIVE
++  if (!isV2NativeAllowed() || (to.v2.caps & ADV_CAP_VERSION_MASK) < 2 || getV2Floods() == V2_FLOODS_CARRIED) return false;
++  if (getV2Floods() == V2_FLOODS_NATIVE) return true;
++  return to.v2.isUsed() && canV2FloodLeave() && to.v2.floods.next((to.v2.flags & V2_FLAG_NEW_AROUND) && isEveryHopRetried());
++#else
++  return false;
++#endif
++}
++
++void BaseChatMesh::judgeNativeFlood(ContactInfo& to, V2Pending& w, bool arrived) {
++  if (w.native_flood == 0 || (w.native_flood == 2 && !arrived)) return;
++  if (arrived) v2_stats.native_floods_ok++;
++  to.v2.floods.judge(!arrived ? 1 : w.native_flood == 2 ? -2 : -1);        // -2: we had given up on it too early
++  w.native_flood = arrived ? 0 : 2;
 +}
 +
 +void BaseChatMesh::sendV2Direct(mesh::Packet* pkt, const uint8_t* path, uint8_t path_len, uint32_t delay_millis) {
@@ -2950,7 +2946,9 @@ index 00000000..e8d6ae18
 +  expected_ack = 0;
 +  uint32_t airtime = 0;
 +  bool native = false;
-+  if (!sendV2Attempt(to, timestamp, attempt == 0, flood, false, text, text_len, expected_ack, airtime, native)) return MSG_SEND_FAILED;
++  // Of the floods of one message, only the first may be native
++  uint8_t n = !flood ? 0 : attempt == 0 || isEveryHopRetried() ? floods : 2;
++  if (!sendV2Attempt(to, timestamp, attempt == 0, n, false, text, text_len, expected_ack, airtime, native)) return MSG_SEND_FAILED;
 +
 +  // Kept for one more try, in case a repeater reports that the route is broken
 +  V2LastMessage& m = v2_last;
@@ -2971,17 +2969,20 @@ index 00000000..e8d6ae18
 +  return flood ? MSG_SEND_SENT_FLOOD : MSG_SEND_SENT_DIRECT;
 +}
 +
-+// 'ack' is what the app was told to expect, or 0 if this makes it.  With 'new_route', the contact should answer by the way this comes.
-+bool BaseChatMesh::sendV2Attempt(ContactInfo& to, uint32_t timestamp, bool first_try, bool flood, bool new_route, const char* text, int text_len, uint32_t& ack, uint32_t& airtime, bool& native) {
++// 'flood': 0 = by the known route, 1 = the first flood of this message, 2 = a further one.  'ack' is what the app was told to expect, or 0
++// if this makes it.  With 'new_route', the contact should answer by the way this comes.
++bool BaseChatMesh::sendV2Attempt(ContactInfo& to, uint32_t timestamp, bool first_try, uint8_t flood, bool new_route, const char* text, int text_len, uint32_t& ack, uint32_t& airtime, bool& native) {
 +  uint32_t counter;
 +  if (!nextV2Counter(to, counter)) return false;
 +
 +  uint8_t plain[mcv2::OFFER_SIZE + 5 + MAX_TEXT_LEN];
 +  uint8_t* p = &plain[mcv2::OFFER_SIZE];
-+  p[0] = mcv2::TIMED_TEXT;
++  p[0] = mcv2::TIMED_TEXT | (isEveryHopRetried() ? mcv2::NEW_AROUND : 0);
 +  memcpy(&p[1], &timestamp, 4);
 +  memcpy(&p[5], text, text_len);
-+  native = (first_try || new_route) && canGoNative(to, to.out_path, flood ? OUT_PATH_UNKNOWN : to.out_path_len);
++  // This contact has not answered to the last native flood, or we would not be here
++  for (V2Pending& w : v2_pending) if (w.ack && memcmp(w.contact, to.id.pub_key, sizeof(w.contact)) == 0) judgeNativeFlood(to, w, false);
++  native = flood ? flood == 1 && shouldFloodNative(to) : (first_try || new_route) && canGoNative(to, to.out_path, to.out_path_len);
 +  uint8_t epoch;
 +  mesh::Packet* pkt = createV2Packet(to, mcv2::MESSAGE, native, first_try, counter, plain, 5 + text_len, epoch);
 +  if (pkt == NULL) return false;
@@ -2993,6 +2994,8 @@ index 00000000..e8d6ae18
 +  makeV2Receipt(secret, self_id.pub_key, to.id.pub_key, counter, receipt);
 +
 +  V2Pending& w = v2_pending[v2_next_pending];
++  ContactInfo* old = w.ack && w.native_flood ? lookupContactByPubKey(w.contact, sizeof(w.contact)) : NULL;
++  if (old) judgeNativeFlood(*old, w, false);
 +  v2_next_pending = (v2_next_pending + 1) % 8;
 +  memcpy(w.contact, to.id.pub_key, sizeof(w.contact));
 +  w.counter = counter;
@@ -3001,12 +3004,14 @@ index 00000000..e8d6ae18
 +  if (ack == 0) ack = 1;    // 0 means "none" to the app
 +  w.ack = ack;
 +  w.epoch = epoch;
++  w.native_flood = native && flood;
 +  mcv2::Kind kind;
 +  size_t len;
 +  const uint8_t* fixed = mesh::viewV2(pkt, kind, len);
 +  memcpy(w.tag, &fixed[len - mcv2::TAG_AT_END], 4);
 +  v2_stats.sent++;
 +  if (native) v2_stats.sent_native++;
++  if (w.native_flood) v2_stats.native_floods++;
 +  if (native && new_route) pkt->payload[0] = mcv2::ROUTE_CHANGED;
 +
 +  airtime = _radio->getEstAirtimeFor(pkt->getRawLength());
@@ -3036,10 +3041,10 @@ index 00000000..e8d6ae18
 +    onContactPathUpdated(*to);
 +
 +    if (m.ack != w.ack || memcmp(m.contact, w.contact, sizeof(m.contact)) != 0 || (flood && m.floods >= 2)) return;
-+    if (flood) m.floods++;
++    uint8_t n = flood ? ++m.floods : 0;
 +    uint32_t ack = m.ack, airtime;
 +    bool native;
-+    sendV2Attempt(*to, m.timestamp, false, flood, !flood, m.text, m.len, ack, airtime, native);
++    sendV2Attempt(*to, m.timestamp, false, n, !flood, m.text, m.len, ack, airtime, native);
 +    return;
 +  }
 +}
@@ -3065,7 +3070,7 @@ index 00000000..e8d6ae18
 +  uint8_t plain[mcv2::OFFER_SIZE + 1 + 1 + MAX_PATH_SIZE + 1 + V2_MAX_BACKUP + 4];
 +  uint8_t* p = &plain[mcv2::OFFER_SIZE];
 +  int len = 0;
-+  p[len++] = mcv2::ROUTES;
++  p[len++] = mcv2::ROUTES | (isEveryHopRetried() ? mcv2::NEW_AROUND : 0);
 +  p[len++] = route.len;                                       // as in the packet header: size and number of the IDs
 +  if (route.len != OUT_PATH_UNKNOWN) len += mesh::Packet::writePath(&p[len], route.ids, route.len);
 +  bool has_backup = backup.len != OUT_PATH_UNKNOWN && (backup.len & 63) * ((backup.len >> 6) + 1) <= V2_MAX_BACKUP;
@@ -3091,6 +3096,7 @@ index 00000000..e8d6ae18
 +  uint8_t ack[4];
 +  memcpy(ack, &w.ack, 4);
 +  uint32_t confirmed = w.ack;
++  judgeNativeFlood(from, w, true);
 +  for (V2Pending& each : v2_pending) if (each.ack == confirmed) each.ack = 0;     // all attempts at this message
 +  if (v2_last.ack == confirmed) v2_last.ack = 0;
 +  v2_stats.confirmed++;
@@ -3165,7 +3171,7 @@ index 00000000..e8d6ae18
 +}
 +
 +bool BaseChatMesh::onV2Recv(mesh::Packet* packet, mcv2::Kind kind, const uint8_t* fixed, size_t len) {
-+  if (!isV2Enabled()) return false;
++  if (!isV2Enabled() || kind == mcv2::ADVERT || kind > mcv2::LOCAL) return false;
 +  if ((kind == mcv2::BROKEN || kind == mcv2::LOCAL) && packet->getPayloadVer() != PAYLOAD_VER_2) return false;      // never inside version 1
 +  if (kind == mcv2::RECEIPT) return len == mcv2::RECEIPT_SIZE && onV2Receipt(packet, fixed);
 +  if (kind == mcv2::GROUP) {
@@ -3250,7 +3256,7 @@ index 00000000..e8d6ae18
 +  if (k && which == mcv2::Renewal::OTHER && k->renewal.has(mcv2::Renewal::COMPUTED)) useNextV2Keys(from, *k);
 +  if (k) k->renewal.onMessage();
 +
-+  if (text[0] == mcv2::RENEWAL && len > mcv2::OFFER_SIZE) {
++  if ((text[0] & 0x0F) == mcv2::RENEWAL && len > mcv2::OFFER_SIZE) {
 +    if (started_over) k->renewal.clear();
 +    if (!k || k->isFree()) k = addV2Keyring(from);
 +    for (int i = 0; k && i < 2; i++) {
@@ -3281,7 +3287,11 @@ index 00000000..e8d6ae18
 +  }
 +
 +  bool is_native = packet->getPayloadVer() == PAYLOAD_VER_2;
-+  uint8_t content = text[0];
++  uint8_t content = text[0] & 0x0F;
++  from.v2.flags = (from.v2.flags & ~V2_FLAG_NEW_AROUND) | (text[0] & mcv2::NEW_AROUND ? V2_FLAG_NEW_AROUND : 0);
++#ifdef V2_NATIVE
++  if (is_native && packet->isRouteFlood()) v2_repeaters.onNativeRoute(packet->path, packet->path_len, getRTCClock()->getCurrentTime() / 86400);
++#endif
 +  if (kind == mcv2::MESSAGE && (content == mcv2::TEXT || content == mcv2::TIMED_TEXT)) {
 +    int start = content == mcv2::TIMED_TEXT ? 5 : 1;
 +    if (len < start || !mesh::isValidUtf8TextAndPadding(&text[start], len - start)) {
@@ -3348,7 +3358,16 @@ index 00000000..e8d6ae18
 +    if (backup_len & 63) keepV2Backup(from, backup, backup_len);
 +    if (confirms != V2_CONFIRMS_NOTHING) {
 +      for (V2Pending& w : v2_pending) {
-+        if (w.ack && w.counter == confirms && memcmp(w.contact, from.id.pub_key, sizeof(w.contact)) == 0) { confirmV2(from, w); break; }
++        if (w.ack == 0 || w.counter != confirms || memcmp(w.contact, from.id.pub_key, sizeof(w.contact)) != 0) continue;
++      #ifdef V2_NATIVE
++        if (w.native_flood && path_len != OUT_PATH_UNKNOWN) {
++          uint16_t day = getRTCClock()->getCurrentTime() / 86400;
++          v2_repeaters.onNativeRoute(from.out_path, from.out_path_len, day);
++          if (backup_len & 63) v2_repeaters.onNativeRoute(backup, backup_len, day);
++        }
++      #endif
++        confirmV2(from, w);
++        break;
 +      }
 +    }
 +    if (packet->isRouteFlood()) {     // tell it the way to us in return
@@ -3504,21 +3523,21 @@ index 00000000..e8d6ae18
 +    if (k.renewal.has(mcv2::Renewal::UNSAVED)) onV2StateChanged();
 +  }
 +#ifdef V2_NATIVE
-+  if (now > V2_CLOCK_IS_SET && v2_area.poll(now / 86400)) saveV2Area();
++  if (now > V2_CLOCK_IS_SET && v2_repeaters.poll(now / 86400)) saveV2Repeaters();
 +#endif
 +}
 +
 +#ifdef V2_NATIVE
 +mesh::DispatcherAction BaseChatMesh::onRecvPacket(mesh::Packet* pkt) {
 +  uint32_t now = getRTCClock()->getCurrentTime();
-+  if (pkt->isRouteFlood() && now > V2_CLOCK_IS_SET) v2_area.onFlood(pkt->path, pkt->getPathHashSize(), pkt->getPathHashCount(), now / 86400, self_id.pub_key);
++  if (pkt->isRouteFlood() && now > V2_CLOCK_IS_SET) v2_repeaters.onFlood(pkt->path, pkt->getPathHashSize(), pkt->getPathHashCount(), now / 86400, self_id.pub_key);
 +  return Mesh::onRecvPacket(pkt);
 +}
 +#endif
 +
 +#endif
 diff --git a/src/helpers/CommonCLI.cpp b/src/helpers/CommonCLI.cpp
-index a40db5ed..199598b9 100644
+index a40db5ed..07fee4a3 100644
 --- a/src/helpers/CommonCLI.cpp
 +++ b/src/helpers/CommonCLI.cpp
 @@ -44,6 +44,18 @@ void CommonCLI::loadPrefs(FILESYSTEM* fs) {
@@ -3540,12 +3559,27 @@ index a40db5ed..199598b9 100644
  }
  
  void CommonCLI::loadPrefsInt(FILESYSTEM* fs, const char* filename) {  // Legacy prefs loader
-@@ -169,16 +181,21 @@ void CommonCLI::savePrefs() {
+@@ -169,16 +181,36 @@ void CommonCLI::savePrefs() {
    _prefs->clearDirty();
  }
  
-+static uint8_t encodeAdvert(AdvertDataBuilder& builder, const NodePrefs* prefs, uint8_t* app_data) {
++// 'altitude' is that of the GPS, or 0
++static uint8_t encodeAdvert(AdvertDataBuilder& builder, const NodePrefs* prefs, uint8_t* app_data, double altitude = 0) {
 +  if (prefs->v2_native_off) builder.setFeat1(ADV_CAPABILITIES & ~ADV_CAP_V2_NATIVE_OK);
++#ifdef ADVERT_ANTENNA
++  uint16_t antenna = prefs->antenna_gain < 0 ? 0 : AdvertAntenna::encodeGain(prefs->antenna_gain);
++  if (prefs->antenna_height) {
++    antenna |= AdvertAntenna::aboveGround(prefs->antenna_height);
++  } else if (altitude != 0) {
++    antenna |= AdvertAntenna::aboveSea((int)altitude);
++  }
++  builder.setFeat2(antenna);
++  uint8_t len = builder.encodeTo(app_data);
++  if (prefs->antenna_height || prefs->antenna_gain >= 0) return len;
++  AdvertDataParser parser(app_data, len);
++  if (strcmp(parser.getName(), prefs->node_name) == 0) return len;
++  builder.setFeat2(0);      // nobody has asked for the altitude, so it must not shorten the name
++#endif
 +  return builder.encodeTo(app_data);
 +}
 +
@@ -3557,7 +3591,7 @@ index a40db5ed..199598b9 100644
    } else if (_prefs->advert_loc_policy == ADVERT_LOC_SHARE) {
      AdvertDataBuilder builder(node_type, _prefs->node_name, _sensors->node_lat, _sensors->node_lon);
 -    return builder.encodeTo(app_data);
-+    return encodeAdvert(builder, _prefs, app_data);
++    return encodeAdvert(builder, _prefs, app_data, _sensors->node_altitude);
    } else {
      AdvertDataBuilder builder(node_type, _prefs->node_name, _prefs->node_lat, _prefs->node_lon);
 -    return builder.encodeTo(app_data);
@@ -3565,8 +3599,48 @@ index a40db5ed..199598b9 100644
    }
  }
  
+@@ -554,6 +586,22 @@ void CommonCLI::handleSetCmd(uint32_t sender_timestamp, char* command, char* rep
+     _prefs->getGpsPrefs()->applyGuardReference(*_sensors);
+     savePrefs();
+     strcpy(reply, "OK");
++#ifdef ADVERT_ANTENNA
++  } else if (memcmp(config, "antenna.height ", 15) == 0) {
++    int m = atoi(&config[15]);
++    if (m < 0 || m > AdvertAntenna::HEIGHT_MASK) {
++      strcpy(reply, "Error, metres above the ground, 0 = not stated");
++    } else {
++      _prefs->antenna_height = m;
++      savePrefs();
++      strcpy(reply, "OK");
++    }
++  } else if (memcmp(config, "antenna.gain ", 13) == 0) {
++    int gain = atoi(&config[13]);
++    _prefs->antenna_gain = memcmp(&config[13], "off", 3) == 0 || gain < 0 ? -1 : gain > 30 ? 30 : gain;
++    savePrefs();
++    strcpy(reply, "OK");
++#endif
+   } else if (memcmp(config, "flood.max.unscoped ", 19) == 0) {
+     uint8_t m = atoi(&config[19]);
+     if (m <= 64) {
+@@ -747,6 +795,16 @@ void CommonCLI::handleGetCmd(uint32_t sender_timestamp, char* command, char* rep
+     sprintf(reply, "> %s", StrHelper::ftoa(_prefs->node_lat));
+   } else if (memcmp(config, "lon", 3) == 0) {
+     sprintf(reply, "> %s", StrHelper::ftoa(_prefs->node_lon));
++#ifdef ADVERT_ANTENNA
++  } else if (memcmp(config, "antenna", 7) == 0) {
++    uint8_t data[MAX_ADVERT_DATA_SIZE];
++    AdvertDataParser parser(data, buildAdvertData(ADV_TYPE_REPEATER, data));
++    uint16_t f = parser.getFeat2();
++    int len = AdvertAntenna::hasHeight(f) ? sprintf(reply, "> %d m above %s", AdvertAntenna::getHeight(f), AdvertAntenna::isAboveSea(f) ? "sea level (GPS)" : "the ground")
++      : sprintf(reply, "> height not stated");
++    int gain = AdvertAntenna::getGain(f);
++    if (gain < 0) strcpy(&reply[len], ", gain not stated"); else sprintf(&reply[len], ", %d dBi%s", gain, gain == 10 ? " or more" : "");
++#endif
+   } else if (memcmp(config, "flood.max.advert", 16) == 0) {
+     sprintf(reply, "> %d", (uint32_t)_prefs->flood_max_advert);
+   } else if (memcmp(config, "flood.max.unscoped", 18) == 0) {
 diff --git a/src/helpers/CommonCLI.h b/src/helpers/CommonCLI.h
-index 17a49081..17095e21 100644
+index 17a49081..98f871cf 100644
 --- a/src/helpers/CommonCLI.h
 +++ b/src/helpers/CommonCLI.h
 @@ -18,6 +18,10 @@
@@ -3580,7 +3654,16 @@ index 17a49081..17095e21 100644
  #define LOOP_DETECT_OFF       0
  #define LOOP_DETECT_MINIMAL   1
  #define LOOP_DETECT_MODERATE  2
-@@ -76,6 +80,11 @@ public:
+@@ -68,6 +72,8 @@ public:
+   int32_t gps_first_fix = -1; // first-fix timeout in seconds, 0 = no limit, -1 = build default
+   uint8_t gps_guard = 1;    // GPS_GUARD on/off
+   uint8_t advert_loc_policy = 0;
++  uint16_t antenna_height = 0;    // metres above the ground, 0 = not stated
++  int8_t antenna_gain = -1;       // dBi, -1 = not stated
+   uint32_t discovery_mod_timestamp = 0;
+   float adc_multiplier = 0;
+   char owner_info[120];
+@@ -76,6 +82,11 @@ public:
    uint8_t radio_fem_txgain = 0; // LoRa FEM TX gain setting
    uint8_t path_hash_mode = 0;   // which path mode to use when sending
    uint8_t loop_detect = 0;
@@ -3592,7 +3675,7 @@ index 17a49081..17095e21 100644
    uint8_t max_resend_attempts; // 0 = disabled, 1-3, default 2 (repeated sending)
    uint8_t cad_enabled = 0;      // hardware Channel Activity Detection before TX (boolean)
    uint8_t extra_sf[4];
-@@ -225,6 +234,10 @@ private:
+@@ -225,6 +236,10 @@ private:
        def("f_max_uns", _parent->flood_max_unscoped);
        def("f_max_adv", _parent->flood_max_advert);
        def("loop", _parent->loop_detect);
@@ -3603,7 +3686,16 @@ index 17a49081..17095e21 100644
      }
    public:
      RepeatPrefs(NodePrefs* parent) : _parent(parent) { }
-@@ -262,6 +275,7 @@ protected:
+@@ -255,6 +270,8 @@ protected:
+     def("f_adv_int", flood_advert_interval);
+     def("lat", node_lat);
+     def("lon", node_lon);
++    def("ant_height", antenna_height);
++    def("ant_gain", antenna_gain);
+     def("max_resend", max_resend_attempts);  // repeated sending (feature)
+     def("radio", radio);
+     def("bridge", bridge);
+@@ -262,6 +279,7 @@ protected:
      def("repeat", repeat);
      def("room", room);
      def("power", power);
@@ -3611,7 +3703,7 @@ index 17a49081..17095e21 100644
      def("custom", custom);
    }
  
-@@ -354,6 +368,7 @@ class CommonCLI {
+@@ -354,6 +372,7 @@ class CommonCLI {
    mesh::RTCClock* getRTCClock() { return _rtc; }
    void savePrefs();
    void loadPrefsInt(FILESYSTEM* _fs, const char* filename);
@@ -3620,16 +3712,17 @@ index 17a49081..17095e21 100644
    void handleRegionCmd(char* command, char* reply);
    void handleGetCmd(uint32_t sender_timestamp, char* command, char* reply);
 diff --git a/src/helpers/CompanionNodePrefs.h b/src/helpers/CompanionNodePrefs.h
-index 9e9ca043..983d12e7 100644
+index 9e9ca043..ecf20b82 100644
 --- a/src/helpers/CompanionNodePrefs.h
 +++ b/src/helpers/CompanionNodePrefs.h
-@@ -55,6 +55,14 @@ public:
+@@ -55,6 +55,15 @@ public:
    uint8_t default_scope_key[16];
    float tz_offset = 0;
    float adc_multiplier = 0;   // battery ADC multiplier, 0 = board default
 +#ifdef ENABLE_V2
 +  uint8_t v2_disabled = 0;    // send and read private messages in version 1 only
 +  uint8_t v2_native_off = 0;  // always carry version 2 inside version 1
++  uint8_t v2_floods = 0;      // first flood of a message: 0 = whatever works, 1 = carried inside version 1, 2 = as version 2
 +#endif
 +#ifdef TELL_HOME_REPEATER
 +  uint8_t home_repeater_off = 0;     // do not tell the best repeater that we depend on it
@@ -3638,13 +3731,14 @@ index 9e9ca043..983d12e7 100644
    uint8_t max_resend_attempts; // 0 = disabled, 1-3, default 2 (repeated sending)
  #ifdef ENABLE_WIFI_INTERFACE
    #ifndef WIFI_SSID
-@@ -236,6 +244,14 @@ private:
+@@ -236,6 +245,15 @@ private:
        def("tel_env", _parent->telemetry_mode_env);
        def("tz_offset", _parent->tz_offset);
        def("adc_mult", _parent->adc_multiplier);
 +#ifdef ENABLE_V2
 +      def("v2_off", _parent->v2_disabled);
 +      def("v2_nat_off", _parent->v2_native_off);
++      def("v2_floods", _parent->v2_floods);
 +#endif
 +#ifdef TELL_HOME_REPEATER
 +      def("home_off", _parent->home_repeater_off);
@@ -3679,10 +3773,10 @@ index a401117e..0c96d6af 100644
      if (!shared_secret_valid) {
 diff --git a/src/helpers/Dependents.cpp b/src/helpers/Dependents.cpp
 new file mode 100644
-index 00000000..0880a6e3
+index 00000000..4731ba27
 --- /dev/null
 +++ b/src/helpers/Dependents.cpp
-@@ -0,0 +1,171 @@
+@@ -0,0 +1,172 @@
 +#include <helpers/Dependents.h>
 +#include <helpers/AdvertDataHelpers.h>
 +#include <helpers/NeighbourMaps.h>
@@ -3845,21 +3939,22 @@ index 00000000..0880a6e3
 +  return n;
 +}
 +
++int RepeaterCensus::countNew(uint32_t now) const {
++  int n = 0;
++  for (const Heard& h : _heard) n += isValid(h, now) && h.map_at && now + 1 - h.map_at < NeighbourMaps::GONE_SECS;
++  return n;
++}
++
 +bool RepeaterCensus::areMostRepeatersNew(uint32_t now) const {
-+  int n = 0, with_map = 0;
-+  for (const Heard& h : _heard) {
-+    if (!isValid(h, now)) continue;
-+    n++;
-+    with_map += h.map_at && now + 1 - h.map_at < NeighbourMaps::GONE_SECS;
-+  }
-+  return n > 0 && 2*with_map >= n;
++  int n = count(now);
++  return n > 0 && 2*countNew(now) >= n;
 +}
 diff --git a/src/helpers/Dependents.h b/src/helpers/Dependents.h
 new file mode 100644
-index 00000000..fc756c44
+index 00000000..6c83e12b
 --- /dev/null
 +++ b/src/helpers/Dependents.h
-@@ -0,0 +1,107 @@
+@@ -0,0 +1,108 @@
 +#pragma once
 +
 +#include <Mesh.h>
@@ -3954,6 +4049,7 @@ index 00000000..fc756c44
 +  bool areMostRepeatersNew(uint32_t now) const;
 +
 +  int count(uint32_t now) const;
++  int countNew(uint32_t now) const;      // of those, the ones that send maps
 +
 +private:
 +  static const uint32_t VALID_SECS = 24*60*60;
@@ -3969,10 +4065,10 @@ index 00000000..fc756c44
 +};
 diff --git a/src/helpers/NeighbourMaps.cpp b/src/helpers/NeighbourMaps.cpp
 new file mode 100644
-index 00000000..f4bfafbd
+index 00000000..398d7d03
 --- /dev/null
 +++ b/src/helpers/NeighbourMaps.cpp
-@@ -0,0 +1,332 @@
+@@ -0,0 +1,356 @@
 +#ifdef NEIGHBOUR_MAPS
 +
 +#include <helpers/NeighbourMaps.h>
@@ -4220,10 +4316,26 @@ index 00000000..f4bfafbd
 +    bool has_map = isCurrent(e, now);
 +    if (!isThere(e, now) || !hearsUs(e, has_map)) continue;
 +    if (e.key_len >= 2 && isSender(relay, e.pub_key)) continue;       // has it already
-+    if (!has_map) return false;           // no telling what this one has heard
++    uint32_t missed = mayBeSender(relay, e.pub_key) ? (1 << 16) * (100 - TRUST_IN_1_BYTE) / 100 : 1 << 16;
++    if (!has_map) {
++      // An older one.  How well it hears the senders is known only from their maps, and only if it is in there.
++      for (int k = 0; k < _num && e.key_len >= 2; k++) {
++        const Entry& sender = _entries[k];
++        bool is_sender = isCurrent(sender, now) && isSender(relay, sender.pub_key);
++        if (!is_sender && !(isCurrent(sender, now) && mayBeSender(relay, sender.pub_key))) continue;
++        for (int l = 0; l < sender.num_links; l++) {
++          const Link& link = sender.links[l];
++          if (!sameId(link.id, e.pub_key)) continue;
++          uint32_t loss = lossAt(link.out != NOT_REPORTED ? link.out : link.in - ONE_WAY_ALLOWANCE);
++          missed = missed * (is_sender ? loss : 256 - (256 - loss) * TRUST_IN_1_BYTE / 100) / 256;
++          break;
++        }
++      }
++      if (missed > (1 << 16) * MAX_OLD_MISSED / 100) return false;
++      continue;
++    }
 +
 +    // The fewer links it has, the less it can be left to chance: 5% for each, up to 50%
-+    uint32_t missed = mayBeSender(relay, e.pub_key) ? (1 << 16) * (100 - TRUST_IN_1_BYTE) / 100 : 1 << 16;
 +    uint32_t limit = (e.num_links < 10 ? e.num_links : 10) * (1 << 16) / 20;
 +    for (int k = 0; k < e.num_links && missed > limit; k++) {
 +      uint32_t loss = 256;
@@ -4245,11 +4357,19 @@ index 00000000..f4bfafbd
 +  return false;
 +}
 +
++bool NeighbourMaps::isTakingTurns(uint32_t now) const {
++  int n = 0, with_map = 0;
++  for (int i = 0; i < _num; i++) {
++    if (!isThere(_entries[i], now) || _entries[i].in_x16 < 16) continue;
++    n++;
++    if (isCurrent(_entries[i], now)) with_map++;
++  }
++  return with_map > 0 && with_map * 100 >= n * TURNS_FROM;
++}
++
 +int NeighbourMaps::getTurn(const mesh::Identity& self, const mesh::Packet* relay, uint32_t now) const {
-+  int with_map;
-+  count(now, with_map);
 +  // The last one in the path is ourselves.  Without another, the packet came straight from a person.
-+  if (with_map == 0 || (relay->getPathHashCount() > 1 && !relay->_from_known)) return -1;
++  if (!isTakingTurns(now) || (relay->getPathHashCount() > 1 && !relay->_from_known)) return -1;
 +
 +  const Entry* from = NULL;      // who sent the first copy.  Without its map, assume that everybody has heard it, and that it reaches nobody else
 +  for (int i = 0; relay->_from_known && i < _num && !from; i++) {
@@ -4307,10 +4427,10 @@ index 00000000..f4bfafbd
 +#endif
 diff --git a/src/helpers/NeighbourMaps.h b/src/helpers/NeighbourMaps.h
 new file mode 100644
-index 00000000..e54822b5
+index 00000000..098764e9
 --- /dev/null
 +++ b/src/helpers/NeighbourMaps.h
-@@ -0,0 +1,136 @@
+@@ -0,0 +1,143 @@
 +#pragma once
 +
 +#include <Mesh.h>
@@ -4350,6 +4470,8 @@ index 00000000..e54822b5
 +  static const uint32_t GONE_OLD_SECS = 3*24*60*60;    // an older repeater may send nothing but an advert every 47 hours
 +  static const int ODD_SIGNAL = 10;              // a signal that differs by more than this from what is usual may be from somebody else
 +  static const int MAX_TURN = 8;
++  static const int TURNS_FROM = 80;              // percent: with fewer new repeaters around, waiting in turn costs time and saves nothing
++  static const int MAX_OLD_MISSED = 15;          // percent: a relay is left out if an older neighbour has missed the packet with at most this chance
 +  static const int TRUST_IN_1_BYTE = 60;         // percent: that an ID of 1 byte in a path belongs to the neighbour that it fits
 +
 +  // Times ('now') are in seconds since start.
@@ -4400,8 +4522,13 @@ index 00000000..e54822b5
 +  bool isEverybodyCovered(const mesh::Packet* relay, uint32_t now) const;
 +
 +  /**
++   * \returns  true if most repeaters around us send maps, so that it pays to relay floods in turn.  Older ones do not wait for others.
++   */
++  bool isTakingTurns(uint32_t now) const;
++
++  /**
 +   * \brief  How many of our neighbours should relay this before us, because theirs would reach more repeaters that lack it?
-+   * \returns  the time to leave to them, in halves of the packet's airtime: 0..2*MAX_TURN, or -1 if we cannot tell: there are no maps yet, or it is not clear which neighbour sent the first copy
++   * \returns  the time to leave to them, in halves of the packet's airtime: 0..2*MAX_TURN, or -1 if we cannot tell: too few send maps, or it is not clear which neighbour sent the first copy
 +   */
 +  int getTurn(const mesh::Identity& self, const mesh::Packet* relay, uint32_t now) const;
 +
@@ -4666,204 +4793,6 @@ index 4af7df63..f4667754 100644
    setCurrScreen(msg_preview);
  
    if (_display != NULL) {
-diff --git a/src/helpers/v2/V2Area.h b/src/helpers/v2/V2Area.h
-new file mode 100644
-index 00000000..0d8d2614
---- /dev/null
-+++ b/src/helpers/v2/V2Area.h
-@@ -0,0 +1,192 @@
-+// When may a node send version 2 packets as such, instead of inside version 1?
-+// Specification: https://github.com/jasonkresch/meshcore-v2-proposal/blob/main/docs/stage-2.md#when-an-area-switches-over
-+//
-+// Repeaters that do not know version 2 drop such packets.  So each node finds out from what it hears which repeaters are ready, and
-+// before it floods this way, whether version 2 adverts really arrive.  That can be wrong, for example about repeaters far away.  So it
-+// is used only for private messages: without a receipt, the next attempt goes inside version 1.
-+#pragma once
-+#include "V2Native.h"
-+#include <helpers/AdvertDataHelpers.h>
-+
-+namespace mcv2 {
-+
-+// Does a repeater count towards version 2 in its area?  It has to understand version 2.  One that merely passes on versions it does
-+// not know leaves its link out of the route cost and the hop list, which makes routes through it look too good.
-+inline bool readyForNative(uint16_t caps) { return (caps & ADV_CAP_VERSION_MASK) >= 2 && (caps & ADV_CAP_V2_NATIVE_OK); }
-+
-+enum class Area : uint8_t { DORMANT, TRIAL, ON };
-+
-+struct Report {
-+  int repeaters_seen;        // distinct repeaters whose ID appeared in the paths of received packets, past 7 days
-+  int repeaters_ready;       // of those, how many are readyForNative()
-+  int plain_adverts;         // adverts sent as version 1 that arrived, past 28 days
-+  int native_adverts;        // the same for adverts sent as version 2
-+};
-+
-+// During a trial, one repeater advert in four is sent as version 2, so one third as many of those should arrive.
-+const int NATIVE_ADVERT_EVERY = 4;
-+
-+// Repeaters send an advert only every 47 hours, so evidence comes in slowly, and chance alone moves the counts a lot.  That is why
-+// arrivals are judged over 28 days, with a wide gap between turning on and off, and why one bad day changes nothing.
-+class AreaSwitch {
-+  Area state_ = Area::DORMANT;
-+  uint8_t days_ = 0;            // days in a row that spoke for the next change of state
-+  void enter(Area a) { state_ = a; days_ = 0; }
-+
-+public:
-+  static const int DAYS = 7;                                  // for every change of state except to DORMANT
-+  static const int MIN_REPEATERS = 3, MIN_NATIVE_ADVERTS = 30;
-+  static const int START_TRIAL = 95, STOP_TRIAL = 90;         // percent of repeaters ready
-+  static const int TURN_ON = 90, TURN_OFF = 75;               // native arrivals as a percentage of what plain adverts achieve
-+
-+  Area state() const { return state_; }
-+  int days() const { return days_; }
-+  void force(Area a) { enter(a); }      // for tests
-+
-+  // Call once a day.
-+  void update(const Report& r) {
-+    int ready = r.repeaters_seen >= MIN_REPEATERS ? 100L * r.repeaters_ready / r.repeaters_seen : 0;
-+    if (ready < STOP_TRIAL) { enter(Area::DORMANT); return; }
-+
-+    // Without plain adverts there is nothing to compare with, so such a day speaks for neither side.
-+    bool comparable = r.plain_adverts > 0;
-+    long arriving = comparable ? 100L * r.native_adverts * (NATIVE_ADVERT_EVERY - 1) / r.plain_adverts : 0;
-+    switch (state_) {
-+      case Area::DORMANT:
-+        days_ = ready >= START_TRIAL ? days_ + 1 : 0;
-+        if (days_ >= DAYS) enter(Area::TRIAL);
-+        break;
-+      case Area::TRIAL:
-+        days_ = comparable && r.native_adverts >= MIN_NATIVE_ADVERTS && arriving >= TURN_ON ? days_ + 1 : 0;
-+        if (days_ >= DAYS) enter(Area::ON);
-+        break;
-+      case Area::ON:
-+        days_ = comparable && arriving < TURN_OFF ? days_ + 1 : 0;
-+        if (days_ >= DAYS) enter(Area::TRIAL);
-+        break;
-+    }
-+  }
-+};
-+
-+// The repeaters around, as far as their packets reach us.  Kept in flash as it is, once a day.
-+class AreaWatch {
-+public:
-+  static const int MAX_REPEATERS = 128, WEEK = 7, MONTH = 28;
-+
-+  // Every flood received, also repeats.  'day' is the number of days since 1970.  A repeater gives its own key, to leave itself out.
-+  void onFlood(const uint8_t* path, int size, int count, uint16_t day, const uint8_t* self) {
-+    if (size > 3) return;
-+    for (int i = 0; i < count; i++) {
-+      if (memcmp(&path[i*size], self, size) == 0) continue;
-+      Repeater* r = find(&path[i*size], size < ID_SIZE ? size : ID_SIZE);
-+      if (r) r->seen = day;
-+    }
-+  }
-+
-+  // Every genuine advert of a repeater, once.
-+  void onAdvert(const uint8_t* pub_key, uint16_t caps, bool is_native, bool relayed, uint16_t day) {
-+    Repeater* r = find(pub_key, ID_SIZE);
-+    if (r) {
-+      bool ready = readyForNative(caps);
-+      if ((r->flags & KNOWN) && r->mark != pub_key[ID_SIZE]) {
-+        if (ready != ((r->flags & READY) != 0)) r->flags |= AMBIGUOUS;        // two repeaters with the same ID that do not agree
-+      } else {
-+        r->flags = KNOWN | (ready ? READY : 0) | (r->flags & AMBIGUOUS);
-+        r->mark = pub_key[ID_SIZE];
-+      }
-+    }
-+    if (!relayed) return;         // from next door, it says nothing about the area
-+    newDay(day);
-+    uint8_t& n = is_native ? native_[day % MONTH] : plain_[day % MONTH];
-+    if (n < 255) n++;
-+  }
-+
-+  // Returns true once a day.  Then save this object.
-+  bool poll(uint16_t day) {
-+    if (day_ == 0 || day < day_) { newDay(day); return false; }      // first use, or the clock was set back
-+    if (day == day_) return false;
-+    Report r = report();
-+    newDay(day);
-+    area_.update(r);
-+    return true;
-+  }
-+
-+  Report report() const {
-+    Report r = {};
-+    for (const Repeater& e : repeaters_) {
-+      if (!isSeen(e) || (e.flags & AMBIGUOUS)) continue;
-+      r.repeaters_seen++;
-+      r.repeaters_ready += (e.flags & READY) != 0;
-+    }
-+    for (int i = 0; i < MONTH; i++) { r.plain_adverts += plain_[i]; r.native_adverts += native_[i]; }
-+    return r;
-+  }
-+
-+  Area state() const { return area_.state(); }
-+
-+  int days() const { return area_.days(); }
-+  void force(Area a) { area_.force(a); }
-+  void reset() { memset((void *)this, 0, sizeof(*this)); }
-+
-+  bool isReady(const uint8_t* pub_key) const { return isRouteReady(pub_key, PATH_SIZE_BITS | 1); }
-+
-+  // Can every repeater on this route pass on version 2?  'path' as in ContactInfo
-+  bool isRouteReady(const uint8_t* path, uint8_t path_len) const {
-+    int size = (path_len >> 6) + 1, count = path_len & 63;
-+    if (count == 0) return true;
-+    if (size < ID_SIZE || count > MAX_HOPS) return false;
-+    for (int i = 0; i < count; i++) {
-+      const Repeater* r = NULL;
-+      for (const Repeater& e : repeaters_) if (e.id_len == ID_SIZE && memcmp(e.id, &path[i*size], ID_SIZE) == 0) r = &e;
-+      if (!r || !(r->flags & READY) || (r->flags & AMBIGUOUS)) return false;
-+    }
-+    return true;
-+  }
-+
-+private:
-+  enum : uint8_t { KNOWN = 1, READY = 2, AMBIGUOUS = 4 };       // KNOWN: we have its advert
-+  struct Repeater {
-+    uint8_t id[ID_SIZE], id_len;      // 0 = unused.  1 if only known from short paths
-+    uint8_t mark;                     // third byte of the public key
-+    uint8_t flags;
-+    uint8_t reserved;
-+    uint16_t seen;                    // day when it was last in a path
-+  } repeaters_[MAX_REPEATERS] = {};
-+  uint8_t plain_[MONTH] = {}, native_[MONTH] = {};
-+  uint16_t day_ = 0;
-+  AreaSwitch area_;
-+
-+  bool isSeen(const Repeater& e) const { return e.id_len && e.seen && day_ < e.seen + WEEK; }
-+
-+  Repeater* find(const uint8_t* id, int len) {
-+    Repeater *found = NULL, *oldest = &repeaters_[0];
-+    for (Repeater& e : repeaters_) {
-+      int common = e.id_len < len ? e.id_len : len;
-+      if (common && memcmp(e.id, id, common) == 0) {
-+        if (e.id_len == len) { found = &e; break; }
-+        if (found && len < ID_SIZE) return NULL;         // a short ID that fits several
-+        found = &e;
-+      }
-+      if (e.id_len == 0 ? oldest->id_len != 0 : oldest->id_len != 0 && e.seen < oldest->seen) oldest = &e;
-+    }
-+    if (!found) {
-+      found = oldest;
-+      *found = Repeater();
-+    }
-+    if (len > found->id_len) { memcpy(found->id, id, len); found->id_len = len; }
-+    return found;
-+  }
-+
-+  void newDay(uint16_t day) {
-+    if (day_ == 0 || day < day_) day_ = day;
-+    if (day - day_ >= MONTH) {
-+      memset(plain_, 0, sizeof(plain_));
-+      memset(native_, 0, sizeof(native_));
-+    } else {
-+      for (uint16_t d = day_ + 1; d <= day; d++) plain_[d % MONTH] = native_[d % MONTH] = 0;
-+    }
-+    day_ = day;
-+  }
-+};
-+
-+}  // namespace mcv2
 diff --git a/src/helpers/v2/V2Carrier.h b/src/helpers/v2/V2Carrier.h
 new file mode 100644
 index 00000000..89a058ba
@@ -4903,10 +4832,10 @@ index 00000000..89a058ba
 +}  // namespace mcv2
 diff --git a/src/helpers/v2/V2Frame.h b/src/helpers/v2/V2Frame.h
 new file mode 100644
-index 00000000..9592b628
+index 00000000..db267fe2
 --- /dev/null
 +++ b/src/helpers/v2/V2Frame.h
-@@ -0,0 +1,203 @@
+@@ -0,0 +1,204 @@
 +// MeshCore version 2: keys, sealing and receipts.
 +// Specification: https://github.com/jasonkresch/meshcore-v2-proposal/blob/main/docs/v2-spec.md
 +// Review notes:  https://github.com/jasonkresch/meshcore-v2-proposal/blob/main/docs/crypto-review.md
@@ -4939,7 +4868,8 @@ index 00000000..9592b628
 +const int RECEIPT_SIZE = 8;
 +const int MAX_TEXT = 166;                  // plaintext, including its first type byte. Fills version 1's largest payload (184 bytes)
 +
-+// The first plaintext byte: what follows it.  Its high half is reserved, and 0.
++// The first plaintext byte: what follows it, in the low half.  Of the high half, bits 5-7 are reserved.  Send 0, and ignore them.
++const uint8_t NEW_AROUND = 0x10;       // most repeaters around the sender pass on version 2
 +enum Content : uint8_t { TEXT = 0, TIMED_TEXT = 1, REQUEST = 2, RESPONSE = 3, ROUTES = 4, SIGNED_TEXT = 5, RENEWAL = 6 };
 +
 +struct Keys {
@@ -5183,10 +5113,10 @@ index 00000000..bfae60c9
 +}  // namespace mcv2
 diff --git a/src/helpers/v2/V2Native.h b/src/helpers/v2/V2Native.h
 new file mode 100644
-index 00000000..8b75b584
+index 00000000..eace4e91
 --- /dev/null
 +++ b/src/helpers/v2/V2Native.h
-@@ -0,0 +1,66 @@
+@@ -0,0 +1,65 @@
 +// Version 2 packets as such, not carried inside version 1: what a repeater has to know about them.  No cryptography.
 +// Specification: https://github.com/jasonkresch/meshcore-v2-proposal/blob/main/docs/v2-spec.md#2-packet-layout
 +//
@@ -5222,7 +5152,7 @@ index 00000000..8b75b584
 +    kind = (Kind)type;
 +    flood = is_flood;
 +    hops = payload;
-+    if (len < 1 || type > LOCAL) return false;
++    if (len < 1) return false;
 +    hops_len = !flood ? 1 + ID_SIZE * passed() : kind == LOCAL ? 2 : 1;
 +    if (passed() > MAX_HOPS || len <= hops_len) return false;
 +    fixed = payload + hops_len;
@@ -5232,10 +5162,9 @@ index 00000000..8b75b584
 +      case LOCAL: return flood && fixed_len > 16;
 +      case RECEIPT: return fixed_len == 8;
 +      case BROKEN: return !flood && fixed_len == BROKEN_SIZE;
-+      case ADVERT: return flood && fixed_len > 32 + 4 + 64;
 +      case HOP_RECEIPT: return !flood && fixed_len == HOP_RECEIPT_SIZE;
++      default: return fixed_len >= TAG_AT_END;       // something newer.  Pass it on, so that not every repeater has to be updated for it
 +    }
-+    return false;
 +  }
 +  uint8_t cost() const { return hops[0]; }                          // flood
 +  int passed() const { return flood ? 0 : hops[0] & 0x3F; }         // along a route
@@ -5421,6 +5350,164 @@ index 00000000..5281f8b0
 +};
 +
 +}  // namespace mcv2
+diff --git a/src/helpers/v2/V2Repeaters.h b/src/helpers/v2/V2Repeaters.h
+new file mode 100644
+index 00000000..4e69a766
+--- /dev/null
++++ b/src/helpers/v2/V2Repeaters.h
+@@ -0,0 +1,152 @@
++// Which repeaters can pass on version 2 packets?  Older ones drop them.
++// Specification: https://github.com/jasonkresch/meshcore-v2-proposal/blob/main/docs/stage-2.md#when-to-use-native-packets
++//
++// Two things show it: an advert, in which every repeater states what it can do, and a flood in version 2 that has come through it.
++// This can still be wrong, for example after somebody has gone back to an older release.  So it is used only where another attempt
++// follows, which is carried inside version 1.
++#pragma once
++#include "V2Native.h"
++#include <helpers/AdvertDataHelpers.h>
++
++namespace mcv2 {
++
++// A repeater has to understand version 2.  One that merely passes on versions it does not know leaves its link out of the route cost
++// and the hop list, which makes routes through it look too good.
++inline bool readyForNative(uint16_t caps) { return (caps & ADV_CAP_VERSION_MASK) >= 2 && (caps & ADV_CAP_V2_NATIVE_OK); }
++
++// How often the first flood of a message to a contact is sent as version 2: one in 2^level.  It brings back better routes, but gets only
++// as far as there are new repeaters.  So the receipts decide: each native flood that is confirmed halves the interval, and each one that
++// is not doubles it.
++class FloodChoice {
++  uint8_t level_ = 0;      // plus one.  0 = nothing known yet
++  uint8_t count_ = 0;
++
++public:
++  static const int MAX_LEVEL = 5, CAUTIOUS = 3;
++
++  bool isKnown() const { return level_; }
++  int level() const { return level_ - 1; }
++  void load(uint8_t saved) { level_ = saved <= MAX_LEVEL + 1 ? saved : 0; }
++  uint8_t save() const { return level_; }
++
++  // 'most_are_new': of the repeaters that we hear.  With few new ones, seven carried floods go first.
++  bool next(bool most_are_new) {
++    if (!level_) {
++      level_ = 1 + (most_are_new ? 0 : CAUTIOUS);
++      count_ = most_are_new ? 0 : 1;
++    }
++    return count_++ % (1 << level()) == 0;
++  }
++  void judge(int step) {
++    int l = level() + step;
++    level_ = 1 + (l < 0 ? 0 : l > MAX_LEVEL ? MAX_LEVEL : l);
++  }
++};
++
++// Kept in flash as it is, once a day.
++class RepeaterTable {
++public:
++  static const int MAX_REPEATERS = 128, WEEK = 7;
++
++  // Every flood received, also repeats.  'day' is the number of days since 1970.  A repeater gives its own key, to leave itself out.
++  void onFlood(const uint8_t* path, int size, int count, uint16_t day, const uint8_t* self) {
++    if (size > 3) return;
++    for (int i = 0; i < count; i++) {
++      if (memcmp(&path[i*size], self, size) == 0) continue;
++      Repeater* r = find(&path[i*size], size < ID_SIZE ? size : ID_SIZE);
++      if (r) r->seen = day;
++    }
++  }
++
++  // Every genuine advert of a repeater, once.
++  void onAdvert(const uint8_t* pub_key, uint16_t caps) {
++    Repeater* r = find(pub_key, ID_SIZE);
++    if (!r) return;
++    bool ready = readyForNative(caps);
++    if ((r->flags & KNOWN) && r->mark != pub_key[ID_SIZE]) {
++      if (ready != ((r->flags & READY) != 0)) r->flags |= AMBIGUOUS;        // two repeaters with the same ID that do not agree
++    } else {
++      r->flags = KNOWN | (ready ? READY : 0) | (r->flags & AMBIGUOUS);
++      r->mark = pub_key[ID_SIZE];
++    }
++  }
++
++  // A flood in version 2 came by this route, so all of them can.  'path' as in ContactInfo
++  void onNativeRoute(const uint8_t* path, uint8_t path_len, uint16_t day) {
++    if ((path_len >> 6) + 1 != ID_SIZE) return;
++    for (int i = 0; i < (path_len & 63); i++) {
++      Repeater* r = find(&path[i * ID_SIZE], ID_SIZE);
++      if (!r) continue;
++      r->seen = day;
++      if (!(r->flags & KNOWN)) r->flags |= READY;
++    }
++  }
++
++  // Returns true once a day.  Then save this object.
++  bool poll(uint16_t day) {
++    if (day_ == day) return false;
++    bool is_later = day_ && day > day_;       // not at first use, or when the clock was set back
++    day_ = day;
++    return is_later;
++  }
++
++  // Repeaters whose ID appeared in the paths of received packets in the past 7 days, and how many of those are ready
++  int count(int& ready) const {
++    int n = ready = 0;
++    for (const Repeater& e : repeaters_) {
++      if (!e.id_len || !e.seen || day_ >= e.seen + WEEK || (e.flags & AMBIGUOUS)) continue;
++      n++;
++      ready += (e.flags & READY) != 0;
++    }
++    return n;
++  }
++
++  void reset() { memset((void *)this, 0, sizeof(*this)); }
++
++  bool isReady(const uint8_t* pub_key) const { return isRouteReady(pub_key, PATH_SIZE_BITS | 1); }
++
++  // Can every repeater on this route pass on version 2?
++  bool isRouteReady(const uint8_t* path, uint8_t path_len) const {
++    int size = (path_len >> 6) + 1, count = path_len & 63;
++    if (count == 0) return true;
++    if (size < ID_SIZE || count > MAX_HOPS) return false;
++    for (int i = 0; i < count; i++) {
++      const Repeater* r = NULL;
++      for (const Repeater& e : repeaters_) if (e.id_len == ID_SIZE && memcmp(e.id, &path[i*size], ID_SIZE) == 0) r = &e;
++      if (!r || !(r->flags & READY) || (r->flags & AMBIGUOUS)) return false;
++    }
++    return true;
++  }
++
++private:
++  enum : uint8_t { KNOWN = 1, READY = 2, AMBIGUOUS = 4 };       // KNOWN: we have its advert
++  struct Repeater {
++    uint8_t id[ID_SIZE], id_len;      // 0 = unused.  1 if only known from short paths
++    uint8_t mark;                     // third byte of the public key
++    uint8_t flags;
++    uint8_t reserved;
++    uint16_t seen;                    // day when it was last in a path
++  } repeaters_[MAX_REPEATERS] = {};
++  uint16_t day_ = 0;
++
++  Repeater* find(const uint8_t* id, int len) {
++    Repeater *found = NULL, *oldest = &repeaters_[0];
++    for (Repeater& e : repeaters_) {
++      int common = e.id_len < len ? e.id_len : len;
++      if (common && memcmp(e.id, id, common) == 0) {
++        if (e.id_len == len) { found = &e; break; }
++        if (found && len < ID_SIZE) return NULL;         // a short ID that fits several
++        found = &e;
++      }
++      if (e.id_len == 0 ? oldest->id_len != 0 : oldest->id_len != 0 && e.seen < oldest->seen) oldest = &e;
++    }
++    if (!found) {
++      found = oldest;
++      *found = Repeater();
++    }
++    if (len > found->id_len) { memcpy(found->id, id, len); found->id_len = len; }
++    return found;
++  }
++};
++
++}  // namespace mcv2
 diff --git a/src/helpers/v2/V2Replay.h b/src/helpers/v2/V2Replay.h
 new file mode 100644
 index 00000000..0a1f14d1
@@ -5602,21 +5689,23 @@ index 00000000..ca3c113f
 +}  // namespace mcv2
 diff --git a/src/helpers/v2/V2State.h b/src/helpers/v2/V2State.h
 new file mode 100644
-index 00000000..b6b57234
+index 00000000..36526ad1
 --- /dev/null
 +++ b/src/helpers/v2/V2State.h
-@@ -0,0 +1,73 @@
+@@ -0,0 +1,78 @@
 +#pragma once
 +
 +#include <MeshCore.h>
 +#include "V2Frame.h"
 +#include "V2Renewal.h"
 +#include "V2Replay.h"
++#include "V2Repeaters.h"
 +
 +#define V2_CONFIRMS_NOTHING   0xFFFFFFFF    // in a route return that does not answer a message.  Never used as a counter
 +#define V2_REPLY_DELAY        200           // millis
 +
-+#define V2_FLAG_USED   0x01   // has sent us a valid version 2 packet
++#define V2_FLAG_USED         0x01   // has sent us a valid version 2 packet
++#define V2_FLAG_NEW_AROUND   0x02   // ... and most repeaters around it pass on version 2
 +
 +#ifndef MAX_V2_RENEWALS
 +  #define MAX_V2_RENEWALS   32    // contacts with whom keys are renewed.  With any others, the long-term keys stay in use
@@ -5630,6 +5719,7 @@ index 00000000..b6b57234
 +  mcv2::ReplayWindow window;  // counters received
 +  uint16_t caps = 0;          // ADV_CAP_* bits from the contact's latest signed advert
 +  uint8_t flags = 0;          // V2_FLAG_*
++  mcv2::FloodChoice floods;
 +
 +  bool isUsed() const { return flags & V2_FLAG_USED; }
 +  bool isWorthSaving() const { return caps || flags || sent.limit() || window.highest(); }
@@ -5643,20 +5733,21 @@ index 00000000..b6b57234
 +  uint32_t send_limit;
 +  uint32_t recv_highest;
 +  uint16_t caps;
-+  uint8_t flags;
++  uint8_t flags;              // V2_FLAG_*, and in the high half what 'floods' has learnt
 +
 +  void from(const uint8_t* key, const V2State& s) {
 +    memcpy(pub_key, key, PUB_KEY_SIZE);
 +    send_limit = s.sent.limit();
 +    recv_highest = s.window.highest();
 +    caps = s.caps;
-+    flags = s.flags;
++    flags = s.flags | s.floods.save() << 4;
 +  }
 +  void to(V2State& s) const {
 +    s.sent = mcv2::SendCounter(send_limit);     // skips counters that may have been used before the restart
 +    s.window = mcv2::ReplayWindow(recv_highest);
 +    s.caps = caps;
-+    s.flags = flags;
++    s.flags = flags & 0x0F;
++    s.floods.load(flags >> 4);
 +  }
 +};
 +
@@ -5677,13 +5768,14 @@ index 00000000..b6b57234
 +  uint32_t refused_v1;    // version 1 messages in the name of a contact that uses version 2
 +  uint32_t unreadable;    // version 2 messages that seem to be for us, but open with none of our keys
 +  uint32_t sent_native;   // subset of sent: not inside version 1
++  uint32_t native_floods, native_floods_ok;      // subset of sent_native, and how many of those were confirmed
 +  uint32_t renewals, started_over, routes_broken;
 +};
 diff --git a/variants/rak4631/platformio.ini b/variants/rak4631/platformio.ini
-index 6675687c..13d610f3 100644
+index 6675687c..e571ef7e 100644
 --- a/variants/rak4631/platformio.ini
 +++ b/variants/rak4631/platformio.ini
-@@ -58,6 +58,63 @@ build_src_filter = ${rak4631.build_src_filter}
+@@ -58,6 +58,65 @@ build_src_filter = ${rak4631.build_src_filter}
    +<../examples/simple_repeater>
    +<helpers/ui/server>
  
@@ -5696,6 +5788,8 @@ index 6675687c..13d610f3 100644
 +  -D LORA_FREQ=917.525
 +  -D LORA_SF=7
 +  -D CHANNEL_SENSING
++  -D PRIVATE_FIRST
++  -D ADVERT_ANTENNA
 +
 +[env:RAK_4631_repeater_v2_test]
 +extends = env:RAK_4631_repeater

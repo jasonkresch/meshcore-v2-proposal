@@ -7,6 +7,7 @@ import experiments as ex
 
 GROUP, MAP, ADVERT = 0, 6, 7                  # in airtime_by_kind
 AFTER, CONNECTED, FIRST, DELIVERED, CONFIRMED, ATTEMPTS, FLOODS, AIRTIME, SENT, MOVED, HOPS, TIMEOUT = range(12)
+PAIR, NATIVE_FLOOD, NATIVE_OK, AMONG_NEW = range(12, 16)       # only while old and new live together. The last: how many of the two, 0 to 2
 
 
 def runs(done, seeds, options, first=ex.SEEDS_FROM):
@@ -39,6 +40,12 @@ def summary(results, group=""):
             receipt_median_s=percentile(confirmed, .5), receipt_95th_s=percentile(confirmed, .95),
             attempts=st.mean(m[ATTEMPTS] for m in ms), floods=st.mean(m[FLOODS] for m in ms), airtime_per_direct_s=st.mean(m[AIRTIME] for m in ms))
         row["confirmed"] = 1 - row["never_confirmed"]
+        if len(ms[0]) > NATIVE_FLOOD:
+            native = [m for m in ms if m[NATIVE_FLOOD]]
+            row.update(native_floods=len(native) / len(ms), native_floods_ok=sum(m[NATIVE_OK] for m in native) / max(1, len(native)))
+            for n, where in enumerate(("both_among_old", "one_of_each", "both_among_new")):
+                if some := [m for m in ms if m[AMONG_NEW] == n]:
+                    row.update({f"{where}_confirmed": sum(m[CONFIRMED] >= 0 for m in some) / len(some), f"{where}_in_30s": sum(0 <= m[CONFIRMED] <= 30 for m in some) / len(some)})
     if "ideal" in results[0]:                       # newer runs: with requests and adverts, and the airtime that a planner who knows everything would need
         row.update(efficiency=sum(r["ideal"] for r in results) / sum(r["airtime"] for r in results))
         if results[0].get("requests"):
@@ -73,6 +80,10 @@ def table():
                                          worst_served=st.mean(sorted(got)[:len(got) // 10]),
                                          lose_over_5_points=sum(c < -.05 for c in change) / len(change),
                                          not_worse=1 - sum(c < -.05 for c in change) / len(change))
+                new = [x for r in results for x in r.get("among_new", [])]
+                for n, where in ((0, "old"), (1, "new")) if 0 < sum(new) < len(new) else ():
+                    some = [i for i, x in enumerate(new) if x == n]
+                    rows[group, name].update({f"reach_among_{where}": st.mean(got[i] for i in some), f"reach_among_{where}_today": st.mean(before[i] for i in some)})
     return rows
 
 

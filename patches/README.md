@@ -1,29 +1,32 @@
 # Patches
 
-There are two kinds here. The first six are small, separate changes for MeshCore's `dev` branch. They cover the parts of [stage 1](../docs/stage-1.md) and [stage 2](../docs/stage-2.md) that don't depend on anybody else's work. The seventh, in [`prototype/`](prototype), is the whole [prototype firmware](https://github.com/jasonkresch/MeshCore/tree/v2-prototype) in one piece.
+There are two kinds here. The first seven are small, separate changes for MeshCore's `dev` branch. They don't depend on anybody else's work. The eighth, in [`prototype/`](prototype), is the whole [prototype firmware](https://github.com/jasonkresch/MeshCore/tree/v2-prototype) in one piece.
 
 ## Small changes for `dev`
 
-They were made against commit [`61aefad5`](https://github.com/meshcore-dev/MeshCore/commit/61aefad54656615e5579dcf56665e03741a9abdd) of 26 December 2026, and can be applied in any order that puts 0001 before 0002 and 0006:
+They were made against commit [`61aefad5`](https://github.com/meshcore-dev/MeshCore/commit/61aefad54656615e5579dcf56665e03741a9abdd) of 26 December 2026. They can be applied one by one, in any order that respects the column "Needs":
 
 ```
 cd MeshCore
 git checkout 61aefad54656615e5579dcf56665e03741a9abdd
-git apply ../meshcore-v2-proposal/patches/0001-take-turns-leave-out-covered-relays.patch
+git apply ../meshcore-v2-proposal/patches/0002-private-first-listen-before-sending.patch
 ```
 
-| Patch | Stage | Lines of code | What it does | Needs | Off unless built with |
+"Part" refers to the [four parts of the proposal](../README.md#the-four-parts).
+
+| Patch | Part | Lines of code | What it does | Needs | Off unless built with |
 |---|---|---|---|---|---|
-| 0001 take turns, leave out covered relays | 1 | +822 | Repeaters exchange neighbour maps. The one that reaches the most others relays first. A relay is left out if every neighbour has probably heard the packet, and nobody depends on this repeater | | `-D NEIGHBOUR_MAPS -D ADAPTIVE_RELAY` |
-| 0002 private messages first, listen before sending | 1 | +84 | Group messages and adverts wait behind private ones, and needless relays of group messages are left out sooner as the channel fills. Turns on channel sensing (`cad`) once after the update | 0001 | `-D CHANNEL_SENSING`, and as above |
-| 0003 relay newer versions | 2 | +60 -4 | Passes on packets of a newer version unread, for up to a tenth of the airtime | | `-D RELAY_NEWER_VERSIONS` |
+| 0001 take turns, leave out covered relays | 2 | +902 -2 | Repeaters exchange neighbour maps. The one that reaches the most others relays first. A relay is left out if every neighbour has probably heard the packet, and nobody depends on this repeater. Needless relays of group messages are left out sooner as the channel fills | | `-D NEIGHBOUR_MAPS -D ADAPTIVE_RELAY` |
+| 0002 private messages first, listen before sending | 1 | +37 | Group messages and adverts wait behind private ones. Turns on channel sensing (`cad`) once after the update | | `-D PRIVATE_FIRST -D CHANNEL_SENSING` |
+| 0003 relay newer versions | 4 | +60 -4 | Passes on packets of a newer version unread, for up to a tenth of the airtime | | `-D RELAY_NEWER_VERSIONS` |
 | 0004 advert capability bits | 2 | +11 -2 | Lets a node say what it can do | | `-D ADV_CAPABILITIES=...` |
-| 0005 reserve v2 carrier marker | 2 | | Changes documentation only | | |
-| 0006 tell the home repeater | 1 | +205 | Companions, room servers and sensors that hear few repeaters tell the best one, so that it leaves out nothing | 0001 | `-D TELL_HOME_REPEATER` |
+| 0005 reserve v2 carrier marker | 3 | | Changes documentation only | | |
+| 0006 tell the home repeater | 2 | +205 | Companions, room servers and sensors that hear few repeaters tell the best one, so that it leaves out nothing | 0001 | `-D TELL_HOME_REPEATER` |
+| 0007 antenna height and gain in adverts | 2 | +81 -4 | Lets a repeater, room server or sensor state where its antenna is, for maps. With GPS, the altitude is sent by itself | 0004 | `-D ADVERT_ANTENNA` |
 
 The line counts leave out documentation. Every patch that adds a command or a packet also describes it in MeshCore's `docs/`.
 
-**What changed since the first version of these patches:** the old 0001 dropped a relay after hearing two or three copies. That is simpler, but around well-connected repeaters it [left people without messages](../docs/real-networks.md), so please don't use it. The new 0001 goes by neighbour maps instead. 0002 no longer thins out relays that somebody still needs. 0003 got its limit on airtime. 0006 is new.
+**What changed since the first version of these patches:** the old 0001 dropped a relay after hearing two or three copies. That is simpler, but around well-connected repeaters it [left people without messages](../docs/real-networks.md), so please don't use it. The new 0001 goes by neighbour maps instead. 0002 no longer thins out relays that somebody still needs. 0003 got its limit on airtime. 0006 and 0007 are new. Since 28 December 2026, 0002 no longer needs 0001, so that part 1 can be used without any new message, and 0001 has [better rules for old neighbours](../docs/real-networks.md#step-7-old-and-new-repeaters-side-by-side).
 
 **Which one to propose first:** 0003 is small and changes nothing today, but every repeater that is installed without it [limits later versions](../docs/stage-2.md#contents).
 
@@ -45,7 +48,7 @@ It's easier to read [on GitHub](https://github.com/jasonkresch/MeshCore/compare/
 
 The changes in `src/` have been compiled from the real sources and tested on a PC, with a fake radio. To repeat that, run `tests/run.sh <path to a MeshCore clone> patches`. It also checks that nothing changes when the build options are missing.
 
-The lines in `examples/` that connect them to the firmware can't be tested that way. They have only been checked by a compiler here, but the prototype, which has nearly the same lines, passes [tests of whole networks](https://github.com/jasonkresch/MeshCore/tree/v2-prototype/test/v2_network) with old and new nodes. The "Firmware builds" workflow on this repository's Actions tab builds MeshCore with all six patches for real boards: Heltec V3 and RAK4631 as repeater and companion, and RAK4631 as room server and sensor. [All six builds succeed](https://github.com/jasonkresch/meshcore-v2-proposal/actions/runs/52213026588).
+The lines in `examples/` that connect them to the firmware can't be tested that way. They have only been checked by a compiler here, but the prototype, which has nearly the same lines, passes [tests of whole networks](https://github.com/jasonkresch/MeshCore/tree/v2-prototype/test/v2_network) with old and new nodes. The "Firmware builds" workflow on this repository's Actions tab builds MeshCore with all seven patches for real boards: Heltec V3 and RAK4631 as repeater and companion, and RAK4631 as room server and sensor. [All six builds succeed](https://github.com/jasonkresch/meshcore-v2-proposal/actions/runs/52213026588).
 
 **None of it has run on a radio.**
 

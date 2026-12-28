@@ -16,126 +16,38 @@ index 60f719b9..4dcab9a1 100644
  }
  
  void DataStore::loadPrefsInt(const char *filename, NodePrefs& _prefs) {
-diff --git a/examples/simple_repeater/MyMesh.h b/examples/simple_repeater/MyMesh.h
-index caeda8ba..36c0fcb1 100644
---- a/examples/simple_repeater/MyMesh.h
-+++ b/examples/simple_repeater/MyMesh.h
-@@ -155,6 +155,7 @@ protected:
- 
-   bool allowPacketForward(const mesh::Packet* packet) override;
- #ifdef ADAPTIVE_RELAY
-+  bool isThinningGroupFloods() const override { return true; }
-   bool mayLeaveOutRelays() const;
-   void noteSenders(mesh::Packet* relay, const mesh::Packet* copy) override { maps.noteSenders(relay, copy, _prefs.sf); }
-   bool isRelayNeeded(const mesh::Packet* relay) override;
-diff --git a/src/Dispatcher.cpp b/src/Dispatcher.cpp
-index 554242a5..ddbc59f4 100644
---- a/src/Dispatcher.cpp
-+++ b/src/Dispatcher.cpp
-@@ -53,6 +53,16 @@ void Dispatcher::updateTxBudget() {
-   }
- }
- 
-+// A running total of the airtime heard, which fades with a time constant of one minute.  Needs no history of packets.
-+float Dispatcher::getChannelLoad() const {
-+  return channel_load * expf(-(float)(_ms->getMillis() - last_load_update) / 60000.0f);
-+}
-+
-+void Dispatcher::addChannelLoad(uint32_t air_time) {
-+  channel_load = getChannelLoad() + air_time / 60000.0f;
-+  last_load_update = _ms->getMillis();
-+}
-+
- int Dispatcher::calcRxDelay(float score, uint32_t air_time) const {
-   return (int) ((pow(10, 0.85f - score) - 1.0) * air_time);
- }
-@@ -237,6 +247,7 @@ void Dispatcher::checkRecv() {
-     }
-     #endif
-     logRx(pkt, pkt->getRawLength(), score);   // hook for custom logging
-+    addChannelLoad(air_time);
- 
-     if (pkt->isRouteFlood()) {
-       n_recv_flood++;
-diff --git a/src/Dispatcher.h b/src/Dispatcher.h
-index a57acf0f..c3029d51 100644
---- a/src/Dispatcher.h
-+++ b/src/Dispatcher.h
-@@ -130,10 +130,13 @@ class Dispatcher {
-   unsigned long tx_budget_ms;
-   float tx_budget_carry;
-   unsigned long last_budget_update;
-+  float channel_load;
-+  unsigned long last_load_update;
-   unsigned long duty_cycle_window_ms;
- 
-   void processRecvPacket(Packet* pkt);
-   void updateTxBudget();
-+  void addChannelLoad(uint32_t air_time);
- 
- protected:
-   PacketManager* _mgr;
-@@ -155,6 +158,8 @@ protected:
-     tx_budget_ms = 0;
-     tx_budget_carry = 0;
-     last_budget_update = 0;
-+    channel_load = 0;
-+    last_load_update = 0;
-     duty_cycle_window_ms = 3600000;
-   }
- 
-@@ -193,6 +198,7 @@ public:
-   unsigned long getTotalAirTime() const { return total_air_time; }
-   unsigned long getReceiveAirTime() const {return rx_air_time; }
-   unsigned long getRemainingTxBudget() const { return tx_budget_ms; }
-+  float getChannelLoad() const;   // share of about the last minute filled by packets heard, 0..1
-   uint32_t getNumSentFlood() const { return n_sent_flood; }
-   uint32_t getNumSentDirect() const { return n_sent_direct; }
-   uint32_t getNumRecvFlood() const { return n_recv_flood; }
 diff --git a/src/Mesh.cpp b/src/Mesh.cpp
-index 2d328d19..f68199b2 100644
+index 7af1d965..fac3de43 100644
 --- a/src/Mesh.cpp
 +++ b/src/Mesh.cpp
-@@ -1,4 +1,5 @@
- #include "Mesh.h"
-+#include <helpers/RoutingPolicy.h>
- //#include <Arduino.h>
+@@ -341,6 +341,15 @@ void Mesh::removeSelfFromPath(Packet* pkt) {
+   }
+ }
  
- namespace mesh {
-@@ -376,6 +377,17 @@ DispatcherAction Mesh::routeRecvPacket(Packet* packet) {
-     self_id.copyHashTo(&packet->path[n * packet->getPathHashSize()], packet->getPathHashSize());
-     packet->setPathHashCount(n + 1);
- 
-+    if (isThinningGroupFloods()) {
-+    #ifdef NEIGHBOUR_MAPS
-+      // n == 0: we heard the sender itself, and may be the only repeater that did, so never thin those out
-+      if (n > 0 && isGroupFlood(packet) && _rng->nextInt(0, 1000) < groupRelayDropPerMille(getChannelLoad()) && !isRelayNeeded(packet)) {
-+        onRelayLeftOut(packet);
-+        return ACTION_RELEASE;
-+      }
-+    #endif
-+      return ACTION_RETRANSMIT_DELAYED(isUrgentFlood(packet) ? 1 : 10 + n, getRetransmitDelay(packet));
-+    }
++#ifdef PRIVATE_FIRST
++// Is somebody waiting for this flood: for a direct message, request, receipt or route?  Group messages, adverts and anything unknown can
++// wait.  The type numbers are those of version 1.  A later version may use the same number for something else.
++static bool isUrgentFlood(const Packet* packet) {
++  uint8_t type = packet->getPayloadType();
++  return packet->getPayloadVer() == PAYLOAD_VER_1 && type != PAYLOAD_TYPE_ADVERT && type != PAYLOAD_TYPE_GRP_TXT && type != PAYLOAD_TYPE_GRP_DATA;
++}
++#endif
 +
+ DispatcherAction Mesh::routeRecvPacket(Packet* packet) {
+   uint8_t n = packet->getPathHashCount();
+   if (packet->isRouteFlood() && !packet->isMarkedDoNotRetransmit()
+@@ -352,7 +361,11 @@ DispatcherAction Mesh::routeRecvPacket(Packet* packet) {
+ 
      uint32_t d = getRetransmitDelay(packet);
      // as this propagates outwards, give it lower and lower priority
++  #ifdef PRIVATE_FIRST
++    return ACTION_RETRANSMIT_DELAYED(isUrgentFlood(packet) ? 1 : 10 + n, d);
++  #else
      return ACTION_RETRANSMIT_DELAYED(packet->getPathHashCount(), d);   // give priority to closer sources, than ones further away
-diff --git a/src/Mesh.h b/src/Mesh.h
-index cba00eac..ea3fb9ec 100644
---- a/src/Mesh.h
-+++ b/src/Mesh.h
-@@ -56,6 +56,11 @@ protected:
-    */
-   virtual bool allowPacketForward(const Packet* packet);
- 
-+  /**
-+   * \returns  true to relay group floods last, and to leave out needless relays of them sooner as the channel fills
-+   */
-+  virtual bool isThinningGroupFloods() const { return false; }
-+
-   /**
-    * \returns  number of milliseconds delay to apply to retransmitting the given packet.
-    */
++  #endif
+   }
+   return ACTION_RELEASE;
+ }
 diff --git a/src/helpers/CommonCLI.cpp b/src/helpers/CommonCLI.cpp
 index 436dc5c9..1d7e658f 100644
 --- a/src/helpers/CommonCLI.cpp
@@ -160,18 +72,18 @@ index 436dc5c9..1d7e658f 100644
  
  void CommonCLI::loadPrefsInt(FILESYSTEM* fs, const char* filename) {  // Legacy prefs loader
 diff --git a/src/helpers/CommonCLI.h b/src/helpers/CommonCLI.h
-index cb9d9d1d..ddfa0c17 100644
+index d05b12ac..fe4ede4d 100644
 --- a/src/helpers/CommonCLI.h
 +++ b/src/helpers/CommonCLI.h
-@@ -83,6 +83,7 @@ public:
-   uint8_t relay_cancel = 0;     // for ADAPTIVE_RELAY, RELAY_CANCEL_*
-   uint8_t maps_off = 0;         // for NEIGHBOUR_MAPS (boolean)
-   uint8_t manual_timing = 0;    // for ADAPTIVE_RELAY (boolean): use txdelay and rxdelay
+@@ -73,6 +73,7 @@ public:
+   char owner_info[120];
+   uint8_t rx_boosted_gain = 0; // power settings
+   uint8_t radio_fem_rxgain = 0; // LoRa FEM RX gain setting
 +  uint8_t defaults_ver = 0;     // see CommonCLI::updateDefaults()
-   uint8_t cad_enabled = 0;      // hardware Channel Activity Detection before TX (boolean)
-   uint8_t extra_sf[4];
- 
-@@ -270,6 +271,7 @@ protected:
+   uint8_t radio_fem_txgain = 0; // LoRa FEM TX gain setting
+   uint8_t path_hash_mode = 0;   // which path mode to use when sending
+   uint8_t loop_detect = 0;
+@@ -260,6 +261,7 @@ protected:
      def("repeat", repeat);
      def("room", room);
      def("power", power);
@@ -179,7 +91,7 @@ index cb9d9d1d..ddfa0c17 100644
      def("custom", custom);
    }
  
-@@ -359,6 +361,7 @@ class CommonCLI {
+@@ -349,6 +351,7 @@ class CommonCLI {
    mesh::RTCClock* getRTCClock() { return _rtc; }
    void savePrefs();
    void loadPrefsInt(FILESYSTEM* _fs, const char* filename);
@@ -207,39 +119,3 @@ index 9150cccc..c26d4623 100644
      }
    public:
      CompanionPrefs(NodePrefs* parent) : _parent(parent) { }
-diff --git a/src/helpers/RoutingPolicy.h b/src/helpers/RoutingPolicy.h
-index 225e5cd4..11b5c0db 100644
---- a/src/helpers/RoutingPolicy.h
-+++ b/src/helpers/RoutingPolicy.h
-@@ -44,6 +44,31 @@ inline ReplyRoute chooseReplyRoute(bool inbound_is_flood, bool have_supplied_pat
-   return REPLY_ROUTE_FLOOD;
- }
- 
-+// The type numbers below are those of version 1.  A later version may use the same number for something else.
-+inline bool isGroupFlood(const Packet* packet) {
-+  uint8_t type = packet->getPayloadType();
-+  return packet->isRouteFlood() && packet->getPayloadVer() == PAYLOAD_VER_1
-+    && (type == PAYLOAD_TYPE_GRP_TXT || type == PAYLOAD_TYPE_GRP_DATA);
-+}
-+
-+/**
-+ * \returns  true if somebody is waiting for this flood: a direct message, request, receipt or route.
-+ *           Group messages, adverts and anything unknown can wait.
-+ */
-+inline bool isUrgentFlood(const Packet* packet) {
-+  return packet->getPayloadVer() == PAYLOAD_VER_1 && packet->getPayloadType() != PAYLOAD_TYPE_ADVERT && !isGroupFlood(packet);
-+}
-+
-+/**
-+ * \param  load  share of the last minute filled by packets heard, 0..1
-+ * \returns  chance (out of 1000) of not relaying a group flood: none up to 5% load, then rising to all of them at 68%
-+ */
-+inline uint32_t groupRelayDropPerMille(float load) {
-+  if (load <= 0.05f) return 0;
-+  uint32_t p = (uint32_t)((load - 0.05f) / 0.95f * 1500.0f);
-+  return p > 1000 ? 1000 : p;
-+}
-+
- /**
-  * \brief  Which transport scope a flooded reply should be sent with.
-  */
