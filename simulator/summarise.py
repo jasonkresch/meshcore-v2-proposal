@@ -27,6 +27,25 @@ def messages(results, group):
     return ms
 
 
+def spread(results):
+    """How far do floods get? 'Local' is what lies within 10 times the usual range of a link, or as many repeaters as that."""
+    sent = [r["local"][1] for r in results]
+    local = [r["local"][0] / r["local"][1] for r in results if r["local"][1]]
+    reached = [sum(c) for c in zip(*(r["reached"] for r in results))]           # group messages, by tenths of all people
+    near, far = [sum(r[f"air_{where}"][0] + r[f"air_{where}"][1] for r in results) for where in ("local", "far")]
+    row = dict(local_reach=st.mean(local), local_reach_error=st.stdev(local) / len(local) ** .5 if len(local) > 1 else 0, local_people=sum(sent),
+               relays_per_group=st.mean(r["relays_per_group"] for r in results), repeaters_nearby=st.mean(r["nearby"][0] for r in results),
+               diameter=st.mean(r["nearby"][2] for r in results), local_delay_s=st.mean(r["local"][2] for r in results),
+               reach_nobody=reached[0] / sum(reached), reach_everybody=reached[9] / sum(reached), flood_air_from_far=far / (near + far))
+    for i in range(4):
+        got, could = (sum(r["got_at"][i][k] for r in results) for k in (1, 2))
+        row[f"reach_{results[0]['got_at'][i][0]}_hops"] = got / could if could else None
+    for name, some in (("near", [m for r in results for m in r["messages"] if m[CONNECTED] and m[-2] <= 10]), ("far", [m for r in results for m in r["messages"] if m[CONNECTED] and m[-2] > 10])):
+        if some:
+            row.update({f"{name}_pairs": len(some), f"{name}_confirmed": sum(m[CONFIRMED] >= 0 for m in some) / len(some), f"{name}_in_30s": sum(0 <= m[CONFIRMED] <= 30 for m in some) / len(some)})
+    return row
+
+
 def summary(results, group=""):
     ms, n = messages(results, group), len(results)
     row = dict(networks=n, direct_messages=len(ms))
@@ -40,7 +59,7 @@ def summary(results, group=""):
             receipt_median_s=percentile(confirmed, .5), receipt_95th_s=percentile(confirmed, .95),
             attempts=st.mean(m[ATTEMPTS] for m in ms), floods=st.mean(m[FLOODS] for m in ms), airtime_per_direct_s=st.mean(m[AIRTIME] for m in ms))
         row["confirmed"] = 1 - row["never_confirmed"]
-        if len(ms[0]) > NATIVE_FLOOD:
+        if len(ms[0]) > AMONG_NEW:
             native = [m for m in ms if m[NATIVE_FLOOD]]
             row.update(native_floods=len(native) / len(ms), native_floods_ok=sum(m[NATIVE_OK] for m in native) / max(1, len(native)))
             for n, where in enumerate(("both_among_old", "one_of_each", "both_among_new")):
@@ -57,6 +76,8 @@ def summary(results, group=""):
             row["air_private"] = 1 - row["air_groups"] - row["air_adverts"] - row["air_requests"] - row["air_maps"]
     if "group_reach_homes" in results[0]:
         row["group_reach_homes"] = st.mean(r["group_reach_homes"] for r in results)
+    if "local" in results[0]:
+        row.update(spread(results))
     row.update(group_reach=st.mean(r["group_reach"] for r in results), airtime_per_group_s=st.mean(r["group_airtime"] for r in results),
                airtime_per_hour_s=st.mean(r["airtime"] / r["hours"] for r in results), channel_busy=st.mean(r["channel_busy"] for r in results))
     return row
@@ -73,7 +94,7 @@ def table():
             rows[group, name]["people"] = [share for r in results for share in r.get("people", [])]          # for the charts; not in the CSV file
             if "people" in results[0]:                  # compare every person with the same person on today's firmware
                 got = [share for r in results for share in r["people"]]
-                before = got if name.endswith("/today") else today
+                before = got if name.endswith("/today") or group == "start" else today
                 today = before
                 change = [a - b for a, b in zip(got, before)]
                 rows[group, name].update(group_delay_s=st.mean(r["group_delay"] for r in results), worst_change=min(change),

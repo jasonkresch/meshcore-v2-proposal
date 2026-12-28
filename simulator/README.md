@@ -22,12 +22,14 @@ Everything is in this repository: every run in [`results/raw.jsonl.gz`](results/
 <!-- table: totals -->
 | Simulated so far |  |
 |---|---:|
-| Runs | 4,721 |
-| Hours of network time | 17,166 |
-| Messages followed from sender to recipients | 4.5 million |
+| Runs | 6,536 |
+| Hours of network time | 19,785 |
+| Messages followed from sender to recipients | 5.3 million |
 <!-- end -->
 
 The groups in `experiments.py` that matter for the proposal are `mixed` (each part of the proposal, on three kinds of networks, with 25 to 100% of the repeaters updated), `where` (updated at random, the best-connected ones first or last, or in one area only), `final` (three levels of traffic), `vary` (other networks and habits), `update` (repeaters and people updated together), `alone` (each change by itself) and `change` (after repeaters vanish or people move). The others led up to them.
+
+Four newer groups are described in [Large networks](../docs/large-networks.md): `large` (125 to 1,000 repeaters), `shapes` (other networks of 1,000), `start` (senders that repeat a flood if nobody passes it on) and `lists` (neighbour lists with a limit). `large` and `shapes` use `meshsim_large`, the same program with room for 1,500 nodes. It leaves out signals that are more than 25 dB too weak to be received.
 
 ## What the model covers
 
@@ -42,7 +44,7 @@ The groups in `experiments.py` that matter for the proposal are `mixed` (each pa
 - **The four parts** are `FOUR_PARTS` in `experiments.py`. `mixed=1` is part 3: private messages between people with new firmware are version 2 messages inside version 1 packets, and everybody else uses version 1. `native_floods=3` is part 4, with the [rules of the prototype](../docs/stage-2.md#when-to-use-native-packets): native packets are only passed on by updated repeaters, and each sender learns for each contact whether they arrive. `layout` puts the updated repeaters on one side of the area, or in two opposite quarters.
 - **While only some have updated:** `upgraded`, `people_upgraded`, and `upgrade_order` for the best-connected repeaters first.
 - **People who hear only one repeater** (`homes`), bursts of answers (`poisson`, `chat`), and 1-byte IDs in paths (`short_ids`).
-- **Neighbour maps.** They are sent as real packets, and a repeater only uses what it has been told.
+- **Neighbour maps.** They are sent as real packets, and a repeater only uses what it has been told. In the older groups, though, a map tells about all neighbours, even if there are more than the 24 that fit. `map_cap=24` applies the limit.
 
 ## Airtime efficiency
 

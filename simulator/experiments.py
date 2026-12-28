@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Runs every experiment behind the proposal. Finished runs are kept in results/raw.jsonl.gz and skipped next time.
 
-    python3 experiments.py            # all; about 3,700 runs, roughly 6 hours on 2 cores if started from nothing
+    python3 experiments.py            # all; about 6,500 runs, roughly 8 hours on 2 cores if started from nothing
     python3 experiments.py load mix   # some groups only
 """
 import gzip
@@ -100,7 +100,7 @@ NETWORKS = {
     "even 4": dict(neighbours=4, group_rate=1), "even 8": dict(neighbours=8, group_rate=5), "even 25": dict(neighbours=25, group_rate=5),
 }
 RELAY_ALL = dict(REVISED, cancel=0, cover=0, cover_any=0, thin=0, group_max_age=1e9)     # the same, but nobody leaves out a relay
-FIRST_SEED = {"hubs": 301, "airtime": 301, "guard": 401, "best": 501, "final": 801, "vary": 801, "update": 801, "alone": 801, "change": 801, "ready": 801, "tried": 801, "mixed": 901, "where": 901}               # REVISED was tuned on 101 to 104
+FIRST_SEED = {"hubs": 301, "airtime": 301, "guard": 401, "best": 501, "final": 801, "vary": 801, "update": 801, "alone": 801, "change": 801, "ready": 801, "tried": 801, "mixed": 901, "where": 901, "start": 901, "large": 1001, "shapes": 1001, "lists": 1001}               # REVISED was tuned on 101 to 104
 
 
 def traffic(group_rate):
@@ -125,9 +125,68 @@ SHAPES = {"hubs": HUBS, "dense": dict(neighbours=25, repeaters=80), "sparse": di
 CONTACTS = dict(direct_rate=.6, active_pairs=12, hours=5)
 WHERE = {"anywhere": {}, "hubs first": dict(upgrade_order=1), "hubs last": dict(upgrade_order=-1), "one side": dict(layout=1), "two quarters": dict(layout=2)}
 
+# Networks of different sizes with the same density, and the same traffic from each person. Most pairs and most requests are local. What lies
+# within 10 times the usual range of a link counts as local. Neighbour maps list at most 24 repeaters.
+LARGE = dict(neighbours=5, terrain=6, aspect=2, local_radius=10, near_pairs=.8, near_requests=.9, ideal=0, hours=1)
+ALL_PARTS = dict(FOUR_PARTS["4 packets"], map_cap=24)
+REGIONS = dict(radius=15, radius_all=1)                        # nobody's floods go further than this, as if everybody used a region of their own
+NEAR_FIRST = dict(near_first=10)                               # private messages and requests look for the other end nearby first
+# The busier the channel, the shorter the distance from which a repeater passes floods on, but never less than 'local'
+BY_DISTANCE = dict(budget=2, budget_from=.05, budget_to=.2, far_from=10)
+BY_HOPS = dict(budget=1, budget_from=.05, budget_to=.2, far_hops=5)
+# Whoever starts a flood sends the same packet again if no repeater is heard passing it on, and so do repeaters that got it straight from there
+FIRST = dict(first_hop=2, second_hop=1)
+# ... in companions only, while all repeaters have today's firmware
+COMPANIONS = dict(NOTHING, upgraded=0, people_upgraded=1, first_hop=2)
+GROWTH = {"today": dict(mode=TODAY), "1 logic": FOUR_PARTS["1 logic"], "2 maps": dict(FOUR_PARTS["2 maps"], map_cap=24), "4 packets": ALL_PARTS,
+          "companions": COMPANIONS, "1 + first hop": FOUR_PARTS["1 logic"] | FIRST, "all + first hop": ALL_PARTS | FIRST,
+          "today, regions": dict(REGIONS, mode=TODAY), "companions, regions": COMPANIONS | REGIONS, "all + first hop, regions": ALL_PARTS | FIRST | REGIONS,
+          "all + first hop, by distance": ALL_PARTS | FIRST | NEAR_FIRST | BY_DISTANCE}
+REMEDIES = {"at most 8 hops": dict(hop_limit=8), "at most 5 hops": dict(hop_limit=5), "by hops": NEAR_FIRST | BY_HOPS}
+
+
+def large(repeaters, level):
+    rate = LEVELS[level] * repeaters / 150
+    return dict(LARGE, repeaters=repeaters, people=.4 * repeaters, active_pairs=int(repeaters / 25), **traffic(rate)) | dict(direct_rate=.15 * rate, per_person=0)
+
+
+# Which neighbours to list in a map if there are too many
+CROWDED = {"dense, 25": dict(neighbours=25, repeaters=80), "dense, 40": dict(neighbours=40, repeaters=80), "hubs, 10": dict(HUBS, neighbours=10)}
+LISTS = {"no limit": {}, "24 strongest": dict(map_cap=24), "48 in two packets": dict(map_cap=48), "24 strongest, total": dict(map_cap=24, map_total=1), "24 in the new order": dict(map_cap=24, map_total=1, map_order=1)}
+
 
 def experiments():
     """Yields (group, name, how many seeds, options)."""
+    # What happens as a network grows, and what helps?
+    for level in LEVELS:
+        for size, seeds in ((125, 24), (250, 12), (500, 8), (1000, 6 if level == "quiet" else 4)):
+            if level == "busy" and size > 250:
+                continue
+            for name, o in GROWTH.items():
+                if level == "quiet" or name not in ("1 logic", "2 maps"):
+                    yield "large", f"{size}/{level}/{name}", seeds, large(size, level) | o
+            if size == 1000:
+                for name, o in REMEDIES.items():
+                    yield "large", f"{size}/{level}/all + first hop, {name}", seeds, large(size, level) | ALL_PARTS | FIRST | o
+                yield "large", f"{size}/{level}/all + first hop, by distance, half", seeds, large(size, level) | GROWTH["all + first hop, by distance"] | dict(upgraded=.5)
+    # What do the four parts add if floods get a better start?
+    for shape, network in SHAPES.items():
+        base = dict(network, **traffic(2)) | CONTACTS
+        yield "start", f"{shape}/companions", 8, base | COMPANIONS
+        for part, o in FOUR_PARTS.items():
+            yield "start", f"{shape}/{part}", 8, base | o | FIRST | dict(people_upgraded=1)
+    for shape, o in {"3 neighbours": dict(neighbours=3), "10 neighbours": dict(neighbours=10), "even, 5": dict(terrain=1), "even, 10": dict(terrain=1, neighbours=10)}.items():
+        for name in ("today", "all + first hop", "all + first hop, by distance"):
+            far = 10 * (5 / o.get("neighbours", 5)) ** .5 * 10 ** (2 * (o.get("terrain", 6) - 6) / 35)     # a circle with as many repeaters as in the others
+            scaled = {k: far for k in ("local_radius", "near_first", "far_from") if k == "local_radius" or "distance" in name}
+            yield "shapes", f"{shape}/{name}", 3, large(1000, "quiet") | GROWTH[name] | o | scaled
+    for name, network in CROWDED.items():
+        base = dict(network, hours=3, **traffic(2)) | dict(direct_rate=1)
+        yield "lists", f"{name}/today", 6, dict(base, mode=TODAY)
+        for kind, o in LISTS.items():
+            yield "lists", f"{name}/{kind}", 6, base | FOUR_PARTS["2 maps"] | o
+        for kind in ("no limit", "24 strongest", "24 in the new order"):
+            yield "lists", f"{name}/{kind}, half", 6, base | FOUR_PARTS["2 maps"] | LISTS[kind] | dict(upgraded=.5)
     # Old and new repeaters side by side, with private messages between people who all have new firmware
     for shape, network in SHAPES.items():
         base = dict(network, **traffic(2)) | CONTACTS
@@ -273,7 +332,7 @@ def load_finished():
 
 
 def run(options):
-    out = subprocess.run([str(HERE / "meshsim")] + key(options).split(), capture_output=True, text=True, check=True).stdout
+    out = subprocess.run([str(HERE / ("meshsim_large" if "local_radius" in options else "meshsim"))] + key(options).split(), capture_output=True, text=True, check=True).stdout
     return json.loads(out)
 
 

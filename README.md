@@ -54,6 +54,7 @@ The simulated networks have 80 to 150 repeaters and 60 people. The traffic consi
 - "Worst served" means the 10% of people who receive the fewest group messages. *Airtime efficiency* is the minimum airtime that is needed for the same deliveries, divided by the airtime that was used. The simulator's README describes [how it is computed](simulator/README.md#airtime-efficiency).
 - The benefit of part 3 is security, which is not visible in a simulation. It costs about 2 percentage points of the messages confirmed within 30 seconds, because receipts and returned routes are a little longer.
 - **Disadvantages:** group messages take longer to arrive, about 2 seconds more with medium traffic and 4 to 5 seconds more on a busy network. On a network with more traffic than its channel can carry, fewer private messages are confirmed within 30 seconds, although more are confirmed in total.
+- **Two newer results are not in these figures or in the proposal yet.** In dense networks, where repeaters have 25 neighbours or more, parts 1 and 2 save much less airtime than shown here, because a neighbour list has room for only 24. And in networks of 1,000 repeaters, how far floods travel matters more than any of the four parts. Both are described in [Large networks](docs/large-networks.md).
 - The improvements on real networks will probably be smaller. The model has produced misleading results several times. The [simulator's README](simulator/README.md) describes what it includes, what it leaves out, and which other simulators could be used to check it.
 
 ### While only some repeaters have been updated
@@ -81,6 +82,7 @@ Ann sends a message to Ben. There are three repeaters on the route, and the seco
 | run a repeater | [Guide for repeater owners](docs/operators.md) |
 | write an app | [Register of settings](docs/settings.md) |
 | write firmware | [Parts 1 and 2](docs/stage-1.md), [parts 3 and 4](docs/stage-2.md), and the [version 2 specification](docs/v2-spec.md) |
+| want to know how far floods travel, and what that costs | [Large networks](docs/large-networks.md) |
 | want to check the results | [Simulated networks and real networks](docs/real-networks.md), and [known limitations](docs/real-networks.md#other-cases-that-need-care) |
 | want to test | [Test guide](https://github.com/jasonkresch/MeshCore/blob/v2-prototype/docs/v2_test_guide.md) for the [prototype firmware](https://github.com/jasonkresch/MeshCore/tree/v2-prototype) for the RAK4631. It has been tested on a PC, but **not on radios**. Use it only on a frequency that nobody else uses |
 

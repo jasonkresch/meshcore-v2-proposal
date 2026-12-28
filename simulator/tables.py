@@ -222,11 +222,71 @@ def where(t):
     return grid(["Repeaters updated", *(c for c, _ in COLUMNS), "Group messages, change for people among new repeaters", "... among old ones"], rows)
 
 
+FLOOD_COLUMNS = [("Group messages reach people nearby", "local_reach"), ("... everybody", "group_reach"), ("Private messages nearby: confirmed in 30 s", "near_in_30s"), ("... confirmed", "near_confirmed"),
+                 ("Private messages far away: confirmed", "far_confirmed"), ("Requests answered", "answered"), ("Channel in use", "channel_busy")]
+LARGE_NAMES = {"today": "Today's firmware", "4 packets": "All four parts", "companions": "Today's repeaters, better start", "1 + first hop": "Part 1, better start", "all + first hop": "All four parts, better start",
+               "today, regions": "Today's firmware, regions", "companions, regions": "Today's repeaters, better start, regions", "all + first hop, regions": "All four parts, better start, regions",
+               "all + first hop, at most 8 hops": "All four parts, better start, at most 8 hops", "all + first hop, at most 5 hops": "... at most 5 hops",
+               "all + first hop, by hops": "... fewer hops when busy", "all + first hop, by distance": "**... shorter distance when busy**", "all + first hop, by distance, half": "... the same, on half of the radios"}
+
+
+def growth(t):
+    rows = []
+    for level, name in (("quiet", "Little traffic"), ("medium", "Four times as much")):
+        for size in (125, 250, 500, 1000):
+            a, b = (t["large", f"{size}/{level}/{k}"] for k in ("today", "all + first hop, by distance"))
+            rows.append([f"**{name},** {size}" if size == 125 else str(size), *(pairs((a, b), f) for _, f in FLOOD_COLUMNS)])
+    return grid(["Repeaters. Today → proposed", *(c for c, _ in FLOOD_COLUMNS)], rows)
+
+
+def large(t, level):
+    air = t["large", f"1000/{level}/today"]["airtime_per_hour_s"]
+    rows = [[name, *(share(r[f]) for _, f in FLOOD_COLUMNS), share(r["airtime_per_hour_s"] / air)] for key, name in LARGE_NAMES.items() if (r := t.get(("large", f"1000/{level}/{key}")))]
+    return grid(["1,000 repeaters", *(c for c, _ in FLOOD_COLUMNS), "Airtime against today"], rows)
+
+
+def by_hops(t):
+    rows = []
+    for name, key in (("Little traffic", "quiet"), ("Four times as much", "medium")):
+        for size in (500, 1000):
+            r = t["large", f"{size}/{key}/today"]
+            rows.append([f"{name}, {size} repeaters", *(share(r[f"reach_{h}_hops"]) for h in (2, 5, 10, 20)), share(r["reach_nobody"]), share(r["reach_everybody"]), f"{r['relays_per_group']:.0f}", share(r["flood_air_from_far"])])
+    return grid(["Today's firmware", "Reach at most 2 hops away", "3 to 5", "6 to 10", "11 to 20", "Messages that hardly anybody gets", "... that nearly everybody gets", "Repeaters that relay a message", "Flood airtime spent on messages from far away"], rows)
+
+
+def start(t):
+    rows = []
+    for shape, name in SHAPE_NAMES.items():
+        rows.append([f"**{name},** today", *(share(t["mixed", f"{shape}/today"][f]) for _, f in COLUMNS)])
+        rows.append(["Today's repeaters, better start", *(share(t["start", f"{shape}/companions"][f]) for _, f in COLUMNS)])
+        rows += [[f"{part_name}: without → with better start", *(pairs((t["mixed", f"{shape}/1/{part}"], t["start", f"{shape}/{part}"]), f) for _, f in COLUMNS)] for part, part_name in PART_NAMES.items()]
+    return grid(["Higher is better", *(c for c, _ in COLUMNS)], rows)
+
+
+def lists(t):
+    rows = []
+    for key, name in (("dense, 25", "25 neighbours on average"), ("dense, 40", "40 neighbours"), ("hubs, 10", "With hubs, 10 neighbours")):
+        air = t["lists", f"{key}/today"]["airtime_per_hour_s"]
+        for kind, kind_name in (("today", "today"), ("no limit", "no limit (earlier results)"), ("24 strongest", "the 24 strongest (the firmware)"), ("48 in two packets", "up to 48, in two packets"), ("24 in the new order", "24, the most dependent first, and the total")):
+            r = t["lists", f"{key}/{kind}"]
+            rows.append([f"**{name},** {kind_name}" if kind == "today" else kind_name, *(share(r[f]) for _, f in COLUMNS), share(r["airtime_per_hour_s"] / air)])
+    return grid(["Parts 1 and 2. What a list holds", *(c for c, _ in COLUMNS), "Airtime against today"], rows)
+
+
+SHAPES_1000 = {"3 neighbours": "Hubs, 3 neighbours on average", "10 neighbours": "Hubs, 10", "even, 5": "Evenly spread, 5", "even, 10": "Evenly spread, 10"}
+
+
+def shapes(t):
+    rows = [[name, *(" → ".join(share(t["shapes", f"{key}/{k}"][f]) for k in ("today", "all + first hop", "all + first hop, by distance")) for _, f in FLOOD_COLUMNS)] for key, name in SHAPES_1000.items()]
+    return grid(["1,000 repeaters. Today → better start → and shorter distance when busy", *(c for c, _ in FLOOD_COLUMNS)], rows)
+
+
 if __name__ == "__main__":
     t = summarise.table()
-    tables = dict(four_parts=four_parts(t), half=four_parts(t, "0.5"), native_floods=native_floods(t), border=border(t), where=where(t), draft10=draft10(t), hubs=hubs(t), airtime=airtime(t), density=airtime(t, DENSITY_NAMES), window=window(t), in_turn=in_turn(t), guard=guard(t), changeover=changeover(t),
+    tables = dict(growth=growth(t), large_quiet=large(t, "quiet"), large_medium=large(t, "medium"), by_hops=by_hops(t), start=start(t), lists=lists(t), shapes=shapes(t),
+                  four_parts=four_parts(t), half=four_parts(t, "0.5"), native_floods=native_floods(t), border=border(t), where=where(t), draft10=draft10(t), hubs=hubs(t), airtime=airtime(t), density=airtime(t, DENSITY_NAMES), window=window(t), in_turn=in_turn(t), guard=guard(t), changeover=changeover(t),
                   final=final(t), vary=vary(t), alone=alone(t), update=update(t), density_final=density_final(t), short_ids_final=short_ids_final(t), totals=totals(t))
-    for path in (ROOT / "README.md", ROOT / "docs/stage-1.md", ROOT / "docs/stage-2.md", ROOT / "docs/real-networks.md", ROOT / "docs/operators.md", ROOT / "patches/README.md", ROOT / "simulator/README.md"):
+    for path in (ROOT / "README.md", ROOT / "docs/stage-1.md", ROOT / "docs/stage-2.md", ROOT / "docs/real-networks.md", ROOT / "docs/large-networks.md", ROOT / "docs/operators.md", ROOT / "patches/README.md", ROOT / "simulator/README.md"):
         text = path.read_text()
         new = re.sub(r"(<!-- table: (\w+) -->\n)[^<]*(<!-- end -->)", lambda m: m[1] + tables[m[2]] + "\n" + m[3], text)
         path.write_text(new)
