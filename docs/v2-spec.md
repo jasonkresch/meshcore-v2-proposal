@@ -199,7 +199,7 @@ Until an area is ready, version 2 travels in a version 1 "group data" packet, wh
 
 - `F2` is the *proposed* marker. Any channel hash can begin with it, so a node that knows such a channel checks version 1's MAC first.
 - There is no hop field, because version 1 repeaters compare the whole payload and would take an updated copy for a new packet.
-- The fixed part is identical in both forms. A version 2 repeater could therefore convert a packet at the edge of a ready area without any keys. This has not been simulated.
+- The fixed part is identical in both forms. A version 2 repeater could therefore convert a packet next to an old repeater without any keys. This would solve the [problem at borders](stage-2.md#borders). It has not been implemented or simulated.
 - It costs 1 byte more than a native packet.
 - The largest version 1 payload leaves room for 166 bytes of plaintext. That is enough for the 160 characters that MeshCore apps allow, with the time.
 - Types 4, 6 and 7 never travel this way.

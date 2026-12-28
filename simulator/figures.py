@@ -12,7 +12,7 @@ from matplotlib.lines import Line2D
 import summarise
 
 OUT = Path(__file__).parent.parent / "docs/figures"
-COLOURS = {"Today (v1)": "#f47230", "Stage 1": "#00b894", "Version 2": "#257de0"}
+COLOURS = {"Current firmware": "#f47230", "Stage 1": "#00b894", "Version 2": "#257de0"}
 plt.rcParams.update({
     "font.family": ["Inter", "DejaVu Sans"], "font.size": 8.5, "axes.titlesize": 9, "axes.titleweight": "bold", "axes.titlelocation": "left",
     "axes.spines.top": False, "axes.spines.right": False, "axes.spines.left": False, "axes.edgecolor": "#c9c9c9", "axes.labelcolor": "#555555",
@@ -77,9 +77,9 @@ def native_threshold(rows):
 
 
 LEVELS = {"quiet": "#86b6ef", "medium": "#257de0", "busy": "#0b3d78"}          # an order, so one hue from light to dark
-METRICS = [("People reached by a\ngroup message", "group_reach"), ("... the worst-served\ntenth of people", "worst_served"), ("Private messages\nconfirmed within 30 s", "confirmed_in_30s"),
-           ("Private messages\nconfirmed in the end", "confirmed"), ("Requests to repeaters\nanswered", "answered"), ("Airtime efficiency\n(ideal: 100%. Other scale)", "efficiency")]
-SHORT = ["Group\nmessages\nreach", "... the\nworst\nserved", "Private,\nconfirmed\nin 30 s", "Private,\nconfirmed\nin the end", "Requests\nanswered", "Airtime\nefficiency"]
+METRICS = [("People reached by a\ngroup message", "group_reach"), ("Worst-served tenth\nof people", "worst_served"), ("Private messages\nconfirmed within 30 s", "confirmed_in_30s"),
+           ("Private messages\nconfirmed at any time", "confirmed"), ("Requests to repeaters\nanswered", "answered"), ("Airtime efficiency\n(note the scale)", "efficiency")]
+SHORT = ["Group\nmessages\nreach", "Worst-\nserved\ntenth", "Private,\nconfirmed\nin 30 s", "Private,\nconfirmed\nat any time", "Requests\nanswered", "Airtime\nefficiency"]
 
 
 def label_sides(values, top):
@@ -108,7 +108,7 @@ def by_traffic(rows):
         else:
             for v, side in zip(middle, label_sides(middle, top)):
                 ax.annotate(f"{v:.0f}%", (1, v), xytext=(0, 6 * side), textcoords="offset points", va="bottom" if side > 0 else "top", ha="center", zorder=4)
-        ax.set_xticks(range(3), ["Today", "Stage 1", "Version 2"])
+        ax.set_xticks(range(3), ["Current", "Stage 1", "Version 2"])
         ax.set_xlim(-.78, 2.55)
         ax.set_yticks([top * k / 4 for k in range(5)], [*(f"{top * k / 4:.3g}" for k in range(4)), f"{top}%"], fontsize=7.3)
         ax.set_title(title, pad=13)
@@ -150,7 +150,7 @@ def dots(names, series, name, baseline=None, height=.27, legend_items=None):
 
 def networks(rows):
     names = [n for n in summarise.ex.VARIED if n != "hubs"]
-    dots([n[0].upper() + n[1:] for n in names], [([rows["vary", f"{n}/{kind}"] for n in names], colour) for kind, colour in (("today", COLOURS["Today (v1)"]), ("stage 1", COLOURS["Stage 1"]))],
+    dots([n[0].upper() + n[1:] for n in names], [([rows["vary", f"{n}/{kind}"] for n in names], colour) for kind, colour in (("today", COLOURS["Current firmware"]), ("stage 1", COLOURS["Stage 1"]))],
          "networks", legend_items=list(COLOURS.items())[:2])
 
 
@@ -161,8 +161,8 @@ def updating(rows):
 
 
 def parts(rows):
-    names = {"timers": "New retry timers", "retries": "Hop retries", "retries, detours": "Hop retries, detours", "turns": "Turns, fewer relays, home repeaters", "turns, first": "... and private first, channel sensing",
-             "turns, first, retries": "... and hop retries, detours"}
+    names = {"timers": "Timeouts", "retries": "Hop retries", "retries, detours": "Hop retries and detours", "turns": "Relay order, leaving out relays*", "turns, first": "+ priority, channel sensing",
+             "turns, first, retries": "+ hop retries and detours"}
     dots([*names.values(), "All of stage 1"], [([rows["alone", k] for k in names] + [rows["update", "100%"]], COLOURS["Stage 1"])], "parts", baseline=rows["update", "0%/today"])
 
 
@@ -193,7 +193,7 @@ def everybody(rows):
     """Each person's share of group messages, sorted from the worst to the best served."""
     fig, axes = plt.subplots(1, 3, figsize=(7, 2.35), sharey=True)
     for ax, level in zip(axes, LEVELS):
-        for kind, colour in (("today", COLOURS["Today (v1)"]), ("stage 1", COLOURS["Stage 1"])):
+        for kind, colour in (("today", COLOURS["Current firmware"]), ("stage 1", COLOURS["Stage 1"])):
             people = sorted(rows["final", f"{level}/{kind}"]["people"])
             ax.plot([100 * (i + .5) / len(people) for i in range(len(people))], [100 * v for v in people], color=colour, lw=2, zorder=3)
         ax.axvspan(0, 10, color="#f3f3f3", zorder=0)

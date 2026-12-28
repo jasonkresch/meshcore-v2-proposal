@@ -1,201 +1,290 @@
-<!doctype html><html lang="en"><head><meta charset="utf-8"><title>MeshCore: a path to version 2</title><link rel="stylesheet" href="style.css"></head><body>
-<h1>MeshCore: smarter routing and version 2</h1>
-<p class="sub">Proposal for discussion, draft 8, 27 December 2026. A community proposal, not an official MeshCore document, based on the firmware source just after v1.19 and on simulation. <b>Nothing in it has been tried on radios yet.</b> An AI model (Claude, by Anthropic) produced the analysis, code and text: <a href="https://github.com/jasonkresch/meshcore-v2-proposal">github.com/jasonkresch/meshcore-v2-proposal</a>.</p>
-<div class="summary"><p class="head">Repeaters that work out by themselves who should relay</p>
-<p>This is mainly a set of <b>routing improvements</b>. Repeaters learn who around them hears whom. From that, they work out who should relay a message first, who can stay silent, who depends on them, and how to get around a repeater that has failed. With medium traffic, the share of private messages that get confirmed rises <b>from {{f('medium','today','confirmed')}} to {{f('medium','stage 1','confirmed')}}</b>, and that of requests to repeaters that are answered from {{f('medium','today','answered')}} to {{f('medium','stage 1','answered')}}.</p>
-<p>It works next to old firmware, <b>without any settings, and with today’s phone apps</b>. On top comes version 2 of the protocol, with modern encryption between any two people who have updated. All of it exists as <a href="https://github.com/jasonkresch/MeshCore/tree/v2-prototype">prototype firmware</a>, tested on a PC.</p></div>
-<div class="facts"><div><b>{{runs()}} simulations</b> of whole networks: {{hours()}} hours of network time, and {{millions()}} million messages followed to their recipients</div><div><b>Shaped like real networks:</b> few hubs, many small repeaters, and the mix of traffic that analyzers show in Belgium and Boston</div><div><b>Every link with its own signal-to-noise ratio,</b> different in each direction, and changing. Packets collide, and the stronger one may survive</div></div>
-<div class="fig cover"><p class="ft">Today’s firmware, stage 1 and version 2. Higher is better in every chart</p><img src="../../docs/figures/by-traffic.svg"><p class="cap">12 random networks of 150 repeaters and 60 people for each level of traffic. “Worst-served”: the tenth of people who receive the fewest group messages. Airtime efficiency: see section 2.</p></div>
-<div class="stages"><div style="border-color:#00b894"><b>Stage 1: compatible fixes</b>Better routes, retries and use of airtime, next to old nodes from the first upgrade.</div><div style="border-color:#8a8a8a"><b>Stage 2: ship v2 switched off</b>New nodes can read v2 and count who else can. Private messages use it right away.</div><div style="border-color:#257de0"><b>Stage 3: switch v2 on by area</b>Each area turns on native v2 once enough of its repeaters can carry it, and falls back if not.</div></div>
-
-<h2>1. The most severe problems today</h2>
-<h3>Delivery and congestion</h3>
-<table><thead><tr><th style="width:27%">Problem</th><th>Why it matters</th><th style="width:19%">Already raised</th><th style="width:13%">Fixed in</th></tr></thead><tbody>
-<tr><td><b>One lost hop loses the message</b></td><td>Repeaters never check that the next hop got it, so the sender has to start over from the beginning.</td><td><a href="https://github.com/meshcore-dev/MeshCore/issues/1342">#1342</a>, <a href="https://github.com/meshcore-dev/MeshCore/pull/2670">#2670</a>, <a href="https://github.com/meshcore-dev/MeshCore/pull/2980">#2980</a></td><td>Stage 1</td></tr>
-<tr><td><b>Every repeater repeats every flood</b></td><td>Your repeater relays a packet even after hearing ten neighbours do it. In dense areas, most of that airtime is wasted.</td><td><a href="https://github.com/meshcore-dev/MeshCore/issues/4178">#4178</a></td><td>Stage 1</td></tr>
-<tr><td><b>Nothing adapts to traffic</b></td><td>The random wait before relaying is 0 to 2.5 packet lengths, whether 2 or 30 repeaters heard the packet. By default, a node hardly listens for other traffic before it transmits.</td><td>None found</td><td>Stage 1</td></tr>
-<tr><td><b>The first route wins, not the best</b></td><td>The copy that arrives first has often come over the longest and weakest links. That fragile route then gets reused.</td><td>Noted in the source</td><td>Stage 1</td></tr>
-<tr><td><b>Retry timers ignore distance</b></td><td>The wait for a flood receipt is the same at 1 hop and at 7. On an idle, sparse network in the model, {{late(2)}} of receipts came too late over 2 repeaters, and {{late(4)}} over 4. Each can set off another flood.</td><td>None found</td><td>Stage 1</td></tr>
-<tr><td><b>Repeaters drop newer versions</b></td><td>Any packet with a higher version number is thrown away instead of being passed on, which makes every other protocol fix harder to roll out.</td><td>#259, #1450</td><td>Stage 2</td></tr>
+<!doctype html><html lang="en"><head><meta charset="utf-8"><title>MeshCore: routing improvements and version 2</title><link rel="stylesheet" href="style.css"></head><body>
+<h1>MeshCore: routing improvements and version 2</h1>
+<p class="sub">Proposal for discussion, draft 9, 27 December 2026. This is a community proposal. It is not an official MeshCore document. The analysis, code and text were produced with an AI model (Claude, by Anthropic). Source code and data: <a href="https://github.com/jasonkresch/meshcore-v2-proposal">github.com/jasonkresch/meshcore-v2-proposal</a>.</p>
+<div class="summary"><p class="head">Abstract</p>
+<p>This document proposes changes to the way MeshCore repeaters forward packets, and a new version of the packet format. The forwarding changes are the larger part. Repeaters tell their direct neighbours which other repeaters they hear. They use this information to decide which repeater relays a packet first, to leave out relays that are not needed, to send packets around a repeater that does not respond, and to identify radios that depend on a particular repeater.</p>
+<p>In simulations with medium traffic, the share of private messages that were confirmed to the sender increased from {{f('medium','today','confirmed')}} to {{f('medium','stage 1','confirmed')}}. The share of requests to repeaters that were answered increased from {{f('medium','today','answered')}} to {{f('medium','stage 1','answered')}}.</p>
+<p>The forwarding changes work together with existing firmware and existing phone apps. They do not need to be configured. Version 2 adds authenticated encryption, receipts that only the recipient can create, and replay protection. Prototype firmware exists for the RAK4631. It has been tested on a PC. It has not been tested on radios.</p></div>
+<p class="lead">The results are based on {{runs()}} simulation runs, which cover {{hours()}} hours of network operation and {{millions()}} million messages. The simulated networks are similar to real networks in Belgium and Boston in the number of neighbours per repeater and in the mix of traffic. The model calculates the airtime of each packet, a signal-to-noise ratio for each direction of each link, fading, and collisions between packets. Section 10 describes the model and its limits.</p>
+<h2>1. Introduction</h2>
+<p>MeshCore sends the first message to a person as a flood: every repeater that receives it relays it once. The recipient returns the route that the message took, and later messages follow that route. Group messages and adverts are always flooded.</p>
+<p>This method works well while there is little traffic and links are reliable. On larger and busier networks, packets collide, and messages are lost. In addition, the encryption of the current packet format has known weaknesses.</p>
+<p>Repeaters and radios belong to many different people, so they cannot all be updated at the same time. Every change in this proposal is therefore designed to work while old and new firmware are used together. The proposal has three stages:</p>
+<ul><li><b>Stage 1</b> changes how repeaters forward packets. The packet format stays the same, except for two small additional packets that existing firmware ignores.</li>
+<li><b>Stage 2</b> adds version 2 of the packet format to the firmware. Two people who have both updated use it for private messages. These messages are carried inside version 1 packets, so existing repeaters forward them.</li>
+<li><b>Stage 3</b> sends version 2 packets directly, where all or nearly all repeaters can forward them.</li></ul>
+<div class="fig cover"><p class="ft">Figure 1. Results for three levels of traffic. Higher values are better in all charts.</p><img src="../../docs/figures/by-traffic.svg"><p class="cap">Average of 12 random networks with 150 repeaters and 60 people for each level of traffic. The metrics are defined in section 3.1.</p></div>
+<h3>1.1. Advantages</h3>
+<ul><li>More private messages are confirmed, and more requests to repeaters are answered, at all three levels of traffic.</li>
+<li>With quiet and medium traffic, group messages reach slightly more people. This includes the people who receive the fewest messages today.</li>
+<li>The same deliveries need less airtime.</li>
+<li>If a repeater on a route fails, its neighbours can send the packet through another repeater. The sender does not have to flood the network again.</li>
+<li>Updated and existing nodes work together. No minimum number of updated nodes is needed for stage 1.</li>
+<li>Owners do not have to change any settings, and existing apps continue to work.</li>
+<li>Private messages between two updated people have authenticated encryption, receipts that others cannot create, and replay protection, even if the repeaters between them have not been updated.</li>
+<li>Repeaters from stage 2 forward later packet versions, so that further changes are easier to introduce.</li></ul>
+<p>Section 3.5 describes the disadvantages. The main one is that group messages take longer to arrive.</p>
+<h3>1.2. Terminology</h3>
+<table><thead><tr><th style="width:27%">Term</th><th>Meaning</th></tr></thead><tbody>
+<tr><td>Airtime</td><td>The time that a transmitter needs to send a packet</td></tr>
+<tr><td>Companion</td><td>A radio that a person uses, usually together with a phone app</td></tr>
+<tr><td>Neighbours of a repeater</td><td>The repeaters that it can exchange packets with directly</td></tr>
+<tr><td>Flood</td><td>A packet that every repeater relays once</td></tr>
+<tr><td>Relay</td><td>The act of sending a received flood again</td></tr>
+<tr><td>Receipt</td><td>The packet that tells the sender that a private message has arrived</td></tr>
+<tr><td>Request</td><td>A login, a status query or a telemetry query to a repeater</td></tr>
+<tr><td>Hub</td><td>A repeater with many more neighbours than most others</td></tr>
+<tr><td>Native version 2 packet</td><td>A packet in the version 2 format that is not carried inside a version 1 packet</td></tr>
+<tr><td>Percentage point</td><td>The difference between two percentages. From 75% to 70% is 5 percentage points</td></tr>
 </tbody></table>
-<h3>Security</h3>
-<table><thead><tr><th style="width:27%">Problem</th><th>Why it matters</th><th style="width:19%">Already raised</th><th style="width:13%">Fixed in</th></tr></thead><tbody>
-<tr><td><b>Weak encryption mode with a 2-byte check</b></td><td>AES in ECB mode turns equal 16-byte blocks into equal output, so patterns show. The integrity check is so short that a forgery passes about once in 65,536 tries, and blocks can be rearranged.</td><td><a href="https://github.com/meshcore-dev/MeshCore/issues/259">#259</a>; draft fixes <a href="https://github.com/meshcore-dev/MeshCore/pull/1450">#1450</a>, <a href="https://github.com/meshcore-dev/MeshCore/pull/1677">#1677</a></td><td>v2 format</td></tr>
-<tr><td><b>Receipts reveal and can be faked</b></td><td>Most delivery receipts are sent unencrypted, as a short unkeyed hash of the time, text and sender’s public key. Someone who guesses a short message can confirm the guess, or fake “delivered”.</td><td>By <a href="https://github.com/dkuenzel/meshcore-home-gateway/pull/48">another project</a>; none found in MeshCore’s tracker</td><td>Partly Stage 1, fully v2</td></tr>
-<tr><td><b>Packet type and addresses are not protected</b></td><td>The check covers only the encrypted text, so a copied message can be relabelled and still pass.</td><td>#259</td><td>v2 format</td></tr>
-<tr><td><b>Patchy replay protection</b></td><td>Protection against old packets being sent again is incomplete.</td><td>#259, #1450; a “TODO” in the source</td><td>Partly Stage 1, fully v2</td></tr>
-<tr><td><b>One raw key for everything, forever</b></td><td>The same secret encrypts and authenticates, in both directions. If a device’s key leaks, everything recorded from it in the past can be read.</td><td>#259, #1677</td><td>v2 format</td></tr>
-<tr><td><b>Group senders are not verified</b></td><td>The name is just text. Anyone with the channel key can post as anyone else.</td><td>#259; noted in the docs</td><td>v2, optional signing</td></tr>
+<h2>2. Problems in the current firmware</h2>
+<p>The third column lists where a problem has already been reported.</p>
+<h3>2.1. Delivery and congestion</h3>
+<table><thead><tr><th style="width:24%">Problem</th><th>Description</th><th style="width:18%">Reported in</th><th style="width:13%">Addressed in</th></tr></thead><tbody>
+<tr><td><b>No retry between repeaters</b></td><td>A repeater does not check whether the next repeater on the route received the packet. If one link fails, the message is lost, and the sender has to send it again over the whole route.</td><td><a href="https://github.com/meshcore-dev/MeshCore/issues/1342">#1342</a>, <a href="https://github.com/meshcore-dev/MeshCore/pull/2670">#2670</a>, <a href="https://github.com/meshcore-dev/MeshCore/pull/2980">#2980</a></td><td>Stage 1</td></tr>
+<tr><td><b>Every repeater relays every flood</b></td><td>A repeater relays a flood even if all its neighbours have already received it. In areas with many repeaters, most of these relays are not needed.</td><td><a href="https://github.com/meshcore-dev/MeshCore/issues/4178">#4178</a></td><td>Stage 1</td></tr>
+<tr><td><b>Order of relays is random</b></td><td>Before it relays, a repeater waits for a random time of 0 to 2.5 packet lengths. The time does not depend on the number of repeaters nearby or on how many others a repeater can reach.</td><td><a href="https://github.com/meshcore-dev/MeshCore/issues/2123">#2123</a>, <a href="https://github.com/meshcore-dev/MeshCore/pull/2337">#2337</a></td><td>Stage 1</td></tr>
+<tr><td><b>Channel sensing is off by default</b></td><td>By default, a repeater does not notice most other transmissions before it transmits.</td><td>None found</td><td>Stage 1</td></tr>
+<tr><td><b>Routes are not compared</b></td><td>The first copy of a flood that arrives determines the route. This route often contains long and weak links.</td><td>Noted in the source</td><td>Stages 1 and 3</td></tr>
+<tr><td><b>Fixed timeout for floods</b></td><td>The sender waits the same time for a receipt over 1 hop and over 7 hops. In the model, on an idle network, {{late(2)}} of receipts arrived after the timeout when there were 2 repeaters in between, and {{late(4)}} when there were 4. Each timeout can cause another flood.</td><td>None found</td><td>Stage 1</td></tr>
+<tr><td><b>Newer packet versions are dropped</b></td><td>A repeater drops packets with a version number that it does not know. This makes it difficult to introduce any new packet format.</td><td>#259, #1450</td><td>Stage 2</td></tr>
 </tbody></table>
-<div class="note"><p>This document describes weaknesses in general terms. Details that weren’t already public have been reported to the project privately. If you find more, please do the same, on the Security tab of MeshCore’s repository.</p></div>
+<h3>2.2. Security</h3>
+<table><thead><tr><th style="width:24%">Problem</th><th>Description</th><th style="width:18%">Reported in</th><th style="width:13%">Addressed in</th></tr></thead><tbody>
+<tr><td><b>AES in ECB mode with a 2-byte check</b></td><td>Equal 16-byte blocks of text produce equal encrypted blocks. The integrity check has 2 bytes, so a forged packet is accepted once in about 65,536 attempts. Blocks can be rearranged.</td><td><a href="https://github.com/meshcore-dev/MeshCore/issues/259">#259</a>; proposed fixes in <a href="https://github.com/meshcore-dev/MeshCore/pull/1450">#1450</a>, <a href="https://github.com/meshcore-dev/MeshCore/pull/1677">#1677</a></td><td>Version 2</td></tr>
+<tr><td><b>Receipts can be computed by others</b></td><td>Most receipts are sent unencrypted. They are a short hash, without a key, of the time, the text and the sender’s public key. A person who guesses the text of a message can confirm the guess, or send a false receipt.</td><td><a href="https://github.com/dkuenzel/meshcore-home-gateway/pull/48">Another project</a>; not found in MeshCore’s tracker</td><td>Partly stage 1, version 2</td></tr>
+<tr><td><b>Type and addresses are not authenticated</b></td><td>The integrity check covers only the encrypted text. The packet type and addresses of a copied packet can be changed.</td><td>#259</td><td>Version 2</td></tr>
+<tr><td><b>Incomplete replay protection</b></td><td>Protection against packets that are recorded and sent again is incomplete.</td><td>#259, #1450; a comment in the source</td><td>Partly stage 1, version 2</td></tr>
+<tr><td><b>One key for all purposes</b></td><td>The same shared secret is used for encryption and authentication in both directions, and it is never changed. If the key of a device is stolen, all recorded messages can be decrypted.</td><td>#259, #1677</td><td>Version 2</td></tr>
+<tr><td><b>Senders in groups are not verified</b></td><td>The sender’s name is part of the text. Every member of a channel can use any name.</td><td>#259; noted in the documentation</td><td>Version 2, optional</td></tr>
+</tbody></table>
+<p>This document describes security problems in general terms. Details that were not public have been reported to the project privately. If you find further problems, please report them on the Security tab of MeshCore’s repository.</p>
 
-<h2>2. How much better it could be</h2>
-<p>The charts on the first page compare the same networks with different firmware. “Quiet”, “medium” and “busy” stand for 0.5, 2 and 5 group messages a minute in the whole network, plus everything else that goes with them. With today’s firmware, a channel is then in use {{f('quiet','today','channel_busy')}}, {{f('medium','today','channel_busy')}} and {{f('busy','today','channel_busy')}} of the time. As in <a href="https://analyzer.on8ar.eu">Belgium and around</a>, a typical repeater has about 3 known neighbours, and the best-connected ones more than 20.</p>
-<p><b>Airtime efficiency</b> shows how well the channel is used. It compares the airtime with what an all-knowing planner would need: one who knows every link, uses the fewest repeaters that reach the same people with the same messages, and never has to send anything twice. That planner would be at 100%. Today’s firmware gets {{f('medium','today','efficiency')}} with medium traffic, and stage 1 {{f('medium','stage 1','efficiency')}}. A real network can’t come near 100%, because repeaters don’t know everything and lost packets have to be sent again.</p>
-<h3>What fills the air</h3>
-<p>Chat is less than half of it. More than a third goes to requests to repeaters (logins, status, telemetry), their answers, and the routes that nodes return to each other. Another fifth is adverts. Drafts up to number 7 left these out.</p>
-<div class="fig"><img src="../../docs/figures/traffic-mix.svg"><p class="cap">Share of the airtime of all repeaters. Real networks: public analyzers, 26 December 2026. The model: today’s firmware, medium traffic.</p></div>
-<p>Adding them did change the results. All of these packets are either flooded like a message or follow a route, so <b>the same rules apply to them</b>: hop retries and detours save requests, and needless relays of adverts and login floods are left out too. Requests gain the most, since a request and its answer both have to arrive. Group messages gain less than the earlier drafts said, because the channel is fuller: {{f('medium','today','group_reach')}} of people are reached today with medium traffic, and {{f('medium','stage 1','group_reach')}} with stage 1. Adverts still flood to everybody, as today. They are relayed by fewer repeaters, and they reach more people: {{f('medium','stage 1','advert_reach')}} instead of {{f('medium','today','advert_reach')}}.</p>
-<h3>Does everybody gain?</h3>
-<p>Averages can hide people who lose. So each person is also compared with <b>the same person</b> on today’s firmware. This ruled out several designs that looked good on average, among them the one in the early drafts of this proposal.</p>
-<div class="fig"><p class="ft">Share of all group messages that each person receives</p><img src="../../docs/figures/everybody.svg"><p class="cap">Every point on a line is one person in one of 12 networks, from the worst to the best served.</p></div>
+<h2>3. Simulation results</h2>
+<h3>3.1. Traffic levels and metrics</h3>
+<p>The quiet, medium and busy networks in figure 1 carry 0.5, 2 and 5 group messages per minute, and other traffic in proportion. With the current firmware, the channel is in use for {{f('quiet','today','channel_busy')}}, {{f('medium','today','channel_busy')}} and {{f('busy','today','channel_busy')}} of the time. A typical repeater has about 3 neighbours, and the hubs have more than 20. This is similar to the <a href="https://analyzer.on8ar.eu">network in Belgium and surrounding countries</a>.</p>
+<p>The metrics are:</p>
+<ul><li><b>People reached by a group message:</b> the average share of people who receive a group message.</li>
+<li><b>Worst-served tenth:</b> the same average, but only for the 10% of people who receive the fewest group messages.</li>
+<li><b>Private messages confirmed:</b> the share of private messages for which the sender receives a receipt, within 30 seconds or at any time.</li>
+<li><b>Requests answered:</b> the share of requests to repeaters for which the answer arrives.</li>
+<li><b>Airtime efficiency:</b> the minimum airtime that is needed to deliver the same messages to the same people, divided by the airtime that was used. The minimum assumes that all links are known in advance, that the smallest possible number of repeaters relays each packet, and that nothing has to be sent twice. A value of 100% cannot be reached in practice.</li></ul>
+<h3>3.2. Types of traffic</h3>
+<p>In two real networks, group messages use about a third of the airtime. Requests to repeaters, their answers, and returned routes use 36 to 40%. Adverts use 18 to 20%. Earlier drafts of this document simulated only group messages and private messages. This draft includes all of these types.</p>
+<div class="fig keep"><p class="ft">Figure 2. Share of repeater airtime by type of traffic.</p><img src="../../docs/figures/traffic-mix.svg"><p class="cap">Real networks: public analyzers, 26 December 2026. Model: current firmware, medium traffic.</p></div>
+<p>The changes in stage 1 apply to all types. Requests and private messages on a known route use hop retries and detours. Relays that are not needed are left out for all floods, including adverts and logins.</p>
+<p>Including the additional traffic changed the results. The benefit for requests is large, because both the request and the answer have to arrive. The benefit for group messages is smaller than in earlier drafts, because the channel is used more: with medium traffic, a group message reaches {{f('medium','today','group_reach')}} of people with the current firmware and {{f('medium','stage 1','group_reach')}} with stage 1. Adverts are still flooded to the whole network. They reach {{f('medium','stage 1','advert_reach')}} of people instead of {{f('medium','today','advert_reach')}}.</p>
+<h3>3.3. Results for individual people</h3>
 <p>{{worse_text()}}</p>
-<p><b>What gets worse:</b> {{delay_text()}}</p>
-<div class="fig keep"><p class="ft">Other kinds of networks and habits, with medium traffic</p><img src="../../docs/figures/networks.svg"><p class="cap">In percent. Higher is better in every column. 8 random networks for each line. The numbers belong to stage 1.</p></div>
+<div class="fig keep"><p class="ft">Figure 3. Share of all group messages that each person receives.</p><img src="../../docs/figures/everybody.svg"><p class="cap">Each point on a line is one person in one of 12 networks. People are sorted from the lowest to the highest share.</p></div>
+<h3>3.4. Other types of networks</h3>
+<p>Stage 1 was also simulated with other numbers of repeaters, other radio settings, and other user behaviour. All metrics improved in all of these cases.</p>
+<div class="fig keep"><p class="ft">Figure 4. Results for other networks, with medium traffic, in percent.</p><img src="../../docs/figures/networks.svg"><p class="cap">8 random networks for each row. The numbers are the results of stage 1. “Evenly spread” networks have no hubs.</p></div>
+<h3>3.5. Disadvantages</h3>
+{{delay_text()}}
 
-<h2>3. Stage 1: improvements available now, fully compatible</h2>
-<p>None of these changes alter what old nodes receive or how they read it. To check that, the real packet-handling code from six releases (v1.9.1 to v1.19.0) was compiled and fed test packets. All six passed on a packet whose route had been rewritten around a dead repeater, and all six ignored repeats.</p>
-<table><thead><tr><th style="width:23%">Change</th><th>What a new node does</th><th style="width:23%">Existing work</th></tr></thead><tbody>
-<tr><td><b>Retry each hop</b></td><td>After passing a packet on, listen for the next repeater to do the same. If nothing is heard, send again, up to twice.</td><td>#2670 and #2980. In #2670’s test over weak links, delivery rose from 81 to 96 of 100</td></tr>
-<tr><td><b>Share a neighbour map</b></td><td>Tell direct neighbours whom you hear, and how well. If the next repeater on a route stays silent, send the packet around it.</td><td>New; builds on the existing neighbour list</td></tr>
-<tr><td><b>Take turns</b></td><td>When a flood arrives, the repeater that can reach the most others goes first. The maps tell each one where it stands. If another copy arrives in the meantime, wait once more.</td><td>New. Today it is chance</td></tr>
-<tr><td><b>Leave out needless relays</b></td><td>Stay silent only if <i>every</i> neighbour has probably heard the packet from others. If in doubt, relay.</td><td><a href="https://github.com/meshcore-dev/MeshCore/pull/3019">#3019</a> (similar), #4178 (simpler)</td></tr>
-<tr><td><b>Home repeaters</b></td><td>Whoever hears at most three repeaters well tells the best one. That one never stays silent. After a restart, a repeater leaves out nothing for 15 hours, until it knows who depends on it.</td><td>Registered clients in #3019</td></tr>
-<tr><td><b>Put private messages first</b></td><td>When packets queue up, group messages and adverts wait. Sense the channel before sending, also for packets that this radio can’t follow.</td><td><code>set cad on</code> exists but is off by default</td></tr>
-<tr><td><b>Better retry timers</b></td><td>Allow for distance and load, and take turns between the known route and a flood. Only where at least half of the repeaters are new.</td><td>None found</td></tr>
-<tr><td><b>Tighten security where possible</b></td><td>Reject repeated message timestamps. Send receipts inside the encrypted route-return packet, which v1 already understands. Not yet tested.</td><td>Timestamp check proposed in #259</td></tr>
+<h2>4. Stage 1: changes to forwarding</h2>
+<p>Stage 1 does not change what existing nodes receive or how they interpret it. This was checked by compiling the packet handling code of six releases (v1.9.1 to v1.19.0) and passing test packets to it. All six releases forwarded a packet whose route had been changed to avoid a failed repeater, and all six ignored repeated packets.</p>
+<h3>4.1. Overview</h3>
+<table><thead><tr><th style="width:19%">Change</th><th>Behaviour of an updated node</th><th style="width:25%">Related work</th></tr></thead><tbody>
+<tr><td><b>Hop retries</b></td><td>After forwarding a packet on a route, a repeater listens for the next repeater to forward it. If it hears nothing, it sends the packet again, at most twice.</td><td><a href="https://github.com/meshcore-dev/MeshCore/pull/2670">#2670</a>, <a href="https://github.com/meshcore-dev/MeshCore/pull/2980">#2980</a>. In a radio test of #2670 with weak links, delivery increased from 81 to 96 of 100</td></tr>
+<tr><td><b>Neighbour maps</b></td><td>A repeater sends its direct neighbours a list of the repeaters that it hears and the signal strength of each.</td><td>New. Uses the existing neighbour list</td></tr>
+<tr><td><b>Detours</b></td><td>If the next repeater on a route does not respond after all retries, the packet is sent through another repeater that can reach the one after it.</td><td>New</td></tr>
+<tr><td><b>Relay order</b></td><td>When a flood arrives, the repeater that can reach the most other repeaters relays first. The others wait. A repeater determines its position from the neighbour maps.</td><td>New. <a href="https://github.com/meshcore-dev/MeshCore/pull/2337">#2337</a> adjusts the delays to the number of neighbours</td></tr>
+<tr><td><b>Leaving out relays</b></td><td>A repeater does not relay a flood if every one of its neighbours has probably received it from another repeater. If this is not certain enough, it relays.</td><td><a href="https://github.com/meshcore-dev/MeshCore/pull/3019">#3019</a> (similar), #4178 (simpler)</td></tr>
+<tr><td><b>Home repeaters</b></td><td>A radio that hears three repeaters or fewer informs the best one. That repeater then relays all floods.</td><td>Registered clients in #3019</td></tr>
+<tr><td><b>Priority</b></td><td>If several packets are waiting, group messages and adverts are sent after private messages and requests. Channel sensing is on by default.</td><td><code>set cad on</code> exists</td></tr>
+<tr><td><b>Timeouts</b></td><td>The time that a companion waits for a receipt depends on the distance and on the traffic. This is used only if at least half of the repeaters that the companion hears have been updated.</td><td>None found</td></tr>
+<tr><td><b>Security</b></td><td>Repeated message timestamps are rejected, and receipts are sent inside the encrypted packet that returns the route. This part is not implemented.</td><td>Timestamp check proposed in #259</td></tr>
 </tbody></table>
-<h3>Why home repeaters</h3>
-<p>Many people put a repeater on their roof and carry a small radio in the house below it. Others live miles from the only two or three repeaters they hear. Those repeaters may hear dozens of others and conclude that everybody is covered. But the maps show repeaters, not people. So each companion, room server and sensor works out how many repeaters it hears well. If there are at most three, it sends the best one a tiny packet about twice a day, which nobody relays and which carries a random ID. Radios with old firmware can’t do that, so repeaters watch out for them: now and then, everybody relays what a person sends. If few others do, the repeater takes care of that person too.</p>
-<h3>What each part brings</h3>
-<div class="fig keep"><img src="../../docs/figures/parts.svg"><p class="cap">Each change added to today’s firmware by itself, in percent, with medium traffic. The dashed line is today. “...” means together with the line above.</p></div>
-<h3>While only some have updated</h3>
-<p>There is no threshold to wait for. Repeaters bring most of the gain, even if all companions stay as they are, and the best-connected ones are the best place to start:</p>
-<div class="fig keep"><img src="../../docs/figures/updating.svg"><p class="cap">Who has updated, on networks with medium traffic, in percent. The dashed line is today’s firmware everywhere.</p></div>
-<h3>What repeaters should know about each other</h3>
-<p>Today, a repeater keeps one signal reading for each neighbour and only displays it. Nothing in its forwarding uses it. It also has no idea how well its neighbours hear <i>it</i>, although links are often lopsided: a repeater on a tower with a strong transmitter may reach you easily and never hear your answer.</p>
-<p>Internet routers solve this by exchanging routing tables, which a LoRa mesh can’t afford. Telling only the direct neighbours is cheap, though, and it’s enough to give each repeater a view two hops deep, in both directions:</p>
-<table class="keep"><thead><tr><th>What a repeater sends</th><th class="n">Share of its time spent sending it</th></tr></thead><tbody><tr><td>A signed list of its links twice an hour, to direct neighbours only (proposed, and included in all results)</td><td class="n">{{map_share()}}</td></tr><tr><td>The same list flooded to everyone, in the style of Internet routing</td><td class="n">about {{map_flooded()}}</td></tr><tr><td>For scale: everything that it sends today, with medium traffic</td><td class="n">{{sends_today()}}</td></tr></tbody></table>
-<p>Location and height are worth advertising too, as an option for fixed repeaters. Adverts already carry latitude and longitude, and height above ground and antenna gain would fit in a spare 2-byte field. An app could combine them with a terrain map to plan sites and suggest first routes. A measured signal should always win over such a prediction, because trees, buildings and local noise are not on the map. Signal travel time doesn’t matter at these speeds: 100 km takes 0.33 ms, and a single LoRa symbol takes 2 to 4 ms.</p>
+<h3>4.2. Neighbour maps</h3>
+<p>A repeater currently stores one signal reading for each neighbour and uses it only for display. It does not know how well its neighbours receive its own transmissions. Links often differ by direction. For example, a repeater with a high antenna and high transmit power may be received at a distance from which it cannot receive the answer.</p>
+<p>With this proposal, each repeater sends a signed list of its links about twice per hour. The list is sent only to direct neighbours and is not relayed. From these lists, a repeater knows the links of its neighbours in both directions. The following table shows the cost:</p>
+<table class="keep"><thead><tr><th style="width:62%">Transmission</th><th class="n">Share of time that a repeater spends sending it</th></tr></thead><tbody>
+<tr><td>List of links, twice per hour, to direct neighbours only (proposed, included in all results)</td><td class="n">{{map_share()}}</td></tr>
+<tr><td>The same list, flooded to the whole network</td><td class="n">about {{map_flooded()}}</td></tr>
+<tr><td>For comparison: all transmissions of a repeater today, with medium traffic</td><td class="n">{{sends_today()}}</td></tr>
+</tbody></table>
+<p>Repeaters could also advertise their height and antenna gain in a spare 2-byte field of the advert. An app could use this with a terrain map to plan new sites. This is optional and not implemented. Measured signal strength should always be preferred to such a prediction.</p>
+<h3>4.3. Home repeaters</h3>
+<p>Neighbour maps contain repeaters but not companions. A repeater could therefore conclude that all its neighbours have received a packet, although a companion nearby has not. This affects people who hear only a few repeaters, for example because they live at the edge of the network, or because they use a radio indoors below their own repeater.</p>
+<p>Each companion, room server and sensor therefore counts the repeaters that it hears well. If there are three or fewer, it sends a short notice to the best one about twice per day. The notice contains a random ID and is not relayed. A repeater that has received such a notice relays all floods.</p>
+<p>Radios with existing firmware do not send this notice. For these radios, all repeaters relay a part of the packets that they receive directly from a person (every advert, and one in four other packets). If a repeater observes that fewer than three others do so, it assumes that the person depends on it, and relays all floods for the next 7 days.</p>
+<p>This information is not stored permanently. After a restart, a repeater relays all floods for 15 hours, until it has received the notices again.</p>
+<h3>4.4. Effect of each change</h3>
+<p>Figure 5 shows the effect of the changes, separately and in combination. The relay order together with leaving out relays has the largest effect. The new timeouts reduce the share of messages confirmed within 30 seconds when they are used alone. They are useful only together with the other changes. Hop retries with detours, without the other changes, had no clear effect on private messages: 56% were confirmed, compared with 59% with the current firmware. This difference is within the accuracy of the simulation. More requests were answered (54% instead of 48%).</p>
+<div class="fig keep"><p class="ft">Figure 5. Effect of the changes, with medium traffic, in percent.</p><img src="../../docs/figures/parts.svg"><p class="cap">The dashed line shows the current firmware. “+” means in addition to the row above. * Includes neighbour maps and home repeaters.</p></div>
+<h3>4.5. Partial deployment</h3>
+<p>Stage 1 does not require a minimum number of updated nodes. With a part of the nodes updated, the results are between those of the current firmware and those of a full update, or equal to the current firmware within the accuracy of the simulation. Most of the improvement comes from updated repeaters. Updating the repeaters with the most neighbours first gives slightly better results than updating at random.</p>
+<div class="fig keep"><p class="ft">Figure 6. Results by which nodes have been updated, with medium traffic, in percent.</p><img src="../../docs/figures/updating.svg"><p class="cap">The dashed line shows a network in which all nodes use the current firmware.</p></div>
+<h2>5. Stage 2: introducing version 2</h2>
+<p>In stage 2, the firmware can read and write version 2 packets. Private messages use version 2 as soon as both people have updated. This stage also prepares repeaters for native version 2 packets.</p>
+<h3>5.1. Behaviour of existing repeaters</h3>
+<p>The method depends on how existing repeaters handle packets that they do not know. This was tested with the same six releases:</p>
+<table class="keep"><thead><tr><th>Packet sent to an existing repeater</th><th>Flood</th><th>On a route</th></tr></thead><tbody>
+<tr><td>Version number 2 in the header</td><td>Dropped</td><td>Dropped</td></tr>
+<tr><td>New packet type with version number 1</td><td>Dropped</td><td>Forwarded</td></tr>
+<tr><td><b>Version 2 message inside a version 1 “group data” packet</b></td><td><b>Forwarded</b></td><td><b>Forwarded</b></td></tr>
+<tr><td>Advert with the unused capability field filled in</td><td>Read correctly and forwarded</td><td>Not tested</td></tr>
+</tbody></table>
+<p>Version 2 messages can therefore be carried inside version 1 “group data” packets. This adds one byte.</p>
+<h3>5.2. Additions to the firmware</h3>
+<ol><li><b>Carrier marker.</b> One value of the first byte of a “group data” packet is reserved. It means that the packet contains a version 2 message.</li>
+<li><b>Capability field.</b> A spare 2-byte field in the advert states which packet version the node can read, whether it forwards versions that it cannot read, and whether its owner allows native version 2 packets. Adverts are signed, so the field cannot be changed by others.</li>
+<li><b>Forwarding of unknown versions.</b> A repeater forwards packets of newer versions. It uses only the route and the last 8 bytes, which identify the packet. Such packets can use at most a tenth of the airtime. This also allows later versions to be introduced.</li>
+<li><b>The version 2 packet format,</b> with test vectors.</li></ol>
+<h3>5.3. Conditions for using each feature</h3>
+<p>Each feature is used as soon as the nodes that it depends on support it:</p>
+<table><thead><tr><th style="width:27%">Feature</th><th style="width:30%">Nodes that must support it</th><th>How this is determined</th></tr></thead><tbody>
+<tr><td>Version 2 private messages</td><td>The two people</td><td>From each other’s adverts. Existing repeaters forward these messages</td></tr>
+<tr><td>Version 2 group channel</td><td>All members</td><td>A person creates a channel with a name that begins with <code>v2:</code>. Existing apps can do this</td></tr>
+<tr><td>Hop receipts and detours</td><td>Two neighbouring repeaters</td><td>From each other’s neighbour maps</td></tr>
+<tr><td>Native version 2 on a known route</td><td>Every repeater on the route</td><td>From the adverts of these repeaters</td></tr>
+<tr><td>Native version 2 floods</td><td>Nearly all repeaters in the area. For group messages, all of them</td><td>By the rules in section 5.4</td></tr>
+<tr><td>End of version 1</td><td>Everyone</td><td>Not automatic. This would be a separate decision</td></tr>
+</tbody></table>
+<h3>5.4. Native floods</h3>
+<p>Existing repeaters drop native version 2 packets. If a single old repeater connects some people to the network, a native flood does not reach them.</p>
+<p>Figure 7 shows the effect. On average, native floods reach as many people as floods do today if slightly more than 80% of the repeaters can forward them. The worst-served tenth of people receive more than today only if nearly all repeaters can forward them. The following rules are therefore used:</p>
+<ul><li>A trial begins when 95% of the repeaters in the area have been ready for 7 days. During the trial, one in four repeater adverts is sent as a native packet, and each node compares how many adverts of each kind arrive.</li>
+<li>Native floods are used for private messages when native adverts have arrived at least 90% as often as others over 28 days, on 7 days in a row, and at least 30 were counted. If a private message is not confirmed, it is sent again inside a version 1 packet.</li>
+<li>Group messages have no receipts. They are sent as native packets only if every repeater in the area is ready.</li>
+<li>Native floods are no longer used if native adverts arrive less than 75% as often on 7 days in a row, or if fewer than 90% of the repeaters are ready.</li></ul>
+<div class="fig keep small"><p class="ft">Figure 7. Reach of native version 2 floods.</p><img src="../../docs/figures/native-threshold.svg"><p class="cap">Medium traffic. Old repeaters are distributed at random.</p></div>
+<p>Until these conditions are met, floods are carried inside version 1 packets. They are equally secure and one byte longer. The values for adverts were chosen with a separate model of a node over three years:</p>
+<table class="keep wraphead"><thead><tr><th style="width:17%">Repeaters heard</th><th class="n">Native adverts that arrive, relative to others</th><th class="n">Time in use, with limits of 95% and 85% over 7 days</th><th class="n">Time in use, with the limits above</th><th class="n">Days until first use (median)</th></tr></thead><tbody>{{switching_table()}}</tbody></table>
+<p>A node that hears about 10 repeaters or fewer usually does not receive enough adverts to finish the trial. It continues to use version 1 packets as carriers.</p>
+<p>Once a contact has sent a valid version 2 message, version 1 messages in the name of that contact are refused. Otherwise, an attacker could cause people to return to version 1. If a contact installs older firmware, its next signed advert says so, and version 1 messages are accepted again.</p>
+<h3>5.5. Areas and their borders</h3>
+<p>An area is not a fixed region. Each node keeps its own list of the repeaters that relayed a packet that it received in the past 7 days. This list is its area. Two nodes that are close to each other have similar lists, and there is no common border. For example, if messages from New Hampshire reach a node in New York, the list of that node includes the repeaters on the way, including those in New Hampshire.</p>
+<p>All nodes with version 2 can read both forms at any time. Two nodes that have come to different conclusions can therefore still read each other’s messages. If one part of a large network has been updated and another has not, the effect depends on the type of message:</p>
+<ul><li><b>Known route:</b> The sender checks each repeater on the route. If one of them is old, the message is carried inside version 1 packets. A border has no effect.</li>
+<li><b>Private message as a flood:</b> If the first attempt is a native packet, it stops at the old repeaters. After the timeout, the message is sent again inside a version 1 packet and arrives. The cost is one timeout.</li>
+<li><b>Group message:</b> If the sender has received anything by way of an old repeater in the past 7 days, it uses version 1 packets as carriers, and the message crosses the border.</li></ul>
+<p>There are two limitations. First, on a large connected network, a few old repeaters far away are enough to prevent the use of native floods. The only cost is one additional byte per packet, but the better routes of native floods are not available. Second, if a sender has not received anything by way of the old repeaters in the past 7 days, they are missing from its list. It can then send native group messages that people behind these repeaters do not receive, and the sender is not informed. A test with the prototype confirmed this.</p>
+<p>The proposed solution is to make this decision in each repeater instead of in the sender. A repeater with an old neighbour would relay a native flood inside a version 1 packet. The encrypted part is identical in both forms, so the repeater needs no keys. The rules in section 5.4 would then probably no longer be needed. This has not been implemented or simulated.</p>
 
-<h2>4. Stage 2: ship version 2 switched off</h2>
-<p>This stage puts the v2 code on devices, lets it carry private messages between people who both have it, and prepares repeaters for the change. All of that depends on how old repeaters treat packets they don’t recognise, so this was tested in the same six releases:</p>
-<table class="keep"><thead><tr><th>Packet sent to an old repeater</th><th>Flood</th><th>Routed</th></tr></thead><tbody>
-<tr><td>Marked with the v2 version number</td><td>Dropped</td><td>Dropped</td></tr><tr><td>New packet type with a v1 header</td><td>Dropped</td><td>Forwarded</td></tr><tr><td><b>v2 message inside a v1 “group data” packet</b></td><td><b>Forwarded</b></td><td><b>Forwarded</b></td></tr><tr><td>Advert with the unused capability field filled in</td><td>Read correctly and forwarded</td><td>Not tested</td></tr></tbody></table>
-<p>So v2 can start out as a passenger inside v1 packets, for one extra byte, while ordinary v1 traffic carries on unchanged. Four things have to ship for this:</p>
-<ol><li>A <b>carrier</b>. One marker value at the start of “group data” packets is reserved to mean “v2 inside”. Old repeaters pass these packets along without looking inside.</li>
-<li>A <b>capability field</b>. The first spare 2-byte field in adverts says which version a node understands, whether it passes on versions it doesn’t know, and whether its owner allows native v2. Adverts are signed, so nobody can change this on the way. It takes 2 bytes of the space shared with the node’s name.</li>
-<li><b>Passing on what you don’t understand.</b> From this release on, a repeater forwards newer versions by reading only the route and the last 8 bytes, for up to a tenth of the airtime. Those 8 bytes identify the packet and never change, so repeats are still recognised. With this in place, a version 3 would never run into today’s problem.</li>
-<li>The <b>v2 code itself</b>, complete with shared test vectors, but with native packets switched off.</li></ol>
-<h3>Turning it on without a flag day</h3>
-<p>One switch for the whole network would make everybody wait for the last repeater. Instead, each feature waits only for the nodes it depends on:</p>
-<table><thead><tr><th style="width:29%">Feature</th><th style="width:29%">Who must be ready</th><th>When it turns on</th></tr></thead><tbody>
-<tr><td><b>Secure private messages</b></td><td>The two people</td><td>As soon as each has the other’s v2 advert. Works through old repeaters</td></tr>
-<tr><td><b>Secure group channel</b></td><td>Every member</td><td>When somebody creates a channel whose name begins with <code>v2:</code>. That works with today’s apps</td></tr>
-<tr><td><b>Hop receipts, detours</b></td><td>Two neighbouring repeaters</td><td>When they hear each other’s neighbour map</td></tr>
-<tr><td><b>Native v2 on a known route</b></td><td>Every repeater on that route</td><td>Route by route, from the repeaters’ adverts</td></tr>
-<tr><td><b>Native v2 floods</b></td><td>Nearly all repeaters in the area. For group messages, all of them</td><td>Area by area, by the rules below</td></tr>
-<tr><td><b>Dropping v1</b></td><td>Everyone</td><td>Never automatically. That is a separate decision for the community</td></tr></tbody></table>
-<div class="keep"><h3>When an area switches over</h3>
-<div class="fig" style="display:grid;grid-template-columns:1.35fr 1fr;gap:16pt;align-items:center"><img src="../../docs/figures/native-threshold.svg"><p style="margin:0;font-size:10.3pt">Old repeaters drop native packets, so around hubs a single one can cut off many people. The average is as good as today once a little more than 80% of the repeaters are ready. But the <b>worst-served</b> are better off only when nearly all are.<br><br>So a trial starts at <b>95%</b>, and then helps private messages, which are sent again if they get lost. <b>Group messages wait until every repeater is ready.</b> Waiting costs almost nothing: until then, they travel inside v1 packets, for one byte more. Known routes don’t wait for the area.</p></div></div>
-<div class="keep"><p>Each node decides for its own area from what it hears, without a central server or a synchronised clock:</p>
-<div class="fig">{{svg('states.svg')}}</div></div>
-<p>Only repeaters that were seen relaying real traffic in the past week are counted, so fake or abandoned ones carry no weight. If two repeaters share a short ID and one of them isn’t ready, neither counts.</p>
-<p>In the trial, one repeater advert in four is sent as native v2. Those adverts are sent anyway, so measuring this way takes no extra airtime, though old nodes miss one in four while it lasts. An area turns on when native adverts have arrived at least 90% as often as plain ones over 28 days, for 7 days in a row and with at least 30 of them counted. It falls back after 7 days in a row below 75%.</p>
-<p>The limits for arrivals replace an earlier version, which used one week of adverts and limits of 95% and 85%. A repeater sends an advert only every 47 hours, so a week is far too little to go by, and that version almost never turned on. A small model of one node listening for three years shows the difference:</p>
-<table class="keep wraphead"><thead><tr><th style="width:17%">Repeaters heard</th><th class="n">V2 gets through, against v1</th><th class="n">Time switched on, earlier rules</th><th class="n">Time switched on, these rules</th><th class="n">Days until on (median)</th></tr></thead><tbody>{{switching_table()}}</tbody></table>
-<p>Nodes that hear only about 10 repeaters seldom collect enough evidence, so those areas mostly stay in the trial and keep sending v2 inside v1 packets. That is just as secure and costs one byte more.</p>
-<p>If something goes wrong, a private message that isn’t confirmed is sent again inside a v1 packet. Group messages have no receipts, so they stay inside v1 packets until every repeater in the area is ready. Finally, once a contact has sent a valid v2 message, v1 messages claiming to be from them are refused. Otherwise an attacker could push people back to v1. A contact who really goes back to older firmware says so in their next advert, which is signed.</p>
-
-<h2>5. Stage 3: version 2</h2>
-<div class="keep"><h3>Packet format</h3>
-<p>The outer part keeps v1’s layout, so that Stage 2 repeaters can pass it on without understanding the rest. Sizes are in bytes:</p>
+<h2>6. Stage 3: version 2</h2>
+<h3>6.1. Packet format</h3>
+<p>The first part of the packet has the same layout as in version 1. Repeaters from stage 2 can therefore forward it even if they do not support version 2. Sizes are in bytes.</p>
 <div class="frame"><div style="flex:1.1"><b>Header</b><br>1<br>version = 2</div><div style="flex:1.1"><b>Region</b><br>0 or 4<br>as v1</div><div style="flex:1.1"><b>Path length</b><br>1</div><div style="flex:1.3"><b>Path</b><br>2 per hop</div><div class="a" style="flex:1.2"><b>Hop field</b><br>1<br>cost or count</div><div class="a" style="flex:1.1"><b>To</b><br>2</div><div class="a" style="flex:1.1"><b>From</b><br>2</div><div class="a" style="flex:1.2"><b>Counter</b><br>4</div><div class="s" style="flex:1.7"><b>Encrypted type and text</b><br>1 + text</div><div class="s" style="flex:1.1"><b>Tag</b><br>8</div></div>
-</div>
-<p class="sm">Grey is what any Stage 2 repeater reads, together with the last 8 bytes, which identify the packet. Light blue is read by v2 nodes. Darker blue is the encrypted text and its integrity tag. The tag covers the version, the type, both addresses and the counter, but not the fields that relays change.</p>
-<table><thead><tr><th style="width:24%">Part</th><th>Proposal</th></tr></thead><tbody>
-<tr><td><b>Encryption</b></td><td>AES-SIV with an 8-byte tag. If a counter is ever reused, it reveals only whether two messages were the same. Two details differ from the standard, and the <a href="https://github.com/jasonkresch/meshcore-v2-proposal/blob/main/docs/crypto-review.md">review notes</a> list them with every known weakness. The ChaCha20-Poly1305 design in #1677 would fit this plan as well.</td></tr>
-<tr><td><b>Keys</b></td><td>HKDF derives separate keys for each direction and purpose.</td></tr>
-<tr><td><b>Key renewal</b></td><td>Radios exchange fresh keys soon after first contact, and then every 30 days or 1,000 messages, inside ordinary messages and without the user noticing. A stolen device key then no longer opens old recordings. If a message with new keys isn’t confirmed, the next try goes back to the old ones, so nothing is lost if somebody is offline.</td></tr>
-<tr><td><b>Replay protection</b></td><td>A 4-byte counter per contact that follows the clock, so that two radios can share an identity, and lost storage does no harm. The receiver saves the highest one seen with the contact.</td></tr>
-<tr><td><b>Trying again</b></td><td>Each attempt gets a new counter, so that repeaters don’t take it for a repeat of the last one. The time and the text stay the same, by which the recipient recognises it and shows it once.</td></tr>
-<tr><td><b>Receipts</b></td><td>The message counter and a 4-byte keyed tag. Only the real recipient can make one, and it says nothing about the text.</td></tr>
-<tr><td><b>Groups</b></td><td>2-byte channel and sender IDs, with a counter per sender. An optional 64-byte signature proves who posted. The channel’s name says which kind it is, so today’s apps can create and share both.</td></tr>
-<tr><td><b>Finding routes</b></td><td>Each relay adds the cost of its link to the flood. The recipient waits briefly, then returns the best route and a backup.</td></tr>
-<tr><td><b>Broken routes</b></td><td>The repeater looks for a way around in its neighbour maps. If there is none, it tells the sender, who switches to the backup route. The recipient reports any detour that worked, so both sides learn it.</td></tr>
-<tr><td><b>Moving users</b></td><td>If the last hop fails, that repeater starts a small local flood of about 2 hops to find the person nearby.</td></tr>
-<tr><td><b>Offline users</b></td><td>A chosen repeater or room server holds messages until the person is back. Apps show “stored” and “delivered” separately. Related: <a href="https://github.com/meshcore-dev/MeshCore/issues/3519">#3519</a>. An idea for later: neither simulated nor written.</td></tr></tbody></table>
-<h3>What it costs and what it adds</h3>
-<p>The security costs little airtime. V1 spends 9 to 24 bytes per message on addresses, check, timestamp and padding, or 16.5 on average. V2 always spends 21. Longer route IDs and stronger receipts add a little as well:</p>
-<table class="keep"><thead><tr><th>Airtime of one transmission, first of 4 links</th><th class="n">v1</th><th class="n">v2</th></tr></thead><tbody><tr><td>10-character message</td><td class="n">325 ms</td><td class="n">386 ms</td></tr><tr><td>30-character message</td><td class="n">488 ms</td><td class="n">488 ms</td></tr><tr><td>100-character message</td><td class="n">816 ms</td><td class="n">837 ms</td></tr><tr><td>Receipt</td><td class="n">263 ms</td><td class="n">284 ms</td></tr></tbody></table>
-<p>{{native_text()}} The bigger benefit is one that a simulator can’t show: messages and receipts that are designed to resist being read, forged, replayed or guessed.</p>
-<div class="fig"><p class="ft">After something changes</p><img src="../../docs/figures/recovery.svg"><p class="cap">Share of private messages confirmed within 30 seconds, among people who already had a route, in the 15 minutes after the change. Medium traffic.</p></div>
-<p>V2 would still not stop jamming, or somebody who records who transmits when, or a member of a group who posts under another member’s ID while signing is off. And the cryptography needs a specialist’s review before anyone relies on it.</p>
+<p class="sm">Grey: fields that every stage 2 repeater reads, together with the last 8 bytes. Light blue: fields that version 2 nodes read. Darker blue: the encrypted text and the integrity tag. The tag also authenticates the version, the type, both addresses and the counter. It does not authenticate the fields that repeaters change.</p>
+<h3>6.2. Functions</h3>
+<table><thead><tr><th style="width:22%">Function</th><th>Description</th></tr></thead><tbody>
+<tr><td><b>Encryption</b></td><td>AES-SIV with a tag of 8 bytes. If a counter is used twice by mistake, an observer learns only whether the two messages were identical. The construction differs from the standard in two details. The <a href="https://github.com/jasonkresch/meshcore-v2-proposal/blob/main/docs/crypto-review.md">review notes</a> describe these and all known weaknesses. The ChaCha20-Poly1305 design in #1677 could be used instead without changes to the rest of this proposal.</td></tr>
+<tr><td><b>Keys</b></td><td>Separate keys for each direction and purpose are derived with HKDF.</td></tr>
+<tr><td><b>Key renewal</b></td><td>Two radios exchange new keys after first contact, and then every 30 days or 1,000 messages. The keys are sent inside ordinary messages. A key that is stolen later does not decrypt messages from before the last renewal. If a message with a new key is not confirmed, the next attempt uses the previous key.</td></tr>
+<tr><td><b>Replay protection</b></td><td>Each message has a 4-byte counter that is based on the time. It never decreases. The recipient stores the highest counter of each contact.</td></tr>
+<tr><td><b>Repeated attempts</b></td><td>Each attempt has a new counter, so that repeaters do not discard it as a repeat. The recipient identifies the message by its time and text, and shows it once.</td></tr>
+<tr><td><b>Receipts</b></td><td>The counter of the message and a 4-byte tag that requires the shared key. A receipt contains no information about the text.</td></tr>
+<tr><td><b>Groups</b></td><td>Channel ID and sender ID with 2 bytes each, and a counter for each sender. An optional signature of 64 bytes proves who sent the message.</td></tr>
+<tr><td><b>Route selection</b></td><td>Each repeater adds the cost of its link to a flood. The recipient waits for a short time and returns the best route and a second route.</td></tr>
+<tr><td><b>Failed routes</b></td><td>If a repeater on the route does not respond and there is no detour, the sender is informed and uses the second route. If a detour was used, the recipient reports the new route.</td></tr>
+<tr><td><b>Recipient has moved</b></td><td>If the recipient does not respond, the last repeater sends the message as a flood that is limited to two further relays.</td></tr>
+<tr><td><b>Recipient is offline</b></td><td>A repeater or room server could store messages until the recipient is available. See <a href="https://github.com/meshcore-dev/MeshCore/issues/3519">#3519</a>. This is not implemented or simulated.</td></tr>
+</tbody></table>
+<h3>6.3. Cost</h3>
+<p>For addresses, integrity check, time and padding, version 1 uses 9 to 24 bytes per message, 16.5 on average. Version 2 uses 21 bytes. IDs in routes are longer.</p>
+<table class="keep"><thead><tr><th>Airtime of one transmission, first of 4 links</th><th class="n">Version 1</th><th class="n">Version 2</th></tr></thead><tbody>
+<tr><td>Message with 10 characters</td><td class="n">325 ms</td><td class="n">386 ms</td></tr>
+<tr><td>Message with 30 characters</td><td class="n">488 ms</td><td class="n">488 ms</td></tr>
+<tr><td>Message with 100 characters</td><td class="n">816 ms</td><td class="n">837 ms</td></tr>
+<tr><td>Receipt</td><td class="n">263 ms</td><td class="n">284 ms</td></tr>
+</tbody></table>
+<h3>6.4. Results</h3>
+<p>{{native_text()}} The security properties are not part of the simulation.</p>
+<div class="fig keep"><p class="ft">Figure 8. Private messages confirmed within 30 seconds after a change in the network.</p><img src="../../docs/figures/recovery.svg"><p class="cap">People who had a route before the change, during the first 15 minutes after it. Medium traffic.</p></div>
+<h3>6.5. Threats that are not addressed</h3>
+<p>Version 2 does not prevent jamming. An observer can still record when a radio transmits. In channels without signatures, a member can use the ID of another member. The cryptographic design has not been reviewed by an independent specialist. It should not be relied on before such a review.</p>
 
-<h2>6. What changes for repeater owners</h2>
-<p><b>Update, and leave the settings alone.</b> Identity, name, password, frequency, regions and limits stay as they are. What does change is some of today’s advice:</p>
-<table><thead><tr><th style="width:42%">Today</th><th>With stage 1</th></tr></thead><tbody>
-<tr><td>High sites often <a href="https://meshcorelearning.org/tuning-repeater-settings/">get a longer <code>txdelay</code></a>, so that local repeaters go first</td><td><b>The opposite, and by itself.</b> The repeater that reaches the most others goes first. Tuned delays are kept but no longer used</td></tr>
-<tr><td>Redundant repeaters get switched off to save airtime</td><td>They can stay on as spares. They are silent while others cover their neighbours, and step in when one fails</td></tr>
-<tr><td>More repeaters in a covered area add traffic</td><td>They add less, and help a little. Filling gaps helps more, and height beats number</td></tr>
-<tr><td>Your radio in the house may miss messages when the roof repeater is busy</td><td>It makes that one its home repeater. Nothing to pair or configure</td></tr>
-<tr><td><code>set cad on</code> is optional</td><td>Channel sensing is on</td></tr>
-<tr><td>Paths often use 1-byte IDs</td><td>Short ones still work. Longer ones are slightly better, because repeaters can tell their neighbours apart</td></tr></tbody></table>
-<p>Update <b>repeaters before companions, and well-connected ones first</b>. A bridge needs no setting: it gets every packet, even if the relay on the radio is left out. Numbers that look worse, but aren’t: fewer packets sent, and fewer repeaters shown under “heard by”.</p>
-<p><b>Switch the leaving out of relays off</b> (<code>set relay.cancel off</code>) if radios depend on you that never transmit, if others hear you but you don’t hear them, or in emergency networks where nothing may be missed. The <a href="https://github.com/jasonkresch/meshcore-v2-proposal/blob/main/docs/operators.md">guide for repeater owners</a> has the details.</p>
+<h2>7. Information for repeater owners</h2>
+<p>After the update, no settings have to be changed. Identity, name, password, frequency, regions and limits are kept. The following recommendations change:</p>
+<table><thead><tr><th style="width:43%">Current practice</th><th>With stage 1</th></tr></thead><tbody>
+<tr><td>Repeaters at high sites <a href="https://meshcorelearning.org/tuning-repeater-settings/">are given a longer <code>txdelay</code></a>, so that local repeaters relay first</td><td>The repeater that reaches the most others relays first. This is automatic. <code>txdelay</code> and <code>rxdelay</code> are kept but not used for floods</td></tr>
+<tr><td>Repeaters that are not needed are switched off to save airtime</td><td>They can stay on. They leave out relays while others reach their neighbours, and relay if one of the others fails</td></tr>
+<tr><td>Additional repeaters in a covered area add traffic</td><td>They add less traffic and improve delivery slightly. Repeaters in places without coverage are more useful</td></tr>
+<tr><td>A radio indoors may not receive messages from the owner’s repeater</td><td>The radio registers the repeater as its home repeater automatically</td></tr>
+<tr><td><code>set cad on</code> is optional</td><td>Channel sensing is on by default</td></tr>
+<tr><td>Routes often use 1-byte IDs</td><td>1-byte IDs still work. The simulations show no clear advantage of longer IDs</td></tr>
+</tbody></table>
+<p>Repeaters should be updated before companions, and repeaters with many neighbours first. A bridge needs no setting: it receives all packets, including those that are not relayed. After the update, a repeater sends fewer packets, and apps show fewer repeaters under “heard by”. This is expected.</p>
+<p>The command <code>set relay.cancel off</code> makes a repeater relay all floods. It should be used if radios that never transmit depend on the repeater, if the repeater is received by others but cannot receive them, or in emergency networks. The <a href="https://github.com/jasonkresch/meshcore-v2-proposal/blob/main/docs/operators.md">guide for repeater owners</a> contains further information.</p>
 
-<h2>7. Settings, and what the apps need</h2>
-<p>Many owners never change a setting, and today’s apps can’t show new ones. That leads to two rules. <b>First, the firmware measures instead of asking.</b> How long to wait before relaying, for example, depends on how many neighbours a repeater has. So it counts them, and there is nothing to configure. <b>Second, the few settings that are left start with a value that is right for nearly every owner.</b> Each one can be changed with a text command, so none of them needs a new app.</p>
-<table><thead><tr><th style="width:21%">Label</th><th>What it covers</th></tr></thead><tbody>
-<tr><td><span class="tag t1">Automatic</span></td><td>Hop retries and their timing, detours, who relays first, home repeaters, bridges, retry timers, version 2 for each contact, key renewal, switching to native version 2 by area</td></tr>
-<tr><td><span class="tag t2">Command</span></td><td><b>Repeaters:</b> <code>relay.cancel</code> (auto, off), <code>maps</code> (on, off), <code>relay.timing</code> (auto, manual), <code>v2.native</code> (on, off), <code>cad</code> (now on). <b>Companions:</b> <code>v2</code> and <code>v2.native</code> (on, off), <code>home.repeater</code> (auto, off), <code>cad</code> (now on). <b>Channels:</b> a name that begins with <code>v2:</code> or <code>v2s:</code> makes one secure, or secure and signed</td></tr>
-<tr><td><span class="tag t3">App: nice to have</span></td><td>A switch for secure channels, instead of typing <code>v2:</code>. Show which messages were secure. <b>Show when a contact has started over with new keys, or gone back to old firmware:</b> until then, the radio puts such notices into the chat with that contact. Explain smaller “heard by” numbers. Dim <code>txdelay</code> and <code>rxdelay</code> while they aren’t used. Switches for the commands above. A map of links</td></tr>
-<tr><td><span class="tag t4">App: required</span></td><td>Nothing. Earlier drafts listed secure and signed channels here</td></tr></tbody></table>
-<p>The <a href="https://github.com/jasonkresch/meshcore-v2-proposal/blob/main/docs/settings.md">register of settings</a> lists each one with its default and its label.</p>
+<h2>8. Settings and app support</h2>
+<p>Many owners do not change settings, and existing apps cannot display new ones. For this reason, a repeater measures the values that depend on its location, such as the number of its neighbours, and does not ask the owner for them. The remaining settings have a default value that is suitable for most owners. Each of them can be changed with a text command, so that no new app is needed.</p>
+<table><thead><tr><th style="width:23%">Category</th><th>Contents</th></tr></thead><tbody>
+<tr><td><b>Automatic</b></td><td>Hop retries, detours, relay order, home repeaters, bridges, timeouts, version 2 for each contact, key renewal, native version 2</td></tr>
+<tr><td><b>Text command</b></td><td>Repeaters: <code>relay.cancel</code> (auto, off), <code>maps</code> (on, off), <code>relay.timing</code> (auto, manual), <code>v2.native</code> (on, off), <code>cad</code> (now on by default).<br>Companions: <code>v2</code> and <code>v2.native</code> (on, off), <code>home.repeater</code> (auto, off), <code>cad</code> (now on by default).<br>Channels: a name that begins with <code>v2:</code> selects version 2, and <code>v2s:</code> selects version 2 with signatures</td></tr>
+<tr><td><b>App support useful</b></td><td>An option for version 2 channels instead of the name prefix. An indication that a message was sent with version 2. A warning if a contact has started again with new keys or has returned to older firmware (until then, the radio shows this as a message in the chat). A display of links. Settings for the commands above</td></tr>
+<tr><td><b>App support required</b></td><td>None</td></tr>
+</tbody></table>
+<p>The <a href="https://github.com/jasonkresch/meshcore-v2-proposal/blob/main/docs/settings.md">register of settings</a> lists all settings and their default values.</p>
 
-<h2>8. Development roadmap</h2>
-<p>The <i>stages</i> above are about what the network does. These are the <i>steps</i> to get there:</p>
-<table><thead><tr><th style="width:26%">Step</th><th>What happens</th><th style="width:34%">Done when</th></tr></thead><tbody>
-<tr><td><b>1. Check the prototype</b></td><td>Run it in a simulator that executes real firmware, such as MeshBench or MCSim. Then on a few radios, with old firmware among them, on a frequency of its own.</td><td>It behaves as the model says, or the model has been corrected</td></tr>
-<tr><td><b>2. Agree on the groundwork</b></td><td>For each change, an issue in MeshCore’s tracker before any code, as the project asks. Three reservations come first: the capability field, the carrier marker, and the rule to pass on unknown versions.</td><td>Maintainers accept or amend them</td></tr>
-<tr><td><b>3. Merge the routing changes</b> (stage 1)</td><td>Hop retries, then neighbour maps with turns and fewer relays, then the rest of section 3. Small pull requests, on repeaters first.</td><td>Each shows a gain in a field test that includes old repeaters</td></tr>
-<tr><td><b>4. Review the cryptography</b></td><td>By somebody other than its author. Can start now, next to the other steps.</td><td>Open questions are settled, and two independent implementations pass the same test vectors</td></tr>
-<tr><td><b>5. Merge version 2, switched off</b> (stage 2)</td><td>Secure private messages turn on contact by contact. Native packets wait for their area.</td><td>A release has it, and people use it</td></tr>
-<tr><td><b>6. Areas switch over</b> (stage 3)</td><td>Nothing to ship. Each area follows the rules of section 4.</td><td>Never everywhere at once. Retiring v1 is a separate decision, with long notice</td></tr></tbody></table>
-<h3>What exists already</h3>
-<p>All of the design is in the <a href="https://github.com/jasonkresch/MeshCore/tree/v2-prototype">prototype</a>. This is what was added to MeshCore’s <code>dev</code> branch, without tests and documentation. The links go to the <a href="https://github.com/jasonkresch/MeshCore/compare/v2-base...v2-prototype">differences on GitHub</a>, or to separate small patches that apply to <code>dev</code> directly:</p>
-<table><thead><tr><th style="width:39%">Part</th><th class="n" style="width:12%">New lines</th><th>Whose code</th><th style="width:24%">Look at it</th></tr></thead><tbody>{{code_table()}}</tbody></table>
-<p><b>Florian Sager’s hop retries (#2670) are used as he wrote them,</b> merged with his commits, and with the waiting times that he tuned on radios. The detours and version 2 are built on top. His other proposal, <a href="https://github.com/meshcore-dev/MeshCore/pull/3019">#3019</a>, leaves out relays as well, by measuring links with traces. It is an inspiration: <b>the code here is new and goes by neighbour maps</b>. So is the code for everything else in the table.</p>
-<p>What was tested on a PC: the real message code of old and new firmware together on simulated radios, with lost packets, dead repeaters, restarts at any moment, full flash, forged packets, and contacts who go back to old firmware. Another {{test_lines()}} lines are tests.</p>
-<p><b>Still to be written:</b> version 2 for repeater logins, requests and telemetry; messages that wait for people who are offline; really erasing old keys from flash; and builds for boards other than the RAK4631.</p>
-<h3>How you can help</h3>
-<ul><li>If you run a repeater: how many neighbours does it hear, and how busy is the channel? Real values would replace the model’s guesses.</li><li>If you develop firmware: check the claims about old releases, run the prototype in a simulator that executes real firmware, and try to break the switch-over rules in section 4.</li><li>If you have a few spare radios, above all RAK4631s: install the prototype on some of them and try it next to normal ones, on a frequency that nobody else uses.</li><li>If you maintain MeshCore: are the three reservations acceptable, and who should own the v2 specification?</li></ul>
+<h2>9. Development roadmap</h2>
+<h3>9.1. Steps</h3>
+<table><thead><tr><th style="width:23%">Step</th><th>Work</th><th style="width:31%">Complete when</th></tr></thead><tbody>
+<tr><td><b>1. Test the prototype</b></td><td>Run it in a simulator that executes real firmware. Then test it on a small number of radios together with existing firmware, on a separate frequency.</td><td>The results agree with the simulation, or the simulation has been corrected</td></tr>
+<tr><td><b>2. Agree on reservations</b></td><td>Open an issue in MeshCore’s tracker for each change, as the project requires. Three items should be agreed on first: the capability field, the carrier marker, and the forwarding of unknown versions.</td><td>The maintainers have accepted or changed them</td></tr>
+<tr><td><b>3. Merge stage 1</b></td><td>Submit small pull requests: hop retries first, then neighbour maps with relay order and leaving out relays, then the other changes.</td><td>Each change shows an improvement in a field test that includes existing repeaters</td></tr>
+<tr><td><b>4. Review the cryptography</b></td><td>Review by a person who did not write it. This can take place at the same time as the other steps.</td><td>Open questions have been answered, and two independent implementations agree on the test vectors</td></tr>
+<tr><td><b>5. Merge stage 2</b></td><td>Add version 2 to a release. Private messages use it between updated people.</td><td>The release is in use</td></tr>
+<tr><td><b>6. Use native packets (stage 3)</b></td><td>No further release is needed. Section 5.4 describes the conditions.</td><td>There is no fixed end. Ending version 1 would be a separate decision</td></tr>
+</tbody></table>
+<h3>9.2. Existing implementation</h3>
+<p>The <a href="https://github.com/jasonkresch/MeshCore/tree/v2-prototype">prototype</a> contains all functions of this proposal, except those listed below as missing. The table shows the lines of code that were added to MeshCore’s <code>dev</code> branch, without tests and documentation. All differences are on <a href="https://github.com/jasonkresch/MeshCore/compare/v2-base...v2-prototype">one page on GitHub</a>. The patches can be applied to <code>dev</code> separately.</p>
+<table><thead><tr><th style="width:39%">Function</th><th class="n" style="width:12%">New lines</th><th>Author</th><th style="width:24%">Source</th></tr></thead><tbody>{{code_table()}}</tbody></table>
+<p>The hop retries are the work of Florian Sager (<a href="https://github.com/meshcore-dev/MeshCore/pull/2670">#2670</a>). His code is used without changes and with its original commits, and the waiting times that he determined on radios are kept. His second proposal, <a href="https://github.com/meshcore-dev/MeshCore/pull/3019">#3019</a>, also leaves out relays, but it measures links with trace packets. The code in this prototype was written separately and uses neighbour maps. No code from #3019 is used.</p>
+<p>The prototype was tested on a PC. The tests run the message code of the prototype and of v1.19 together on simulated radios. They include lost packets, failed repeaters, restarts, full storage, forged packets, and contacts who return to older firmware. The tests have about {{test_lines()}} lines. The firmware has been built for the RAK4631.</p>
+<p>The following parts are missing: version 2 for logins, requests and telemetry; storage of messages for recipients who are offline; reliable deletion of old keys from flash memory; the solution for borders in section 5.5; and builds of version 2 for boards other than the RAK4631.</p>
+<h3>9.3. Requested contributions</h3>
+<ul><li>Repeater owners: the number of neighbours of your repeater, and the share of time in which its channel is in use.</li><li>Firmware developers: a review of the statements about existing releases, and a test of the prototype in a simulator that executes real firmware.</li><li>Owners of spare RAK4631 radios: a test of the prototype together with existing firmware, on a frequency that nobody else uses.</li><li>MeshCore maintainers: an opinion on the three reservations in step 2.</li></ul>
 
-<h2>9. How this was tested, and its limits</h2>
-<p>The results come from <a href="https://github.com/jasonkresch/meshcore-v2-proposal/tree/main/simulator">a simulator written for this proposal</a>, not from radios. The repository has its source and documentation, <a href="https://github.com/jasonkresch/meshcore-v2-proposal/tree/main/simulator/results">every single run</a>, the <a href="https://github.com/jasonkresch/meshcore-v2-proposal/tree/main/docs/figures">charts</a>, and the scripts that turn one into the other, so everything can be repeated. The main results are averages over 12 random networks, each simulated for 6 hours, and the others over 8 networks for 4 hours. The design was chosen on other networks than the ones reported, and the main differences are larger than chance would explain: {{sure_text()}} The airtime formula was checked against the published LoRa calculation.</p>
-<table><thead><tr><th style="width:24%">Part of the model</th><th>Detail</th></tr></thead><tbody>
-<tr><td><b>Radio</b></td><td>Spreading factor 8, 62.5 kHz, coding 4/5. Each link has its own signal-to-noise ratio: 35 dB less for every tenfold distance, with 6 dB of random variation, and each place has its own noise, so links differ by direction. The signal varies by 2.5 dB from packet to packet and drifts by 3 dB over minutes. In a collision, a packet survives if it is 3 dB stronger than everything else together. One that is 6 dB stronger can take over a receiver during the first 70% of a preamble. Nobody hears while sending, and channel sensing misses one packet in ten.</td></tr>
-<tr><td><b>The network</b></td><td>150 repeaters and 60 people. The best-connected repeaters have about 22 neighbours and a typical one 3, against 28 and 3 at the same places in the Belgian ranking. Group messages, private messages, adverts and requests come at random, in the proportions of section 2.</td></tr>
-<tr><td><b>Today’s firmware</b></td><td>Delays, retry timers, busy-channel rules, 1-byte route IDs and duplicate handling, taken from the v1.19 source. Senders make up to 4 attempts, the last one a flood, as in the FAQ. The new design follows the stricter retry rules that the project documented in December 2026.</td></tr>
-<tr><td><b>Left out</b></td><td>Duty-cycle limits, regions, real terrain, battery use, and other networks on the same frequency.</td></tr></tbody></table>
-<p><b>Others have simulated MeshCore too.</b> <a href="https://github.com/MeshBench/meshbench">MeshBench</a>, <a href="https://github.com/Brent-A/mcsim">MCSim</a> and <a href="https://github.com/stachuman/meshcore_simv2">meshcore_simv2</a> run the real firmware over real terrain, which this model doesn’t. The author of the last one tuned the waiting times of repeaters with <a href="https://github.com/meshcore-dev/MeshCore/discussions/2053">2,304 runs</a>. With default settings, 46% of his group messages arrived. What is different here is the question: not which setting is best, but how whole designs compare, person by person, with old and new nodes together, on hundreds of random networks.</p>
-<p><b>The model has been wrong twice.</b> Until draft 5 it only knew evenly spread networks, and hid that the first design did harm around hubs. Until draft 7 it left out most of the traffic, and promised more for group messages than there is. What it knows about real networks is the number of neighbours and the mix of traffic, not the actual links. A model can show that an idea is bad. It can’t prove that one is good.</p>
-<h3>Known weak spots</h3>
-<table><tbody>
-<tr><td style="width:36%"><b>People with old firmware who never transmit,</b> or whom no repeater hears</td><td>No repeater can know that they depend on it. The owner can switch the leaving out of relays off</td></tr>
-<tr><td><b>Forged copies</b></td><td>Could trick a repeater into staying silent. Copies count only from known neighbours with their usual signal, which makes it harder, not impossible. Jamming has the same effect</td></tr>
-<tr><td><b>Restarts</b></td><td>A repeater that restarts often keeps relaying everything, because it needs 15 hours to learn who depends on it. It does no harm, but saves nothing</td></tr>
-<tr><td><b>Privacy</b></td><td>V2 shows 2 bytes of each key instead of 1, so it is easier to see who writes to whom. The home-repeater notice shows that a radio is there. It can be switched off</td></tr>
-<tr><td><b>Repeaters that filter “group data”</b></td><td>Private v2 messages don’t get through them. The user has to switch back to v1 by hand</td></tr>
-<tr><td><b>Short messages and long names</b></td><td>10 characters take 386 ms instead of 325 ms. Names in adverts with a location get 21 bytes instead of 23</td></tr></tbody></table>
-<p>The <a href="https://github.com/jasonkresch/meshcore-v2-proposal/blob/main/docs/real-networks.md#other-cases-that-need-care">full list</a> is in the repository.</p>
-<p>Expect smaller gains in the field. Real links stay bad for longer than the model assumes, some repeaters are badly placed, and there was no way to check how the phone apps retry.</p>
-<h3>Sources and related work</h3>
-<p class="sm">Firmware and documentation: <a href="https://github.com/meshcore-dev/MeshCore">github.com/meshcore-dev/MeshCore</a>, commit 0ec90837. Issues and pull requests are linked where they are cited. Their status was read on or before 27 December 2026 and may have changed. <a href="https://umsh.dev/docs/protocol/meshcore-comparison.html">UMSH</a>, a separate protocol that began as a “MeshCore 2.0” idea, already specifies SIV encryption, confirmation at each hop and hybrid routing, and is worth studying before a v2 specification is settled. The idea of leaving out relays goes back to Ni and others in “The broadcast storm problem in a mobile ad hoc network” (MobiCom 1999).</p>
-<h2>Appendix: ideas that were tested and dropped</h2>
-<p>Each of these was simulated. They made things worse, brought nothing that could be measured, or had no clear advantage.</p>
-<table><thead><tr><th style="width:36%">Idea</th><th>What happened</th></tr></thead><tbody>
-<tr><td><b>Counting copies:</b> stay silent after hearing a message two or three times</td><td>Works on evenly spread networks. Around hubs, up to 56% of people received noticeably fewer messages than today, because small repeaters at the edge were left out. It was in drafts 1 to 5</td></tr>
-<tr><td><b>Longer waits for repeaters with many neighbours</b></td><td>Everybody had to wait for the hubs. Now they go first</td></tr>
-<tr><td><b>Quiet copies:</b> instead of staying silent, send with the lowest power for listeners close by</td><td>Took as much time on air as relaying everything, and reached fewer people than home repeaters do</td></tr>
-<tr><td><b>Relaying everything while the channel is quiet</b></td><td>Little gain, because the relays of one message collide with each other even then</td></tr>
-<tr><td><b>Dropping group messages that have waited for long</b></td><td>No measurable effect once repeaters take turns</td></tr>
-<tr><td><b>Growing pauses while the channel is busy,</b> or never sending on top of somebody else</td><td>Mixed. With medium traffic, a few percentage points more private messages and requests got through. On the busy network, confirmations and group messages took longer. It was in drafts 1 to 7, before all of the traffic was simulated</td></tr>
-<tr><td><b>Shorter turns for private messages</b></td><td>More relays collided, and fewer messages were confirmed</td></tr>
-<tr><td><b>Only a longer timer</b> before a sender tries again</td><td>Confirmations within 30 seconds became rarer, with little gained in return</td></tr>
-<tr><td><b>New timers in companions among old repeaters</b></td><td>Fewer quick confirmations than today. Now companions change over only when half of the repeaters around them are new</td></tr>
-<tr><td><b>Starting with a small flood</b> and widening it if nobody answers</td><td>Saved almost no airtime and delayed first contact</td></tr>
-<tr><td><b>Shorter waits between hop retries</b> than in #2670</td><td>No measurable gain together with the rest, so the values that were tested on radios stay</td></tr>
-<tr><td><b>Counting both directions of a link</b> in version 2’s route cost</td><td>No measurable difference</td></tr></tbody></table>
-<p>The numbers behind these are in <a href="https://github.com/jasonkresch/meshcore-v2-proposal/blob/main/docs/real-networks.md">how the design came about</a> and in the <a href="https://github.com/jasonkresch/meshcore-v2-proposal/blob/main/simulator/results/summary.csv">table of all results</a>.</p>
+<h2>10. Simulation method and limitations</h2>
+<h3>10.1. Method</h3>
+<p>The simulator was written for this proposal. The repository contains <a href="https://github.com/jasonkresch/meshcore-v2-proposal/tree/main/simulator">its source and documentation</a>, <a href="https://github.com/jasonkresch/meshcore-v2-proposal/tree/main/simulator/results">the results of all runs</a>, <a href="https://github.com/jasonkresch/meshcore-v2-proposal/tree/main/docs/figures">the charts</a>, and the scripts that create the charts from the results.</p>
+<p>The results in figure 1 are averages of 12 random networks, each simulated for 6 hours. Most other results are averages of 8 networks and 4 hours. The parameters of the design were chosen on different networks from those reported here. {{sure_text()}} The airtime calculation was compared with published values for LoRa.</p>
+<table><thead><tr><th style="width:22%">Part of the model</th><th>Description</th></tr></thead><tbody>
+<tr><td><b>Radio</b></td><td>Spreading factor 8, bandwidth 62.5 kHz, coding rate 4/5. The signal decreases by 35 dB for each tenfold increase in distance, with a random variation of 6 dB between links. Each location has its own noise level, so the two directions of a link differ. The signal varies by 2.5 dB between packets and by 3 dB over minutes. In a collision, a packet is received if it is 3 dB stronger than all others together. A receiver changes to a packet that is 6 dB stronger during the first 70% of the preamble. A node cannot receive while it transmits. Channel sensing fails to detect 10% of transmissions.</td></tr>
+<tr><td><b>Network</b></td><td>150 repeaters and 60 people. The hubs have about 22 neighbours and a typical repeater has 3. The corresponding values in Belgium are 28 and 3. All types of traffic occur at random times.</td></tr>
+<tr><td><b>Current firmware</b></td><td>Delays, timeouts, rules for a busy channel, 1-byte IDs and detection of repeated packets are taken from the source of v1.19. A sender makes up to 4 attempts, the last one as a flood, as described in the FAQ.</td></tr>
+<tr><td><b>Not included</b></td><td>Duty-cycle limits, regions, terrain, battery use, and other networks on the same frequency.</td></tr>
+</tbody></table>
+<h3>10.2. Other simulators</h3>
+<p>Other simulators for MeshCore exist. <a href="https://github.com/MeshBench/meshbench">MeshBench</a>, <a href="https://github.com/Brent-A/mcsim">MCSim</a> and <a href="https://github.com/stachuman/meshcore_simv2">meshcore_simv2</a> execute the real firmware and include terrain, which this simulator does not. The author of meshcore_simv2 used it to optimise the delays of repeaters in <a href="https://github.com/meshcore-dev/MeshCore/discussions/2053">2,304 runs</a>. With default settings, 46% of group messages arrived in that study. The simulator in this proposal was written to compare complete designs on many random networks, to compare results for each person, and to simulate networks with old and new firmware together.</p>
+<h3>10.3. Accuracy</h3>
+<p>The model has produced misleading results twice. Up to draft 5, it used only networks without hubs. It did not show that the first design made delivery worse around hubs. Up to draft 7, it did not include requests and adverts, and overestimated the benefit for group messages. The model uses the number of neighbours and the mix of traffic of real networks, but not their actual links.</p>
+<p>The improvements on real networks will probably be smaller. Real links can be poor for longer than in the model, repeaters are not always in good locations, and the retry behaviour of the phone apps could not be checked.</p>
+<h3>10.4. Known limitations of the design</h3>
+<table><thead><tr><th style="width:31%">Limitation</th><th>Effect</th></tr></thead><tbody>
+<tr><td><b>Radios that never transmit</b></td><td>A repeater cannot detect that such a radio depends on it. The owner can use <code>set relay.cancel off</code></td></tr>
+<tr><td><b>Forged copies of a packet</b></td><td>An attacker who imitates the signal strength of a neighbour can cause a repeater to leave out a relay. Jamming has the same effect</td></tr>
+<tr><td><b>Restarts</b></td><td>A repeater that restarts often relays all floods most of the time, because it needs 15 hours to receive all notices</td></tr>
+<tr><td><b>Privacy</b></td><td>Version 2 packets contain 2 bytes of each public key instead of 1. It is easier to observe who communicates with whom. The notice to the home repeater shows that a radio is present. It can be switched off</td></tr>
+<tr><td><b>Borders between old and new repeaters</b></td><td>See section 5.5</td></tr>
+<tr><td><b>Repeaters that filter “group data” packets</b></td><td>Version 2 private messages do not pass these repeaters. The user has to switch version 2 off</td></tr>
+<tr><td><b>Size</b></td><td>A message with 10 characters takes 386 ms instead of 325 ms. Names in adverts with a location can have 21 bytes instead of 23</td></tr>
+</tbody></table>
+<p>The <a href="https://github.com/jasonkresch/meshcore-v2-proposal/blob/main/docs/real-networks.md#other-cases-that-need-care">repository</a> contains a longer list.</p>
+
+<h2>11. References</h2>
+<p class="sm">Firmware and documentation: <a href="https://github.com/meshcore-dev/MeshCore">github.com/meshcore-dev/MeshCore</a>. The status of issues and pull requests was read on or before 27 December 2026. Related protocol: <a href="https://umsh.dev/docs/protocol/meshcore-comparison.html">UMSH</a>, which specifies SIV encryption, confirmation at each hop and hybrid routing. Leaving out relays in floods is described in S.-Y. Ni et al., “The broadcast storm problem in a mobile ad hoc network”, MobiCom 1999.</p>
+
+<h2>Appendix A. Alternatives that were not adopted</h2>
+<p>The following alternatives were simulated. They made the results worse, had no measurable effect, or had no clear advantage.</p>
+<table><thead><tr><th style="width:42%">Alternative</th><th>Result</th></tr></thead><tbody>
+<tr><td>Do not relay after hearing two or three copies of a packet</td><td>Good results on networks without hubs. On networks with hubs, up to 56% of people received noticeably fewer group messages than today. Used in drafts 1 to 5</td></tr>
+<tr><td>Longer waiting time for repeaters with many neighbours</td><td>Floods became slower, because all other repeaters depend on the hubs</td></tr>
+<tr><td>Relay with minimum transmit power instead of leaving out the relay</td><td>Used as much airtime as relaying everything, and reached fewer people than home repeaters do</td></tr>
+<tr><td>Relay everything while there is little traffic</td><td>Little improvement. Relays of the same packet collide even if there is no other traffic</td></tr>
+<tr><td>Discard group messages after a long waiting time</td><td>No measurable effect</td></tr>
+<tr><td>Increasing pauses while the channel is in use</td><td>With medium traffic, a few percentage points more private messages and requests arrived. On the busy network, confirmations and group messages took longer. Used in drafts 1 to 7</td></tr>
+<tr><td>Never transmit while the channel is in use</td><td>No measurable effect</td></tr>
+<tr><td>Shorter waiting times for private messages</td><td>More collisions, and fewer messages were confirmed</td></tr>
+<tr><td>Longer timeout for floods without other changes</td><td>Fewer messages were confirmed within 30 seconds, and few more in total</td></tr>
+<tr><td>New timeouts in companions while most repeaters are old</td><td>Fewer messages were confirmed within 30 seconds</td></tr>
+<tr><td>Start with a flood of limited range and extend it</td><td>Almost no reduction in airtime, and a longer time until first contact</td></tr>
+<tr><td>Shorter waiting times for hop retries than in #2670</td><td>No measurable effect together with the other changes</td></tr>
+<tr><td>Include both directions of a link in the route cost of version 2</td><td>No measurable effect</td></tr>
+</tbody></table>
+<p>Details are in <a href="https://github.com/jasonkresch/meshcore-v2-proposal/blob/main/docs/real-networks.md">the description of the design process</a> and in the <a href="https://github.com/jasonkresch/meshcore-v2-proposal/blob/main/simulator/results/summary.csv">table of all results</a>.</p>
 </body></html>

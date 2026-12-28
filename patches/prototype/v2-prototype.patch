@@ -848,10 +848,10 @@ index 3da71d41..4959d113 100644
    NodePrefs _prefs;
    uint32_t pending_login;
 diff --git a/examples/simple_repeater/MyMesh.cpp b/examples/simple_repeater/MyMesh.cpp
-index 797a975a..216b7741 100644
+index 797a975a..6b4f37ac 100644
 --- a/examples/simple_repeater/MyMesh.cpp
 +++ b/examples/simple_repeater/MyMesh.cpp
-@@ -112,7 +112,29 @@ void MyMesh::putNeighbour(const mesh::Identity &id, uint32_t timestamp, float sn
+@@ -112,8 +112,30 @@ void MyMesh::putNeighbour(const mesh::Identity &id, uint32_t timestamp, float sn
    neighbour->heard_timestamp = getRTCClock()->getCurrentTime();
    neighbour->snr = (int8_t)(snr * 4);
  #endif
@@ -870,17 +870,18 @@ index 797a975a..216b7741 100644
 +  int len = maps.createMap(self_id, getRTCClock()->getCurrentTimeUnique(), uptimeSecs(), data);
 +  mesh::Packet* pkt = len ? createControlData(data, len) : NULL;
 +  if (pkt) sendZeroHop(pkt);
-+}
-+
+ }
+ 
 +bool MyMesh::findDetour(mesh::Packet* packet) {
 +  if (!maps.findDetour(self_id, packet, uptimeSecs())) return false;
 +  n_detours++;
 +  return true;
- }
++}
 +#endif
- 
++
  uint8_t MyMesh::handleLoginReq(const mesh::Identity& sender, const uint8_t* secret, uint32_t sender_timestamp, const uint8_t* data, bool is_flood) {
    ClientInfo* client = NULL;
+   if (data[0] == 0) {   // blank password, just check if sender is in ACL
 @@ -524,10 +546,15 @@ int MyMesh::handleRequest(ClientInfo *from, uint32_t sender_timestamp, uint8_t r
    return 0; // unknown command
  }
@@ -898,7 +899,7 @@ index 797a975a..216b7741 100644
    return createAdvert(self_id, app_data, app_data_len);
  }
  
-@@ -688,14 +715,48 @@ void MyMesh::logTxFail(mesh::Packet *pkt, int len) {
+@@ -688,14 +715,52 @@ void MyMesh::logTxFail(mesh::Packet *pkt, int len) {
  }
  
  int MyMesh::calcRxDelay(float score, uint32_t air_time) const {
@@ -917,7 +918,11 @@ index 797a975a..216b7741 100644
 +    if (turn >= 0) {
 +      // Time for everybody who should go first, so that we hear them, and a random part in case of a tie
 +      uint32_t airtime = _radio->getEstAirtimeFor(packet->getRawLength());
-+      return airtime * turn / 2 + getRNG()->nextInt(0, airtime + 1) + mesh::weakCopyDelay(packet, getMargin(packet), airtime);
++      uint32_t wait = airtime * turn / 2 + getRNG()->nextInt(0, airtime + 1);
++    #ifdef V2_NATIVE
++      wait += mesh::weakCopyDelay(packet, getMargin(packet), airtime);
++    #endif
++      return wait;
 +    }
 +    t = _radio->getEstAirtimeFor(packet->getRawLength()) / 2;      // nothing to go by, so the usual random wait
 +  }
@@ -947,7 +952,7 @@ index 797a975a..216b7741 100644
  uint32_t MyMesh::getDirectRetransmitDelay(const mesh::Packet *packet) {
    uint32_t t = (_radio->getEstAirtimeFor(packet->getPathByteLen() + packet->payload_len + 2) * _prefs.direct_tx_delay_factor);
    return getRNG()->nextInt(0, 5*t + 1);
-@@ -709,7 +770,42 @@ bool MyMesh::isResendChannelActive() {
+@@ -709,7 +774,42 @@ bool MyMesh::isResendChannelActive() {
    return radio_driver.isReceivingPacket() || (margin >= RESEND_INTERFERENCE_MARGIN);
  }
  
@@ -990,7 +995,7 @@ index 797a975a..216b7741 100644
    if (pkt->getRouteType() == ROUTE_TYPE_TRANSPORT_FLOOD) {
      recv_pkt_region = region_map.findMatch(pkt, REGION_DENY_FLOOD);
    } else if (pkt->getRouteType() == ROUTE_TYPE_FLOOD) {
-@@ -807,6 +903,14 @@ void MyMesh::onAdvertRecv(mesh::Packet *packet, const mesh::Identity &id, uint32
+@@ -807,6 +907,14 @@ void MyMesh::onAdvertRecv(mesh::Packet *packet, const mesh::Identity &id, uint32
                            const uint8_t *app_data, size_t app_data_len) {
    mesh::Mesh::onAdvertRecv(packet, id, timestamp, app_data, app_data_len); // chain to super impl
  
@@ -1005,7 +1010,7 @@ index 797a975a..216b7741 100644
    // if this a zero hop advert (and not via 'Share'), add it to neighbours
    if (packet->getPathHashCount() == 0 && !isShare(packet)) {
      AdvertDataParser parser(app_data, app_data_len);
-@@ -1004,6 +1108,17 @@ void MyMesh::onControlDataRecv(mesh::Packet* packet) {
+@@ -1004,6 +1112,17 @@ void MyMesh::onControlDataRecv(mesh::Packet* packet) {
      }
      putNeighbour(id, rtc_clock.getCurrentTime(), packet->getSNR());
    }
@@ -1023,7 +1028,7 @@ index 797a975a..216b7741 100644
  }
  
  void MyMesh::sendNodeDiscoverReq() {
-@@ -1111,6 +1226,9 @@ void MyMesh::begin(FILESYSTEM *fs) {
+@@ -1111,6 +1230,9 @@ void MyMesh::begin(FILESYSTEM *fs) {
    // load persisted prefs
    _cli.loadPrefs(_fs);
    acl.load(_fs, self_id);
@@ -1033,7 +1038,7 @@ index 797a975a..216b7741 100644
    // TODO: key_store.begin();
    region_map.load(_fs);
  
-@@ -1194,7 +1312,7 @@ bool MyMesh::formatFileSystem() {
+@@ -1194,7 +1316,7 @@ bool MyMesh::formatFileSystem() {
  }
  
  void MyMesh::sendSelfAdvertisement(int delay_millis, bool flood) {
@@ -1042,7 +1047,7 @@ index 797a975a..216b7741 100644
    if (pkt) {
      if (flood) {
        sendFloodScoped(default_scope, pkt, delay_millis, _prefs.path_hash_mode + 1);
-@@ -1440,6 +1558,30 @@ void MyMesh::handleCommand(uint32_t sender_timestamp, char *command, char *reply
+@@ -1440,6 +1562,30 @@ void MyMesh::handleCommand(uint32_t sender_timestamp, char *command, char *reply
        Serial.printf("\n");
      }
      reply[0] = 0;
@@ -1073,7 +1078,7 @@ index 797a975a..216b7741 100644
    } else if (memcmp(command, "discover.neighbors", 18) == 0) {
      const char* sub = command + 18;
      while (*sub == ' ') sub++;
-@@ -1449,6 +1591,31 @@ void MyMesh::handleCommand(uint32_t sender_timestamp, char *command, char *reply
+@@ -1449,6 +1595,31 @@ void MyMesh::handleCommand(uint32_t sender_timestamp, char *command, char *reply
        sendNodeDiscoverReq();
        strcpy(reply, "OK - Discover sent");
      }
@@ -1105,7 +1110,7 @@ index 797a975a..216b7741 100644
    } else{
      _cli.handleCommand(sender_timestamp, command, reply);  // common CLI commands
    }
-@@ -1462,7 +1629,7 @@ void MyMesh::loop() {
+@@ -1462,7 +1633,7 @@ void MyMesh::loop() {
    mesh::Mesh::loop();
  
    if (next_flood_advert && millisHasNowPassed(next_flood_advert)) {
@@ -1114,7 +1119,7 @@ index 797a975a..216b7741 100644
      uint32_t delay_millis = 0;
      if (pkt) sendFloodScoped(default_scope, pkt, delay_millis, _prefs.path_hash_mode + 1);
  
-@@ -1475,6 +1642,25 @@ void MyMesh::loop() {
+@@ -1475,6 +1646,25 @@ void MyMesh::loop() {
      updateAdvertTimer(); // schedule next local advert
    }
  
@@ -4552,7 +4557,7 @@ index f34610b6..0c99b2c8 100644
    if (code == 0) {     // reserve codes 0000 and FFFF
      code++;
 diff --git a/src/helpers/ui/companion-new/UITask.cpp b/src/helpers/ui/companion-new/UITask.cpp
-index 4af7df63..317c152c 100644
+index 4af7df63..f4667754 100644
 --- a/src/helpers/ui/companion-new/UITask.cpp
 +++ b/src/helpers/ui/companion-new/UITask.cpp
 @@ -1,5 +1,6 @@
@@ -4568,7 +4573,7 @@ index 4af7df63..317c152c 100644
    uint8_t path_count = pkt->isRouteFlood() ? pkt->getPathHashCount() : 0xFF;
 -  ((MsgPreviewScreen *) msg_preview)->addPreview(path_count, from.name, text);
 +  char name[sizeof(from.name) + 8];
-+  snprintf(name, sizeof(name), mesh::isV2Carrier(pkt, mcv2::MESSAGE) ? "%s [v2]" : "%s", from.name);
++  snprintf(name, sizeof(name), mesh::isV2(pkt, mcv2::MESSAGE) || mesh::isV2(pkt, mcv2::LOCAL) ? "%s [v2]" : "%s", from.name);
 +  ((MsgPreviewScreen *) msg_preview)->addPreview(path_count, name, text);
    setCurrScreen(msg_preview);
  

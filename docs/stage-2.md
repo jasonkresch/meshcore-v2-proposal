@@ -84,11 +84,28 @@ Each node works this out once a day from what it hears. `get v2.native` shows th
 
 **What the trial measures.** Repeaters send adverts anyway, about every 47 hours. During a trial, one in four goes out as native version 2, and each node compares how many of each kind arrive over the past 28 days. This takes no extra airtime. Old nodes miss one advert in four while it lasts. The area switches on after 7 days in a row in which version 2 did at least 90% as well, with at least 30 native adverts counted. It goes back to the trial after 7 days in a row below 75%.
 
-**If it goes wrong.** A private message that was sent natively and isn't confirmed is sent again inside version 1. Group messages have no receipts, so they stay inside version 1 until the area is on and nobody in it is left behind. Whoever sees that some members of a channel still miss messages can keep their own radio there for longer with `set v2.native off`.
+**If it goes wrong.** A private message that was sent natively and isn't confirmed is sent again inside version 1. Group messages have no receipts, so they stay inside version 1 until the area is on and every repeater that the node knows about is ready. This does not cover every case, see [Borders](#borders). If some members of a channel miss messages, `set v2.native off` keeps a radio's own messages inside version 1.
 
 **Owners have the last word.** Clearing bit 6 takes a repeater out of the count, and keeps the node itself from sending native version 2.
 
 **No downgrades.** Once a contact has sent a valid version 2 message, version 1 messages in that contact's name are refused. This ends when a newer advert of the contact no longer has bit 5, for example because it went back to older firmware. Adverts are signed, so nobody else can bring that about. A contact may also have forgotten that we read version 2, because it removed us and added us again. So the refusal is answered with a short version 2 route return, which reminds it, and its next attempt goes out in version 2.
+
+### Borders
+
+An area is not a fixed region with a border. Each node keeps its own list of the repeaters that relayed a packet that it received in the past 7 days, and that list is its area. Nodes that are close to each other have similar lists. If messages from far away arrive, the repeaters on the way are on the list as well.
+
+Every version 2 node can read both forms at any time, so two nodes can come to different conclusions and still read each other's messages. If one part of a large network has been updated and another has not, the effect depends on the message:
+
+| Message | What happens at the old repeaters |
+|---|---|
+| On a known route | The sender checks every repeater on the route. If one is old, the message goes inside version 1 and arrives |
+| Private message as a flood | A native first attempt stops there. The next attempt goes inside version 1 and arrives. The cost is one timeout |
+| Group message, and the sender received something by way of the old repeaters in the past 7 days | They are on its list, so the message goes inside version 1 and arrives |
+| Group message, and the sender received nothing by way of them for 7 days | **They are not on its list. The message can go out natively and stop there, and nobody is told** |
+
+The last case was confirmed with the prototype on simulated radios. There is also a limitation in the other direction: on a large connected network, a few old repeaters far away are enough to keep native floods switched off. This costs one byte per packet, and the better routes of native floods are not available.
+
+**Proposed solution, not implemented or simulated:** each repeater decides for its own links. A repeater with an old neighbour relays a native flood inside a version 1 packet. The sealed part is the same in both forms, so this needs no keys. The trial and the percentages above would then probably not be needed.
 
 ### Why 28 days, 90% and 75%
 

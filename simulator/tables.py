@@ -107,8 +107,8 @@ def in_turn(t):
     return grid(["Network", "Group messages reach: today / revised / in turn", "Confirmed in 30 s", "Never confirmed", "Group message takes", "Airtime against today: revised / in turn", "People who lose over 5 points: revised / in turn"], rows)
 
 
-MAIN = [("People reached by a group message", "group_reach"), ("... the worst-served tenth of people", "worst_served"), ("Private messages confirmed within 30 s", "confirmed_in_30s"),
-        ("Private messages confirmed in the end", "confirmed"), ("Requests to repeaters answered", "answered"), ("Airtime efficiency (100% = ideal)", "efficiency")]
+MAIN = [("People reached by a group message", "group_reach"), ("Worst-served tenth of people", "worst_served"), ("Private messages confirmed within 30 s", "confirmed_in_30s"),
+        ("Private messages confirmed at any time", "confirmed"), ("Requests to repeaters answered", "answered"), ("Airtime efficiency (100% = ideal)", "efficiency")]
 
 
 def final(t):
