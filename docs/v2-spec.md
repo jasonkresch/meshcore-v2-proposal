@@ -1,4 +1,4 @@
-# Version 2 specification (draft 6)
+# Version 2 specification (draft 7)
 
 **This is a draft for discussion. No cryptographer has reviewed it. Please don't use it to protect real messages.**
 
@@ -55,11 +55,29 @@ The **route cost** is the expected number of transmissions so far, in eighths, a
 | 5 | Reserved for adverts | not used. Adverts are sent in version 1, which everybody reads |
 | 6 | Hop receipt | first 4 bytes of the packet's tag, status (1, 0 = has it). Sent to nodes in range only, never relayed |
 | 7 | Local flood | the fixed part of a message, unchanged and still sealed as type 0. See [somebody has moved](#8-delivery) |
-| 8-15 | Reserved | repeaters pass them on (rule 6) |
+| 8, 9 | Message and group message that say how far they go | *proposed*, see [below](#how-far-a-flood-goes-proposed). Not in the firmware or the sample code yet |
+| 10-15 | Reserved | repeaters pass them on (rule 6) |
 
 "To" and "from" are the first 2 bytes of the public keys. They are only hints, so a node tries every contact that matches.
 
 Counters and times are little-endian, as in version 1.
+
+### How far a flood goes (proposed)
+
+In a large network, repeaters have to [limit how far floods travel](large-networks.md), and for that they need to know where a flood started and how important it is. Version 1 has no agreed place for this. In version 2, the type of a message is encrypted, so a repeater can't even see whether it is a text or a request.
+
+Types 8 and 9 are types 0 and 1 with 5 more bytes at the start of the fixed part. They are used for floods only:
+
+| Bytes | Contents |
+|---|---|
+| 1 | bits 5-7: kind of traffic. 0 = private message, receipt or returned route, 1 = request, 2 = group message, 3 = advert, 4-7 = reserved, treated like 2. Bits 0-4: the most repeaters that the sender wants it to cross. 0 = no limit |
+| 4 | position of a repeater near the sender: latitude and longitude, 2 bytes each, in steps of 1/65,536 of the range. All zero = unknown |
+
+- **The sender fills it in, not the first repeater.** Inside a version 1 packet, nobody may change it on the way, because version 1 repeaters compare the whole payload. The sender uses the position in the advert of the repeater that it hears best. It must not use its own position.
+- Like everything in the fixed part, it is covered by the tag, so the recipient notices a change. Repeaters can't check it.
+- A step is at most 310 m from north to south and 610 m from east to west. That is exact enough for a city with many repeaters.
+- A repeater passes a flood on only if it is within both limits: the sender's, and the one that it has worked out by itself. If the position is unknown, it uses hops.
+- **It should be decided before version 2 is released.** Radios that are released without it can't read these types.
 
 ### Plaintext
 

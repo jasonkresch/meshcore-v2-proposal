@@ -254,8 +254,37 @@ def recovery(rows):
     save(fig, "recovery")
 
 
+GROWTH = {"today": ("Current firmware", COLOURS["Current firmware"]), "1 + first hop, automatic": ("Part 1, limit by hops", COLOURS["Parts 1 and 2"]),
+          "all + first hop, automatic": ("All parts, limit by distance", COLOURS["All four parts"])}
+
+
+def growth(rows):
+    """Networks that get larger, and an area that gets denser."""
+    sizes = (125, 250, 500, 1000)
+    fig, axes = plt.subplots(2, 4, figsize=(7.4, 4.3))
+    for row, (group, what) in zip(axes, (("large", "A larger area"), ("denser", "The same area, denser"))):
+        for ax, (title, field) in zip(row, (("Channel in use", "channel_busy"), ("Group messages reach\nthe nearest people", "local_reach"), ("Group messages reach\nthe whole network", "group_reach"),
+                                              ("Private messages nearby\nconfirmed in 30 s", "near_in_30s"))):
+            ends = []
+            for kind, (_, colour) in GROWTH.items():
+                ys = [100 * rows[group, f"{n}/quiet/{kind}"][field] for n in sizes]
+                line(ax, range(4), ys, colour)
+                ends.append(ys[-1])
+            end_labels(ax, 3, ends, 13)
+            ax.set_xticks(range(4), ["125", "250", "500", "1,000"], fontsize=6.8)
+            ax.set_yticks([0, 25, 50, 75, 100], ["0", "25", "50", "75", "100%"], fontsize=7.3)
+            ax.set_xlabel("Repeaters", fontsize=7.6)
+            ax.set_title(title, pad=11, fontsize=7.2)
+            tidy(ax, (0, 104))
+        row[0].annotate(what, (0, 1), xytext=(-24, 37), xycoords="axes fraction", textcoords="offset points", fontsize=9.5, fontweight="bold", color="#1c1c1c", annotation_clip=False)
+    legend(fig, GROWTH.values(), 1.06)
+    fig.tight_layout(w_pad=.9, h_pad=2.6)
+    save(fig, "growth")
+
+
 if __name__ == "__main__":
     rows = summarise.table()
+    growth(rows)
     by_traffic(rows)
     everybody(rows)
     networks(rows)

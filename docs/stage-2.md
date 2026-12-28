@@ -119,11 +119,11 @@ Private messages between people who have both updated, while only a part of the 
 | With hubs, 75% of repeaters updated | 30% → 41% | 66% → 76% | 62% → 62% | 39% | 47% |
 | With hubs, 90% of repeaters updated | 31% → 40% | 71% → 80% | 67% → 67% | 47% | 52% |
 | With hubs, 100% of repeaters updated | 33% → 42% | 79% → 86% | 68% → 70% | 51% | 54% |
-| Dense, 25% of repeaters updated | 62% → 62% | 87% → 87% | 70% → 70% | 0% | 50% |
-| Dense, 50% of repeaters updated | 58% → 60% | 93% → 93% | 78% → 79% | 22% | 54% |
-| Dense, 75% of repeaters updated | 50% → 57% | 95% → 97% | 85% → 85% | 44% | 61% |
-| Dense, 90% of repeaters updated | 53% → 55% | 97% → 97% | 89% → 88% | 43% | 63% |
-| Dense, 100% of repeaters updated | 60% → 61% | 98% → 98% | 92% → 92% | 43% | 65% |
+| Dense, 25% of repeaters updated | 62% → 62% | 88% → 88% | 68% → 68% | 0% | 0% |
+| Dense, 50% of repeaters updated | 58% → 63% | 92% → 93% | 79% → 79% | 25% | 57% |
+| Dense, 75% of repeaters updated | 57% → 58% | 94% → 96% | 81% → 82% | 45% | 62% |
+| Dense, 90% of repeaters updated | 61% → 61% | 96% → 98% | 84% → 82% | 45% | 64% |
+| Dense, 100% of repeaters updated | 60% → 62% | 96% → 98% | 86% → 86% | 45% | 66% |
 | Sparse, 25% of repeaters updated | 38% → 39% | 81% → 81% | 60% → 61% | 3% | 19% |
 | Sparse, 50% of repeaters updated | 38% → 41% | 85% → 86% | 70% → 70% | 20% | 48% |
 | Sparse, 75% of repeaters updated | 36% → 48% | 90% → 93% | 77% → 78% | 49% | 61% |

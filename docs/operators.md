@@ -9,6 +9,7 @@ This guide describes what changes for you if MeshCore adopts [parts 1 and 2](../
 - **Update repeaters with many neighbours first,** and repeaters before companions.
 - **Put new repeaters where coverage is missing.** Additional repeaters in a covered area add less traffic than today, but they help little.
 - **Enter the height of your antenna** with `set antenna.height`, in metres above the ground. It helps everybody who plans the network.
+- **If your network has too much traffic, [limit how far floods travel](#when-the-network-gets-too-busy).** That is possible today.
 - **A few situations need one command.** They are [listed below](#when-to-change-a-setting).
 
 ## What changes
@@ -43,7 +44,7 @@ You can update at any time. Updated repeaters forward everything that they forwa
 |---|---:|---:|---:|---:|---:|---:|
 | 75 repeaters | 71% → 75% | 62% → 66% | 46% → 57% | 61% → 76% | 49% → 67% | 23% → 27% |
 | 150 | 70% → 75% | 63% → 68% | 42% → 56% | 59% → 83% | 48% → 72% | 12% → 16% |
-| 300 | 69% → 75% | 64% → 70% | 39% → 47% | 57% → 91% | 45% → 76% | 6% → 8% |
+| 300 | 69% → 73% | 64% → 69% | 39% → 50% | 57% → 85% | 45% → 76% | 6% → 8% |
 <!-- end -->
 
 - **A second repeater near an important one is a good spare.** It relays little while the first one works, and takes over if it fails.
@@ -107,8 +108,21 @@ The next table asks *which* repeaters should be updated first. Here, all compani
 1. **Repeaters first.** They bring most of the improvement, even if no companion is updated.
 2. **Repeaters with many neighbours before the others.** With half of the repeaters updated, 78% of private messages were confirmed if the best-connected ones came first, 63% if the order was random, and 55% if the best-connected ones came last. In sparse networks without hubs, the order makes no clear difference.
 3. **Neighbouring repeaters together,** if you can agree on it. A complete district is better than the same number of repeaters spread over the whole area. People inside it get the full benefit, whatever the rest of the network does, and people outside were not worse off on average.
-4. **In dense areas, don't stop halfway.** Where a repeater has 20 neighbours or more, more messages are confirmed in total from the first update, but fewer within 30 seconds while old and new are mixed (55 to 62%, against 63% before). Group messages take 1 to 5 seconds longer.
+4. **In dense areas, don't stop halfway.** Where a repeater has 20 neighbours or more, more messages are confirmed in total from the first update, but fewer within 30 seconds while old and new are mixed (as few as 58%, against 63% before). Group messages take 1 to 3 seconds longer.
 5. **Companions at any time.** An updated companion among old repeaters neither gains nor loses much. It can use a home repeater and [version 2 for private messages](stage-2.md) immediately.
+
+## When the network gets too busy
+
+Every group message, advert and first contact uses airtime on all channels that it reaches. In [simulations with up to 1,000 repeaters](large-networks.md), more repeaters made this worse and not better. A limit on how far floods travel helped more than all four parts of the proposal together.
+
+**What you can do today,** with any firmware:
+
+- **Agree on a region** with the other owners in your area, and ask people to select it in the app as the default for everything they send. Messages to somebody outside the region then only arrive over a known route.
+- **Set `flood.max.unscoped` to a small number,** for example 3 or 5, for people who have not selected a region.
+- **Send adverts rarely,** and keep `flood.max.advert` low.
+- **Signs of a network that is too busy:** apps often show that no repeater was heard passing on a message, and your repeater receives packets for more than a quarter of the time.
+
+**What is planned:** repeaters that [limit floods by themselves](large-networks.md#the-automatic-limit), depending on how busy the channel is and how many repeaters are around. Then none of this has to be set by hand. Regions can still be used where people want a fixed border.
 
 ## When to change a setting
 

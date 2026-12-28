@@ -38,14 +38,14 @@ On simulated networks that weren't used for choosing the design, and with everyt
 | 15% live below their own repeater | 72% → 74% | 64% → 67% | 47% → 57% | 63% → 87% | 48% → 75% | 14% → 17% | 100% |
 | Answers in bursts | 68% → 71% | 60% → 63% | 41% → 47% | 59% → 83% | 50% → 74% | 12% → 16% | 100% |
 | Half as many repeaters | 71% → 75% | 62% → 66% | 46% → 57% | 61% → 76% | 49% → 67% | 23% → 27% | 100% |
-| Twice as many repeaters | 69% → 75% | 64% → 70% | 39% → 47% | 57% → 91% | 45% → 76% | 6% → 8% | 100% |
+| Twice as many repeaters | 69% → 73% | 64% → 69% | 39% → 50% | 57% → 85% | 45% → 76% | 6% → 8% | 100% |
 | Slow radio setting | 61% → 63% | 54% → 58% | 22% → 26% | 56% → 78% | 40% → 63% | 12% → 15% | 100% |
 | Fast radio setting | 81% → 83% | 73% → 76% | 57% → 69% | 57% → 84% | 54% → 77% | 12% → 16% | 100% |
 | 1 in 4 repeaters louder | 70% → 73% | 65% → 68% | 36% → 50% | 50% → 77% | 47% → 73% | 9% → 13% | 100% |
 | 2-byte IDs | 70% → 74% | 63% → 66% | 42% → 54% | 59% → 82% | 48% → 72% | 12% → 16% | 100% |
 | Evenly spread, 4 neighbours | 84% → 87% | 78% → 81% | 74% → 79% | 88% → 97% | 59% → 83% | 24% → 26% | 100% |
 | Evenly spread, 8 | 85% → 91% | 80% → 87% | 79% → 84% | 91% → 100% | 64% → 92% | 15% → 18% | 100% |
-| Evenly spread, 25 | 84% → 94% | 80% → 91% | 82% → 85% | 92% → 100% | 68% → 95% | 6% → 10% | 100% |
+| Evenly spread, 25 | 84% → 90% | 80% → 87% | 82% → 82% | 92% → 99% | 68% → 88% | 6% → 7% | 100% |
 <!-- end -->
 
 - *Group messages reach* is the share of people who receive a group message, and *worst served* the average over the tenth of people who receive the fewest.

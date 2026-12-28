@@ -100,7 +100,7 @@ NETWORKS = {
     "even 4": dict(neighbours=4, group_rate=1), "even 8": dict(neighbours=8, group_rate=5), "even 25": dict(neighbours=25, group_rate=5),
 }
 RELAY_ALL = dict(REVISED, cancel=0, cover=0, cover_any=0, thin=0, group_max_age=1e9)     # the same, but nobody leaves out a relay
-FIRST_SEED = {"hubs": 301, "airtime": 301, "guard": 401, "best": 501, "final": 801, "vary": 801, "update": 801, "alone": 801, "change": 801, "ready": 801, "tried": 801, "mixed": 901, "where": 901, "start": 901, "large": 1001, "shapes": 1001, "lists": 1001}               # REVISED was tuned on 101 to 104
+FIRST_SEED = {"hubs": 301, "airtime": 301, "guard": 401, "best": 501, "final": 801, "vary": 801, "update": 801, "alone": 801, "change": 801, "ready": 801, "tried": 801, "mixed": 901, "where": 901, "start": 901, "large": 1001, "denser": 1001, "shapes": 1001, "lists": 1001}               # REVISED was tuned on 101 to 104
 
 
 def traffic(group_rate):
@@ -112,15 +112,16 @@ def traffic(group_rate):
 LEVELS = {"quiet": .5, "medium": 2, "busy": 5}                 # group messages a minute. The channel is busy 8%, 24% and 40% of the time today
 VARIED = {
     "hubs": {}, "15% live below their own repeater": dict(homes=.15), "answers in bursts": dict(poisson=1, chat=.7),
-    "half as many repeaters": dict(repeaters=75, neighbours=2.5), "twice as many repeaters": dict(repeaters=300, neighbours=10),
+    "half as many repeaters": dict(repeaters=75, neighbours=2.5), "twice as many repeaters": dict(repeaters=300, neighbours=10, map_cap=24),
     "slow radio setting": dict(sf=9), "fast radio setting": dict(sf=7), "1 in 4 repeaters louder": dict(strong_share=.25, strong_gain=8),
     "2-byte IDs": dict(short_ids=0),
     "evenly spread, 4 neighbours": dict(neighbours=4, terrain=0, repeaters=80), "evenly spread, 8": dict(neighbours=8, terrain=0, repeaters=80),
-    "evenly spread, 25": dict(neighbours=25, terrain=0, repeaters=80),
+    "evenly spread, 25": dict(neighbours=25, terrain=0, repeaters=80, map_cap=24),
 }
 
 
-SHAPES = {"hubs": HUBS, "dense": dict(neighbours=25, repeaters=80), "sparse": dict(neighbours=4, repeaters=80)}
+# Where repeaters have many neighbours, it matters that a map lists only 24 of them
+SHAPES = {"hubs": HUBS, "dense": dict(neighbours=25, repeaters=80, map_cap=24), "sparse": dict(neighbours=4, repeaters=80)}
 # People who write to each other now and then all day, so most of the time a route is known, which may have become a bad one
 CONTACTS = dict(direct_rate=.6, active_pairs=12, hours=5)
 WHERE = {"anywhere": {}, "hubs first": dict(upgrade_order=1), "hubs last": dict(upgrade_order=-1), "one side": dict(layout=1), "two quarters": dict(layout=2)}
@@ -133,16 +134,22 @@ REGIONS = dict(radius=15, radius_all=1)                        # nobody's floods
 NEAR_FIRST = dict(near_first=10)                               # private messages and requests look for the other end nearby first
 # The busier the channel, the shorter the distance from which a repeater passes floods on, but never less than 'local'
 BY_DISTANCE = dict(budget=2, budget_from=.05, budget_to=.2, far_from=10)
-BY_HOPS = dict(budget=1, budget_from=.05, budget_to=.2, far_hops=5)
+# What the proposal recommends. Every repeater measures for how much of the last minute the channel was in use, and works out from that how far
+# floods may have come. At 25 to 40%, that is the distance that has 50 other repeaters in it. Quieter: further, in proportion. Busier: shorter.
+# Private messages may have come 8 times as far, and repeaters' adverts half as far.
+AUTOMATIC = dict(steer=2, steer_power=1, steer_to=.25, steer_full=1.6, reach_count=50, reach_most=100, reach_requests=1, reach_private=8, reach_adverts=.5, near_auto=1)
+# The same without positions: 3 hops at 25 to 40%, and at least 1
+AUTOMATIC_HOPS = dict(steer=1, steer_power=1, steer_to=.25, steer_full=1.6, far_hops=3, reach_most=100, reach_requests=1, reach_private=8, reach_adverts=.5)
 # Whoever starts a flood sends the same packet again if no repeater is heard passing it on, and so do repeaters that got it straight from there
-FIRST = dict(first_hop=2, second_hop=1)
+BETTER_START = dict(first_hop=2, second_hop=1)
 # ... in companions only, while all repeaters have today's firmware
 COMPANIONS = dict(NOTHING, upgraded=0, people_upgraded=1, first_hop=2)
 GROWTH = {"today": dict(mode=TODAY), "1 logic": FOUR_PARTS["1 logic"], "2 maps": dict(FOUR_PARTS["2 maps"], map_cap=24), "4 packets": ALL_PARTS,
-          "companions": COMPANIONS, "1 + first hop": FOUR_PARTS["1 logic"] | FIRST, "all + first hop": ALL_PARTS | FIRST,
-          "today, regions": dict(REGIONS, mode=TODAY), "companions, regions": COMPANIONS | REGIONS, "all + first hop, regions": ALL_PARTS | FIRST | REGIONS,
-          "all + first hop, by distance": ALL_PARTS | FIRST | NEAR_FIRST | BY_DISTANCE}
-REMEDIES = {"at most 8 hops": dict(hop_limit=8), "at most 5 hops": dict(hop_limit=5), "by hops": NEAR_FIRST | BY_HOPS}
+          "companions": COMPANIONS, "1 + first hop": FOUR_PARTS["1 logic"] | BETTER_START, "all + first hop": ALL_PARTS | BETTER_START,
+          "today, regions": dict(REGIONS, mode=TODAY), "companions, regions": COMPANIONS | REGIONS, "all + first hop, regions": ALL_PARTS | BETTER_START | REGIONS,
+          "all + first hop, by distance": ALL_PARTS | BETTER_START | NEAR_FIRST | BY_DISTANCE,
+          "1 + first hop, automatic": FOUR_PARTS["1 logic"] | BETTER_START | AUTOMATIC_HOPS, "all + first hop, automatic": ALL_PARTS | BETTER_START | AUTOMATIC}
+REMEDIES = {"at most 8 hops": dict(hop_limit=8), "at most 5 hops": dict(hop_limit=5)}
 
 
 def large(repeaters, level):
@@ -167,19 +174,23 @@ def experiments():
                     yield "large", f"{size}/{level}/{name}", seeds, large(size, level) | o
             if size == 1000:
                 for name, o in REMEDIES.items():
-                    yield "large", f"{size}/{level}/all + first hop, {name}", seeds, large(size, level) | ALL_PARTS | FIRST | o
-                yield "large", f"{size}/{level}/all + first hop, by distance, half", seeds, large(size, level) | GROWTH["all + first hop, by distance"] | dict(upgraded=.5)
+                    yield "large", f"{size}/{level}/all + first hop, {name}", seeds, large(size, level) | ALL_PARTS | BETTER_START | o
+                yield "large", f"{size}/{level}/all + first hop, automatic, half", seeds, large(size, level) | GROWTH["all + first hop, automatic"] | dict(upgraded=.5)
+    # The same, but the area stays the same while more and more repeaters and people move in. 'Local' is always the distance that has as many repeaters in it
+    for level, all_seeds in (("quiet", (16, 12, 6, 4)), ("medium", (8, 6, 4, 3))):
+        for size, seeds in zip((125, 250, 500, 1000), all_seeds):
+            for name in ("today", "all + first hop", "all + first hop, by distance", "1 + first hop, automatic", "all + first hop, automatic"):
+                yield "denser", f"{size}/{level}/{name}", seeds, large(size, level) | GROWTH[name] | dict(neighbours=5 * size / 125, local_radius=10 * (125 / size) ** .5, hours=.5)
     # What do the four parts add if floods get a better start?
     for shape, network in SHAPES.items():
         base = dict(network, **traffic(2)) | CONTACTS
         yield "start", f"{shape}/companions", 8, base | COMPANIONS
         for part, o in FOUR_PARTS.items():
-            yield "start", f"{shape}/{part}", 8, base | o | FIRST | dict(people_upgraded=1)
+            yield "start", f"{shape}/{part}", 8, base | o | BETTER_START | dict(people_upgraded=1)
     for shape, o in {"3 neighbours": dict(neighbours=3), "10 neighbours": dict(neighbours=10), "even, 5": dict(terrain=1), "even, 10": dict(terrain=1, neighbours=10)}.items():
-        for name in ("today", "all + first hop", "all + first hop, by distance"):
+        for name in ("today", "all + first hop", "all + first hop, automatic"):
             far = 10 * (5 / o.get("neighbours", 5)) ** .5 * 10 ** (2 * (o.get("terrain", 6) - 6) / 35)     # a circle with as many repeaters as in the others
-            scaled = {k: far for k in ("local_radius", "near_first", "far_from") if k == "local_radius" or "distance" in name}
-            yield "shapes", f"{shape}/{name}", 3, large(1000, "quiet") | GROWTH[name] | o | scaled
+            yield "shapes", f"{shape}/{name}", 3, large(1000, "quiet") | GROWTH[name] | o | dict(local_radius=far)
     for name, network in CROWDED.items():
         base = dict(network, hours=3, **traffic(2)) | dict(direct_rate=1)
         yield "lists", f"{name}/today", 6, dict(base, mode=TODAY)

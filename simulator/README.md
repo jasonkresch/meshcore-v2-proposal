@@ -22,9 +22,9 @@ Everything is in this repository: every run in [`results/raw.jsonl.gz`](results/
 <!-- table: totals -->
 | Simulated so far |  |
 |---|---:|
-| Runs | 6,536 |
-| Hours of network time | 19,785 |
-| Messages followed from sender to recipients | 5.3 million |
+| Runs | 7,351 |
+| Hours of network time | 21,380 |
+| Messages followed from sender to recipients | 5.8 million |
 <!-- end -->
 
 The groups in `experiments.py` that matter for the proposal are `mixed` (each part of the proposal, on three kinds of networks, with 25 to 100% of the repeaters updated), `where` (updated at random, the best-connected ones first or last, or in one area only), `final` (three levels of traffic), `vary` (other networks and habits), `update` (repeaters and people updated together), `alone` (each change by itself) and `change` (after repeaters vanish or people move). The others led up to them.

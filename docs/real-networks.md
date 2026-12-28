@@ -199,15 +199,21 @@ Until draft 10, partly updated networks were simulated only with hubs, where mos
 | With hubs: private messages confirmed in 30 s | 33% | 34% → 30% | 28% → 30% | 31% → 31% |
 | With hubs: group messages reach | 67% | 69% → 68% | 70% → 71% | 71% → 71% |
 | With hubs: channel in use | 25% | 25% → 26% | 27% → 26% | 27% → 26% |
-| Dense: private messages confirmed in 30 s | 63% | 56% → 61% | 44% → 60% | 38% → 53% |
-| Dense: group messages reach | 83% | 85% → 85% | 85% → 84% | 84% → 87% |
-| Dense: channel in use | 51% | 63% → 57% | 72% → 60% | 76% → 65% |
+| Dense: private messages confirmed in 30 s | 63% | 63% → 64% | 61% → 59% | 51% → 56% |
+| Dense: group messages reach | 83% | 85% → 85% | 85% → 85% | 84% → 85% |
+| Dense: channel in use | 51% | 56% → 56% | 61% → 60% | 65% → 62% |
 | Sparse: private messages confirmed in 30 s | 40% | 39% → 39% | 38% → 38% | 37% → 41% |
 | Sparse: group messages reach | 82% | 82% → 83% | 84% → 83% | 84% → 85% |
 | Sparse: channel in use | 24% | 26% → 25% | 26% → 26% | 27% → 26% |
 <!-- end -->
 
+The dense networks were simulated again for draft 12, with neighbour lists of [at most 24 repeaters](large-networks.md#neighbour-lists-with-a-limit). The difference between draft 10 and now is smaller than it seemed before.
+
 The same runs were used to choose the [rules for native packets](stage-2.md#when-to-use-native-packets).
+
+## Step 8: networks that grow
+
+Until draft 11, no simulated network had more than 300 repeaters. With 1,000, it became clear that the number of floods matters more than how each one is relayed, and that most lost floods are lost at their very start. [Large networks](large-networks.md) describes the results, and the automatic limit that came out of them.
 
 ## Where it is still worse than today
 

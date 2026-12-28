@@ -215,8 +215,8 @@ def part2_text():
 def part3_text():
     pairs = [(ROWS["mixed", f"{k}/{x}/2 maps"], ROWS["mixed", f"{k}/{x}/3 messages"]) for k in SHAPES for x in ("0.25", "0.5", "0.75", "0.9", "1")]
     quick, ever = (100 * sum(b[f] - a[f] for a, b in pairs) / len(pairs) for f in ("confirmed_in_30s", "confirmed"))
-    assert -2.5 < quick < -1.5 and abs(ever) < .7, (quick, ever)
-    return ("Delivery changes little. Receipts and returned routes are 4 to 11 bytes longer than in version 1. On average over all simulated networks, the share of messages confirmed within 30 seconds was about 2 percentage points "
+    assert -1.5 < quick < -.5 and abs(ever) < .5, (quick, ever)
+    return ("Delivery changes little. Receipts and returned routes are 4 to 11 bytes longer than in version 1. On average over all simulated networks, the share of messages confirmed within 30 seconds was about 1 percentage point "
             "lower than with parts 1 and 2 alone. The share confirmed at any time was the same.")
 
 
@@ -228,7 +228,7 @@ def part4_text():
             f"The share confirmed at any time increased {on_each('1/3 messages', '1/4 packets', 'confirmed')}. Native packets help where a route has several hops with links of different quality. "
             f"In dense networks, most messages need only two repeaters, and there is little to choose.</p>"
             f"<p>With half of the repeaters updated, the increase within 30 seconds is {min(half)} to {max(half)} percentage points. With a quarter, there is no clear difference ({min(quarter)} to {max(quarter)} points). "
-            f"The benefit applies to people who write to each other repeatedly. The first message to a person is always carried. In figure 5, where most messages are first ones, part 4 increased the share confirmed at any time "
+            f"The benefit applies to people who write to each other repeatedly. The first message to a person is always carried. In figure 6, where most messages are first ones, part 4 increased the share confirmed at any time "
             f"(for example from {percent(ever[2])} to {percent(ever[3])} with medium traffic), but not the share confirmed within 30 seconds.</p>"
             f"<p>After 15% of the repeaters had failed, {percent(c['vanish/v2']['confirmed'])} of the messages in the next 15 minutes were confirmed with part 4, and {percent(c['vanish/stage 1']['confirmed'])} with parts 1 and 2. "
             f"After people had moved to another place, the values were {percent(c['move/v2']['confirmed'])} and {percent(c['move/stage 1']['confirmed'])}.")
@@ -347,6 +347,81 @@ def map_size(links):
     return 2 + 8 + 4 * min(links, 24) + 64
 
 
+def big(size, kind, field, group="large", level="quiet"):
+    """From the simulations of growing networks. group 'large': a larger area, 'denser': more repeaters in the same area."""
+    return percent(ROWS[group, f"{size}/{level}/{kind}"][field])
+
+
+AUTO, AUTO_HOPS = "all + first hop, automatic", "1 + first hop, automatic"
+
+
+def lists_air(kind):
+    return percent(ROWS["lists", f"dense, 40/{kind}"]["airtime_per_hour_s"] / ROWS["lists", "dense, 40/today"]["airtime_per_hour_s"])
+
+
+def growth_problem():
+    return (f"In the simulation, 200 people in a network of 500 repeaters kept the channel busy for {big(500, 'today', 'channel_busy')} of the time, with only one group message every two hours from each person and the usual other traffic.")
+
+
+def growth_today():
+    for group in ("large", "denser"):
+        for field in ("local_reach", "near_in_30s"):
+            assert ROWS[group, "1000/quiet/today"][field] < ROWS[group, "125/quiet/today"][field], (group, field)
+    return (f"With the current firmware, a network with 1,000 repeaters in a larger area had a channel use of {big(1000, 'today', 'channel_busy')}, compared with {big(125, 'today', 'channel_busy')} with 125 repeaters, although nobody sent more. "
+            f"Group messages reached {big(1000, 'today', 'local_reach')} of the nearest people instead of {big(125, 'today', 'local_reach')}. With 1,000 repeaters in the area of the first 125, the channel use was {big(1000, 'today', 'channel_busy', 'denser')}, "
+            f"and group messages reached {big(1000, 'today', 'local_reach', 'denser')} of the nearest people. About {big(1000, 'today', 'flood_air_from_far')} of the airtime for relaying group messages and adverts was used for those that came from further away than the nearest repeaters.")
+
+
+def growth_hops():
+    return (f"In the simulated networks with 1,000 repeaters in a larger area, the longest way between two repeaters had {ROWS['large', '1000/quiet/today']['diameter']:.0f} other repeaters on it.")
+
+
+def growth_regions():
+    a, b = "today", "today, regions"
+    return (f"In the simulation with 1,000 repeaters and the current firmware, regions of a suitable size increased the share of the nearest people who received a group message from {big(1000, a, 'local_reach')} to {big(1000, b, 'local_reach')}, "
+            f"and reduced the channel use from {big(1000, a, 'channel_busy')} to {big(1000, b, 'channel_busy')}. The disadvantage is that two people in different regions cannot find each other with a flood.")
+
+
+def growth_start():
+    r = ROWS["large", "1000/quiet/today"]
+    assert r["reach_nobody"] + r["reach_everybody"] > .93
+    c = ROWS["large", "1000/quiet/companions"]
+    return (f"In the simulated networks with 1,000 repeaters and the current firmware, {percent(r['reach_nobody'])} of the group messages reached fewer than a tenth of all people, and {percent(r['reach_everybody'])} reached more than nine tenths. There was hardly anything in between. "
+            f"A flood is either lost at its start or reaches nearly everybody, because later on every repeater receives several copies. With a better start in companions only, and the current firmware in all repeaters, "
+            f"group messages reached {percent(c['local_reach'])} of the nearest people instead of {percent(r['local_reach'])}, and {percent(c['near_in_30s'])} instead of {percent(r['near_in_30s'])} of the private messages between people near each other were confirmed within 30 seconds.")
+
+
+def growth_results():
+    out = []
+    for group, what in (("large", "In a larger area"), ("denser", "In a denser area")):
+        v = {k: [big(1000, kind, k, group) for kind in ("today", AUTO_HOPS, AUTO)] for k in ("channel_busy", "local_reach", "near_in_30s")}
+        out.append(f"<li><b>{what}</b> with 1,000 repeaters, the limit by distance together with all four parts reduced the channel use from {v['channel_busy'][0]} to {v['channel_busy'][2]}. "
+                   f"Group messages reached {v['local_reach'][2]} of the nearest people instead of {v['local_reach'][0]}, and {v['near_in_30s'][2]} instead of {v['near_in_30s'][0]} of the private messages between people near each other were confirmed within 30 seconds. "
+                   f"With the limit by hops and part 1 only, the three values were {v['channel_busy'][1]}, {v['local_reach'][1]} and {v['near_in_30s'][1]}.</li>")
+    far = [percent(ROWS["large", f"1000/quiet/{k}"]["far_confirmed"]) for k in ("today", AUTO)]
+    a = [[big(n, k, "group_reach") for k in ("today", AUTO)] for n in (125, 1000)]
+    return ("<ul>" + "".join(out) + f"<li><b>Private messages to people far away</b> were confirmed in {far[1]} of all cases, compared with {far[0]} today, because the channel has room for them.</li>"
+            f"<li><b>Group messages reached fewer people in the whole network:</b> {a[1][1]} instead of {a[1][0]} with 1,000 repeaters. With 125 repeaters, the values are {a[0][1]} and {a[0][0]}.</li></ul><p>"
+            f"The <a href=\"https://github.com/jasonkresch/meshcore-v2-proposal/blob/main/docs/large-networks.md\">repository</a> contains the results for more traffic, other shapes of networks, and other limits.")
+
+
+def growth_extreme():
+    a, b = (ROWS["denser", f"1000/medium/{k}"] for k in ("today", AUTO))
+    return (f"With 1,000 repeaters in the area of the first 125 and four times the traffic, the channel use was still {percent(b['channel_busy'])} with the limit ({percent(a['channel_busy'])} today). "
+            f"Group messages reached {percent(b['local_reach'])} of the nearest people ({percent(a['local_reach'])} today).")
+
+
+def growth_requests():
+    a, b = (big(500, k, "answered", "denser") for k in ("today", AUTO))
+    assert a > b
+    return f"With 500 repeaters in the area of the first 125, {b} of all requests were answered with the limit by distance, compared with {a} today."
+
+
+def growth_half():
+    r = [percent(ROWS["large", f"1000/quiet/{k}"]["local_reach"]) for k in ("today", AUTO + ", half", AUTO)]
+    return f"With half of all nodes updated, group messages reached {r[1]} of the nearest people, compared with {r[0]} today and {r[2]} if everybody has updated."
+
+
 def svg(name):
     return (HERE / name).read_text()
 
@@ -359,7 +434,7 @@ def main():
     page_file = HERE / "filled.html"
     page_file.write_text(html)
     footer = ('<div style="font-family:Liberation Sans,Arial;font-size:8px;color:#777;width:100%;padding:0 .85in;display:flex;justify-content:space-between">'
-              "<span>MeshCore: routing improvements and version 2 · Draft 11 · Independent community proposal</span>"
+              "<span>MeshCore: routing improvements and version 2 · Draft 12 · Independent community proposal</span>"
               '<span><span class="pageNumber"></span> / <span class="totalPages"></span></span></div>')
     from playwright.sync_api import sync_playwright
     chrome = os.environ.get("CHROME") or shutil.which("google-chrome") or shutil.which("chromium")

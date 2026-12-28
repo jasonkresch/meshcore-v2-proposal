@@ -39,9 +39,9 @@ The simulated networks have 80 to 150 repeaters and 60 people. The traffic consi
 | All four parts | 72% | 65% | 42% | 86% | 70% | 14% |
 | **Dense,** today | 83% | 80% | 63% | 82% | 63% | 6% |
 | Part 1 | 85% | 81% | 63% | 91% | 74% | 6% |
-| Parts 1 and 2 | 92% | 89% | 61% | 99% | 93% | 9% |
-| Parts 1 to 3 | 91% | 88% | 60% | 98% | 92% | 9% |
-| All four parts | 91% | 88% | 61% | 98% | 92% | 9% |
+| Parts 1 and 2 | 88% | 83% | 62% | 96% | 84% | 7% |
+| Parts 1 to 3 | 88% | 86% | 60% | 96% | 86% | 7% |
+| All four parts | 87% | 84% | 62% | 98% | 86% | 7% |
 | **Sparse,** today | 82% | 76% | 40% | 77% | 54% | 22% |
 | Part 1 | 84% | 78% | 47% | 83% | 61% | 22% |
 | Parts 1 and 2 | 85% | 79% | 42% | 92% | 81% | 23% |
@@ -52,16 +52,15 @@ The simulated networks have 80 to 150 repeaters and 60 people. The traffic consi
 </details>
 
 - "Worst served" means the 10% of people who receive the fewest group messages. *Airtime efficiency* is the minimum airtime that is needed for the same deliveries, divided by the airtime that was used. The simulator's README describes [how it is computed](simulator/README.md#airtime-efficiency).
-- The benefit of part 3 is security, which is not visible in a simulation. It costs about 2 percentage points of the messages confirmed within 30 seconds, because receipts and returned routes are a little longer.
+- The benefit of part 3 is security, which is not visible in a simulation. It costs about 1 percentage point of the messages confirmed within 30 seconds, because receipts and returned routes are a little longer.
 - **Disadvantages:** group messages take longer to arrive, about 2 seconds more with medium traffic and 4 to 5 seconds more on a busy network. On a network with more traffic than its channel can carry, fewer private messages are confirmed within 30 seconds, although more are confirmed in total.
-- **Two newer results are not in these figures or in the proposal yet.** In dense networks, where repeaters have 25 neighbours or more, parts 1 and 2 save much less airtime than shown here, because a neighbour list has room for only 24. And in networks of 1,000 repeaters, how far floods travel matters more than any of the four parts. Both are described in [Large networks](docs/large-networks.md).
 - The improvements on real networks will probably be smaller. The model has produced misleading results several times. The [simulator's README](simulator/README.md) describes what it includes, what it leaves out, and which other simulators could be used to check it.
 
 ### While only some repeaters have been updated
 
 ![Four charts: private messages confirmed, requests answered and group messages received, by share of updated repeaters](docs/figures/mixed.png)
 
-Solid lines: all four parts. Dashed lines: parts 1 and 2. No minimum number of updated repeaters is needed: with a quarter of them updated, more messages are confirmed, more requests are answered, and group messages reach more people than today. In dense networks, though, fewer messages are confirmed *within 30 seconds* while the update is under way (55 to 62% instead of 63%). Drafts up to number 10 had a fault here: in dense areas with about half of the repeaters updated, private messages became slower than today, because new repeaters waited for old ones that do not wait themselves. The rules were changed after these simulations.
+Solid lines: all four parts. Dashed lines: parts 1 and 2. No minimum number of updated repeaters is needed: with a quarter of them updated, more messages are confirmed, more requests are answered, and group messages reach more people than today. In dense networks, though, fewer messages are confirmed *within 30 seconds* while the update is under way (as low as 58% instead of 63%). Drafts up to number 10 had a fault here: in dense areas where most repeaters but not all were updated, private messages became slower than today, because new repeaters waited for old ones that do not wait themselves. The rules were changed after these simulations.
 
 Version 1 is not switched off automatically.
 
@@ -74,6 +73,19 @@ Ann sends a message to Ben. There are three repeaters on the route, and the seco
 - **Part 2:** The first repeater finds in its neighbour map another repeater that can reach the third one, and sends the message there. The third repeater and Ben's radio can have existing firmware.
 - **Part 3:** Forwarding works in the same way. If Ann and Ben have both updated, the text is encrypted with version 2 and carried inside a version 1 packet.
 - **Part 4:** If all repeaters on the way are ready, the message is sent as a version 2 packet. Ben's radio reports the new route to Ann. If the message is not confirmed, Ann's radio sends it again inside a version 1 packet.
+
+## What happens when the network grows
+
+A flood uses airtime everywhere it goes. If all floods go everywhere, each channel has to carry the traffic of everybody in the whole network, and it fills up as more people join. In simulations of today's firmware with 1,000 repeaters, group messages reached 56% of the people nearby, against 88% with 125 repeaters. The four parts do not solve this by themselves.
+
+![Eight charts: channel use, group messages and private messages with 125 to 1,000 repeaters, in a larger area and in a denser one](docs/figures/growth.png)
+
+The proposal therefore adds two things, which are **not in the prototype yet**:
+
+- **An automatic limit for floods.** The busier the channel, and the more repeaters there are around, the shorter the distance from which a repeater passes floods on. Private messages may come from much further away than group messages. In a small or quiet network, little changes.
+- **A better start.** Whoever starts a flood sends the same packet again if no repeater is heard passing it on. Several forks of MeshCore already do this.
+
+In a network that keeps growing, group messages then reach the people around you, and no longer a whole region. That happens gradually, and it can't be avoided with one shared channel. [Large networks](docs/large-networks.md) describes the rule, its settings and the results.
 
 ## Where to read more
 
@@ -112,6 +124,7 @@ Everything in this table is in the [prototype](https://github.com/jasonkresch/Me
 | Run in a simulator that executes real firmware | Not done yet | part 2 |
 | People with older firmware who rarely transmit and depend on one updated repeater | Found in the last review of old releases. A solution is [described](docs/stage-1.md#home-repeaters) | part 2 |
 | Review of the cryptography, and an independent implementation | Has to be done by a specialist who did not write it | part 3 is released |
+| Automatic limit and better start for floods | Designed after the last simulations, [not in the prototype yet](docs/large-networks.md#the-automatic-limit) | networks grow much larger. Its field in version 2 is needed before part 3 is released |
 | Agreement on the marker byte, the advert fields, the two control messages and the last version number | Decision of the MeshCore maintainers | parts 2 to 4 |
 | Builds of version 2 for boards other than the RAK4631 | Lack of time and of boards for testing | part 3 is released |
 
@@ -122,6 +135,7 @@ Everything in this table is in the [prototype](https://github.com/jasonkresch/Me
 | Version 2 for logins, requests and telemetry | Not designed yet. These packets carry passwords and commands and need rules of their own |
 | Reliable deletion of old keys from flash memory | Technically difficult, because flash memory keeps old copies |
 | Several routes for each contact, with a record of how often each one succeeds | Needs more memory, and a simulation first |
+| Lists of more than 24 neighbours, for dense networks | A [simulation](docs/large-networks.md#neighbour-lists-with-a-limit) shows a benefit. Not in the prototype yet |
 | Choice of version 1 or 2 for a single message; heights and links on public maps | Need support in the apps |
 | Messages for people who are offline | A separate function, see [#3519](https://github.com/meshcore-dev/MeshCore/issues/3519) |
 | Small security changes in version 1 | Best decided by the MeshCore maintainers |
@@ -130,7 +144,7 @@ Everything in this table is in the [prototype](https://github.com/jasonkresch/Me
 
 | Folder | Contents | State |
 |---|---|---|
-| [`proposal/`](proposal) | The full proposal as a PDF for sharing, and its source | Draft 11 |
+| [`proposal/`](proposal) | The full proposal as a PDF for sharing, and its source | Draft 12 |
 | [`docs/`](docs) | [Parts 1 and 2](docs/stage-1.md), [parts 3 and 4](docs/stage-2.md), the [guide for repeater owners](docs/operators.md), the [register of settings](docs/settings.md), the version 2 specification, and [review notes on its cryptography](docs/crypto-review.md) | Draft |
 | [`patches/`](patches) | Seven small patches for MeshCore's `dev` branch, and the whole prototype as one | Tested on a PC, and built for two boards. Not yet run on radios |
 | [`reference/`](reference) | Version 2 in Python and C++, with test vectors, and counters, key renewal, neighbour maps and the rules that decide between version 1 and 2 | Tested on a PC. Not reviewed |
