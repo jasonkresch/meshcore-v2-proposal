@@ -26,7 +26,7 @@ case("group keys", secret=channel, mac=group.mac, enc=group.enc, hint=group.thir
 
 texts = [b"", b"yes", b"exactly 15 char", b"exactly 16 chars", b"On my way, there in ten minutes.", b"x" * 133]
 for counter, text in zip([0, 1, 2, 65_536, 1_000_000, 0xFFFFFFFF], texts):
-    plain = m.first_byte(m.TEXT) + text
+    plain = bytes([m.TEXT]) + text
     sealed = m.seal(keys, m.MESSAGE, bob[:2], alice[:2], counter, plain)
     assert m.open_sealed(keys, m.MESSAGE, sealed) == (counter, plain)
     path = [b"\x11\x22", b"\x33\x44"]
@@ -34,11 +34,22 @@ for counter, text in zip([0, 1, 2, 65_536, 1_000_000, 0xFFFFFFFF], texts):
          counter=counter.to_bytes(4, "little"), plaintext=plain, sealed=sealed,
          native=m.native_frame(m.MESSAGE, m.FLOOD, path, sealed, b"\x18"), carrier=m.carrier_frame(m.MESSAGE, m.FLOOD, path, sealed))
     case("receipt", key=keys.third, counter=counter.to_bytes(4, "little"), receipt=m.receipt(keys, counter))
-again = m.first_byte(m.TEXT, back=1) + texts[2]       # the third message once more: new counter, so a different packet
-sealed = m.seal(keys, m.MESSAGE, bob[:2], alice[:2], 3, again)
-case("sealed", kind=[m.MESSAGE], mac=keys.mac, enc=keys.enc, to=bob[:2], sender=alice[:2], counter=(3).to_bytes(4, "little"),
-     plaintext=again, sealed=sealed, native=m.native_frame(m.MESSAGE, m.FLOOD, path, sealed, b"\x18"),
-     carrier=m.carrier_frame(m.MESSAGE, m.FLOOD, path, sealed))
+for counter in (94_000_000, 94_000_012):      # two attempts at one message: another counter, so a different packet, but the same time and text
+    plain = m.timed_text(1_798_067_200, texts[2])
+    sealed = m.seal(keys, m.MESSAGE, bob[:2], alice[:2], counter, plain)
+    case("sealed", kind=[m.MESSAGE], mac=keys.mac, enc=keys.enc, to=bob[:2], sender=alice[:2], counter=counter.to_bytes(4, "little"),
+         plaintext=plain, sealed=sealed, native=m.native_frame(m.MESSAGE, m.ROUTED, [], sealed, b"\x02\x11\x22\x33\x44"),
+         carrier=m.carrier_frame(m.MESSAGE, m.ROUTED, [], sealed))
+
+# Key renewal: both sides make a fresh pair, and arrive at the same keys, twice in a row
+old = shared
+for epoch in (1, 2):
+    a, b = (bytes([k[0] & 0xF8]) + k[1:31] + bytes([k[31] & 0x7F | 0x40]) for k in (pub(b"fresh key of alice %d" % epoch), pub(b"fresh key of bob %d" % epoch)))
+    a_public, b_public = (m.X25519PrivateKey.from_private_bytes(k).public_key().public_bytes_raw() for k in (a, b))
+    new = m.next_secret(old, a, b_public, epoch)
+    assert new == m.next_secret(old, b, a_public, epoch)
+    case("next secret", shared=old, private=a, public=a_public, their_public=b_public, epoch=[epoch], secret=new)
+    old = new
 sealed = m.seal(group, m.GROUP, group.third[:2], alice[:2], 7, b"\x00Anyone near the lake?")
 case("sealed", kind=[m.GROUP], mac=group.mac, enc=group.enc, to=group.third[:2], sender=alice[:2], counter=(7).to_bytes(4, "little"),
      plaintext=b"\x00Anyone near the lake?", sealed=sealed, native=m.native_frame(m.GROUP, m.FLOOD, [], sealed),

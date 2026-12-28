@@ -8,29 +8,34 @@ import hmac
 import struct
 from dataclasses import dataclass
 
+from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey, X25519PublicKey
 from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 from cryptography.hazmat.primitives.cmac import CMAC
 
 VERSION_BITS = 1 << 6                      # header bits 6-7: 0 = version 1, 1 = version 2
 FLOOD, ROUTED = 1, 2                       # header bits 0-1, as in version 1
-MESSAGE, GROUP, RECEIPT, ROUTE, BROKEN, ADVERT, HOP_RECEIPT = range(7)      # header bits 2-5
+MESSAGE, GROUP, RECEIPT, ROUTE, BROKEN, ADVERT, HOP_RECEIPT, LOCAL = range(8)      # header bits 2-5
 TAG_SIZE = 8
 RECEIPT_TAG_SIZE = 4
 V1_GROUP_DATA = 0x06
 CARRIER_MARKER = 0xF2                      # proposed; to be agreed
 
-# low half of the first plaintext byte: what follows it
-TEXT, TIMED_TEXT, REQUEST, RESPONSE, ROUTES, SIGNED_TEXT = range(6)
+# the first plaintext byte: what follows it
+TEXT, TIMED_TEXT, REQUEST, RESPONSE, ROUTES, SIGNED_TEXT, RENEWAL, GROUP_DATA = range(8)
+
+EPOCH_2024 = 1_704_067_200                 # 1 January 2024
+HAVE_YOURS = 0x80                          # in the epoch byte of a key renewal
 
 
-def first_byte(content: int, back: int = 0) -> bytes:
-    """back is 0 for a first attempt. For a repeat, it says how many counters ago the first attempt was made.
+def timed_text(unix_time: int, text: bytes) -> bytes:
+    """Private messages carry the time, by which the recipient recognises further attempts at the same message."""
+    return bytes([TIMED_TEXT]) + struct.pack("<I", unix_time) + text
 
-    Every attempt needs a new counter: repeaters recognise a packet by its tag, and would drop one that is sealed again under
-    the same counter, because it is byte for byte the same.
-    """
-    assert 0 <= back <= 15
-    return bytes([back << 4 | content])
+
+def next_counter(last: int, unix_time: int) -> int:
+    """Every attempt needs a new counter. Repeaters recognise a packet by its tag, and would drop one that is sealed again under
+    the same counter, because it is byte for byte the same."""
+    return max(last + 1, unix_time - EPOCH_2024, 1)
 
 
 # ---- keys ------------------------------------------------------------------------------------------
@@ -58,6 +63,28 @@ def message_keys(shared_secret: bytes, sender_pub: bytes, recipient_pub: bytes) 
 
 def group_keys(channel_secret: bytes) -> Keys:
     return _hkdf(b"MeshCore v2 group", channel_secret, b"group")
+
+
+# ---- key renewal ---------------------------------------------------------------------------------------
+
+def offer(epoch: int, own_public: bytes, has_theirs: bool, content: bytes) -> bytes:
+    """Goes into an ordinary message, in front of its content."""
+    return bytes([RENEWAL, epoch | (HAVE_YOURS if has_theirs else 0)]) + own_public + content
+
+
+def next_secret(shared: bytes, own_private: bytes, their_public: bytes, epoch: int) -> bytes:
+    """What takes the place of 'shared' in the next epoch. Because the old one goes in too, an attacker needs both."""
+    fresh = X25519PrivateKey.from_private_bytes(own_private).exchange(X25519PublicKey.from_public_bytes(their_public))
+    prk = hmac.new(shared, fresh, hashlib.sha256).digest()
+    return hmac.new(prk, b"MeshCore v2 epoch" + bytes([epoch]) + b"\x01", hashlib.sha256).digest()
+
+
+# ---- signed group messages -----------------------------------------------------------------------------
+
+def signed_part(hint: bytes, sender: bytes, counter: int, text: bytes) -> bytes:
+    """What the author signs with the Ed25519 key of the node. The first byte of the plaintext is SIGNED_TEXT, then come the
+    signature (64 bytes) and the text."""
+    return b"MeshCore v2 signed" + bytes([VERSION_BITS | GROUP << 2]) + hint + sender + struct.pack("<I", counter) + text
 
 
 # ---- encryption: SIV mode (RFC 5297) with the tag cut to 8 bytes --------------------------------------
@@ -121,7 +148,8 @@ def receipt(keys: Keys, counter: int) -> bytes:
 # ---- frames ------------------------------------------------------------------------------------------
 
 def native_frame(kind: int, route: int, path: list, fixed: bytes, hop_field: bytes = b"\x00") -> bytes:
-    """path holds 2-byte IDs. hop_field is the route cost (flood), or a count and the IDs passed (routed)."""
+    """path holds 2-byte IDs. hop_field is the route cost (flood), the cost and the relays left (local flood), or a count and the IDs
+    passed (routed). Bit 7 of that count says that somebody has changed the route."""
     return bytes([VERSION_BITS | kind << 2 | route, 1 << 6 | len(path)]) + b"".join(path) + hop_field + fixed
 
 

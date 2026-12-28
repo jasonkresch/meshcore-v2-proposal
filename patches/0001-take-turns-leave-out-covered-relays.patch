@@ -1,0 +1,1091 @@
+diff --git a/docs/cli_commands.md b/docs/cli_commands.md
+index a60c5ee1..3be179fe 100644
+--- a/docs/cli_commands.md
++++ b/docs/cli_commands.md
+@@ -583,6 +583,44 @@ Refer to the node's manual for the correct settings to use.
+ 
+ ---
+ 
++#### View or change whether needless relays are left out (repeaters built with `ADAPTIVE_RELAY`)
++**Usage:**
++- `get relay.cancel`
++- `set relay.cancel <state>`
++
++**Parameters:**
++- `state`:
++  - `auto`: a relay is left out if every repeater that hears this one has the packet already, and nobody depends on this repeater
++  - `off`: every relay is sent
++  - `now`: like `auto`, but don't wait 15 hours after a start to learn who depends on this repeater. For tests
++
++**Default:** `auto`
++
++---
++
++#### View or change how long to wait before relaying (repeaters built with `ADAPTIVE_RELAY`)
++**Usage:**
++- `get relay.timing`
++- `set relay.timing <auto|manual>`
++
++**Default:** `auto`
++
++**Note:** With `auto`, the repeater that reaches the most others goes first. `txdelay` and `rxdelay` have no effect on floods then, except that a random wait is used as long as no neighbour maps have arrived. With `manual`, both work as before.
++
++---
++
++#### View or change whether neighbour maps are sent and used (repeaters built with `NEIGHBOUR_MAPS`)
++**Usage:**
++- `get maps`
++- `set maps <on|off>`
++- `send.map`
++
++**Default:** `on`
++
++**Note:** `get maps` lists each neighbour with two margins, in dB above the weakest signal that can be decoded: how well this repeater hears it, and how well it hears this repeater.
++
++---
++
+ #### View or change the retransmit delay factor for flood traffic
+ **Usage:**
+ - `get txdelay`
+diff --git a/docs/payloads.md b/docs/payloads.md
+index 493f628c..d6552432 100644
+--- a/docs/payloads.md
++++ b/docs/payloads.md
+@@ -318,6 +318,33 @@ The data contained in the ciphertext uses the format below:
+ | tag          | 4               | reflected back from DISCOVER_REQ           |
+ | pubkey       | 8 or 32         | node's ID (or prefix)                      |
+ 
++### NEIGHBOUR_MAP (sub_type)
++
++Sent by repeaters built with `NEIGHBOUR_MAPS`, about twice an hour, to nodes in range.  Never relayed.  Margins are signed, in dB
++above the weakest signal that the radio can decode.
++
++| Field        | Size (bytes)    | Description                                                                      |
++|--------------|-----------------|----------------------------------------------------------------------------------|
++| flags        | 1               | 0xA0                                                                             |
++| count        | 1               | number of neighbours listed, up to 24                                            |
++| id           | 2               | first bytes of the sender's public key                                           |
++| timestamp    | 4               | sender's clock.  Must increase with every map                                    |
++| neighbours   | 4 * count       | each: ID (2), margin at which we hear it (1), at which it hears us (1, -128 = not known) |
++| signature    | 64              | Ed25519, over everything before it.  Checked with the public key from the advert |
++
++### HOME_REPEATER (sub_type)
++
++Sent about twice a day by nodes that hear no more than three repeaters well, to nodes in range.  Never relayed.  The repeater named
++in it then leaves out no relays.
++
++| Field        | Size (bytes)    | Description                                                                      |
++|--------------|-----------------|----------------------------------------------------------------------------------|
++| flags        | 1               | 0xB0                                                                             |
++| random id    | 2               | chosen at start, and does not tell who the sender is                             |
++| margin       | 1               | signed, dB: how well the sender hears that repeater                              |
++| id size      | 1               | 1 to 3                                                                           |
++| id           | id size         | first bytes of the repeater's public key                                         |
++
+ 
+ ## Custom packet
+ 
+diff --git a/examples/simple_repeater/MyMesh.cpp b/examples/simple_repeater/MyMesh.cpp
+index 409f85c7..7fcd94e1 100644
+--- a/examples/simple_repeater/MyMesh.cpp
++++ b/examples/simple_repeater/MyMesh.cpp
+@@ -98,8 +98,24 @@ void MyMesh::putNeighbour(const mesh::Identity &id, uint32_t timestamp, float sn
+   neighbour->heard_timestamp = getRTCClock()->getCurrentTime();
+   neighbour->snr = (int8_t)(snr * 4);
+ #endif
++#ifdef NEIGHBOUR_MAPS
++  maps.heard(id.pub_key, snr, _prefs.sf, uptimeSecs());
++#endif
+ }
+ 
++#ifdef NEIGHBOUR_MAPS
++#ifndef MAP_INTERVAL_SECS
++  #define MAP_INTERVAL_SECS   1800     // average.  Zero-hop, so nobody relays it
++#endif
++
++void MyMesh::sendNeighbourMap() {
++  uint8_t data[NeighbourMaps::MAX_SIZE];
++  int len = maps.createMap(self_id, getRTCClock()->getCurrentTimeUnique(), uptimeSecs(), data);
++  mesh::Packet* pkt = len ? createControlData(data, len) : NULL;
++  if (pkt) sendZeroHop(pkt);
++}
++#endif
++
+ uint8_t MyMesh::handleLoginReq(const mesh::Identity& sender, const uint8_t* secret, uint32_t sender_timestamp, const uint8_t* data, bool is_flood) {
+   ClientInfo* client = NULL;
+   if (data[0] == 0) {   // blank password, just check if sender is in ACL
+@@ -674,20 +690,59 @@ void MyMesh::logTxFail(mesh::Packet *pkt, int len) {
+ }
+ 
+ int MyMesh::calcRxDelay(float score, uint32_t air_time) const {
++#ifdef ADAPTIVE_RELAY
++  if (!_prefs.manual_timing) return 0;      // see getRetransmitDelay()
++#endif
+   if (_prefs.rx_delay_base <= 0.0f) return 0;
+   return (int)((pow(_prefs.rx_delay_base, 0.85f - score) - 1.0) * air_time);
+ }
+ 
+ uint32_t MyMesh::getRetransmitDelay(const mesh::Packet *packet) {
+   uint32_t t = (_radio->getEstAirtimeFor(packet->getPathByteLen() + packet->payload_len + 2) * _prefs.tx_delay_factor);
++#ifdef ADAPTIVE_RELAY
++  if (packet->isRouteFlood() && packet->getPathHashCount() > 0 && !_prefs.manual_timing) {
++    int turn = maps.getTurn(self_id, packet, uptimeSecs());
++    if (turn >= 0) {
++      // Time for everybody who should go first, so that we hear them, and a random part in case of a tie
++      uint32_t airtime = _radio->getEstAirtimeFor(packet->getRawLength());
++      return airtime * turn / 2 + getRNG()->nextInt(0, airtime + 1);
++    }
++    t = _radio->getEstAirtimeFor(packet->getRawLength()) / 2;      // nothing to go by, so the usual random wait
++  }
++#endif
+   return getRNG()->nextInt(0, 5*t + 1);
+ }
++#ifdef ADAPTIVE_RELAY
++bool MyMesh::mayLeaveOutRelays() const {
++  uint32_t now = uptimeSecs();
++  return _prefs.relay_cancel != RELAY_CANCEL_OFF && !_prefs.maps_off && now >= warm_up_secs && dependents.count(now) == 0;
++}
++
++bool MyMesh::isRelayNeeded(const mesh::Packet* relay) {
++  if (!mayLeaveOutRelays() || !maps.isEverybodyCovered(relay, uptimeSecs())) return true;
++  return relay->getPathHashCount() == 1 && Dependents::isRollCall(relay);      // the one in the path is ourselves
++}
++
++void MyMesh::onRelayLeftOut(mesh::Packet* relay) {
++  n_left_out++;
++#ifdef WITH_BRIDGE
++  if (_prefs.bridge_pkt_src == 0) bridge.sendPacket(relay);     // the other side of the bridge has not heard it
++#endif
++}
++#endif
++
+ uint32_t MyMesh::getDirectRetransmitDelay(const mesh::Packet *packet) {
+   uint32_t t = (_radio->getEstAirtimeFor(packet->getPathByteLen() + packet->payload_len + 2) * _prefs.direct_tx_delay_factor);
+   return getRNG()->nextInt(0, 5*t + 1);
+ }
+ 
+ mesh::DispatcherAction MyMesh::onRecvPacket(mesh::Packet* pkt) {
++#ifdef NEIGHBOUR_MAPS
++  if (pkt->isRouteFlood()) maps.heardFlood(pkt, _prefs.sf, uptimeSecs());
++#endif
++#ifdef ADAPTIVE_RELAY
++  if (pkt->isRouteFlood()) dependents.onFloodRecv(pkt, self_id, uptimeSecs());
++#endif
+   if (pkt->getRouteType() == ROUTE_TYPE_TRANSPORT_FLOOD) {
+     recv_pkt_region = region_map.findMatch(pkt, REGION_DENY_FLOOD);
+   } else if (pkt->getRouteType() == ROUTE_TYPE_FLOOD) {
+@@ -982,6 +1037,17 @@ void MyMesh::onControlDataRecv(mesh::Packet* packet) {
+     }
+     putNeighbour(id, rtc_clock.getCurrentTime(), packet->getSNR());
+   }
++#ifdef ADAPTIVE_RELAY
++  else if (packet->payload[0] == CTL_TYPE_HOME_REPEATER) {
++    dependents.onNotice(packet->payload, packet->payload_len, self_id, uptimeSecs());
++  }
++#endif
++#ifdef NEIGHBOUR_MAPS
++  else if (packet->payload[0] == CTL_TYPE_NEIGHBOUR_MAP && !_prefs.maps_off) {
++    auto result = maps.onMapRecv(self_id, packet->payload, packet->payload_len, packet->getSNR(), _prefs.sf, uptimeSecs());
++    if (result == NeighbourMaps::UNKNOWN_SENDER) map_sender_unknown = true;      // loop() then asks for the public keys around us
++  }
++#endif
+ }
+ 
+ void MyMesh::sendNodeDiscoverReq() {
+@@ -1421,6 +1487,42 @@ void MyMesh::handleCommand(uint32_t sender_timestamp, char *command, char *reply
+       sendNodeDiscoverReq();
+       strcpy(reply, "OK - Discover sent");
+     }
++#ifdef ADAPTIVE_RELAY
++  } else if (strcmp(command, "get relay.cancel") == 0) {
++    uint32_t now = uptimeSecs();
++    sprintf(reply, "> %s, %d depend on us, left out %lu", _prefs.relay_cancel == RELAY_CANCEL_OFF ? "off" : "auto", dependents.count(now), (unsigned long)n_left_out);
++    if (now < warm_up_secs) sprintf(&reply[strlen(reply)], ", none for another %d min", (int)(warm_up_secs - now) / 60 + 1);
++  } else if (memcmp(command, "set relay.cancel ", 17) == 0) {
++    const char* v = &command[17];
++    if (strcmp(v, "auto") == 0 || strcmp(v, "off") == 0) {
++      _prefs.relay_cancel = v[0] == 'a' ? RELAY_CANCEL_AUTO : RELAY_CANCEL_OFF;
++      savePrefs();
++      strcpy(reply, "OK");
++    } else if (strcmp(v, "now") == 0) {     // for tests: do not wait until everybody who depends on us has had time to say so
++      warm_up_secs = 0;
++      strcpy(reply, "OK - until the next start");
++    } else {
++      strcpy(reply, "Error, must be: auto or off");
++    }
++  } else if (strcmp(command, "get relay.timing") == 0) {
++    sprintf(reply, "> %s", _prefs.manual_timing ? "manual" : "auto");
++  } else if (strcmp(command, "set relay.timing auto") == 0 || strcmp(command, "set relay.timing manual") == 0) {
++    _prefs.manual_timing = command[17] == 'm';
++    savePrefs();
++    strcpy(reply, "OK");
++#endif
++#ifdef NEIGHBOUR_MAPS
++  } else if (strcmp(command, "get maps") == 0) {      // dB above the weakest signal: how we hear a neighbour, and how it hears us
++    if (_prefs.maps_off) strcpy(reply, "> off"); else maps.format(reply, 150, uptimeSecs());
++  } else if (strcmp(command, "set maps on") == 0 || strcmp(command, "set maps off") == 0) {
++    _prefs.maps_off = command[10] == 'f';
++    if (_prefs.maps_off) maps.forgetMaps();
++    savePrefs();
++    strcpy(reply, "OK");
++  } else if (strcmp(command, "send.map") == 0) {
++    sendNeighbourMap();
++    strcpy(reply, "OK - map sent");
++#endif
+   } else{
+     _cli.handleCommand(sender_timestamp, command, reply);  // common CLI commands
+   }
+@@ -1447,6 +1549,20 @@ void MyMesh::loop() {
+     updateAdvertTimer(); // schedule next local advert
+   }
+ 
++#ifdef NEIGHBOUR_MAPS
++  if (next_map == 0) {
++    next_map = futureMillis(getRNG()->nextInt(120, 600) * 1000);    // spread out, in case many restart together
++  } else if (millisHasNowPassed(next_map)) {
++    if (!_prefs.disable_fwd && !_prefs.maps_off) sendNeighbourMap();
++    next_map = futureMillis(getRNG()->nextInt(MAP_INTERVAL_SECS*4/5, MAP_INTERVAL_SECS*6/5) * 1000);
++  }
++  if (map_sender_unknown && !_prefs.disable_fwd && (next_map_discover == 0 || millisHasNowPassed(next_map_discover))) {
++    map_sender_unknown = false;
++    next_map_discover = futureMillis(getRNG()->nextInt(3600, 7200) * 1000);
++    sendNodeDiscoverReq();
++  }
++#endif
++
+   if (set_radio_at && millisHasNowPassed(set_radio_at)) { // apply pending (temporary) radio params
+     set_radio_at = 0;                                     // clear timer
+     radio_driver.setParams(pending_freq, pending_bw, pending_sf, pending_cr);
+diff --git a/examples/simple_repeater/MyMesh.h b/examples/simple_repeater/MyMesh.h
+index 8094909c..caeda8ba 100644
+--- a/examples/simple_repeater/MyMesh.h
++++ b/examples/simple_repeater/MyMesh.h
+@@ -42,6 +42,13 @@
+ extern AbstractBridge* bridge;
+ #endif
+ 
++#ifdef NEIGHBOUR_MAPS
++  #include <helpers/NeighbourMaps.h>
++#endif
++#ifdef ADAPTIVE_RELAY
++  #include <helpers/Dependents.h>
++#endif
++
+ struct RepeaterStats {
+   uint16_t batt_milli_volts;
+   uint16_t curr_tx_queue_len;
+@@ -103,6 +110,18 @@ class MyMesh : public mesh::Mesh, public CommonCLICallbacks {
+ #if MAX_NEIGHBOURS
+   NeighbourInfo neighbours[MAX_NEIGHBOURS];
+ #endif
++#ifdef ADAPTIVE_RELAY
++  Dependents dependents;
++  uint32_t warm_up_secs = Dependents::WARM_UP_SECS;
++#endif
++#ifdef NEIGHBOUR_MAPS
++  NeighbourMaps maps;
++  unsigned long next_map = 0, next_map_discover = 0;
++  bool map_sender_unknown = false;
++  uint32_t n_left_out = 0;
++  void sendNeighbourMap();
++#endif
++  uint32_t uptimeSecs() const { return _ms->getMillis() / 1000; }
+   CayenneLPP telemetry;
+   unsigned long set_radio_at, revert_radio_at;
+   float pending_freq;
+@@ -135,6 +154,13 @@ protected:
+   }
+ 
+   bool allowPacketForward(const mesh::Packet* packet) override;
++#ifdef ADAPTIVE_RELAY
++  bool mayLeaveOutRelays() const;
++  void noteSenders(mesh::Packet* relay, const mesh::Packet* copy) override { maps.noteSenders(relay, copy, _prefs.sf); }
++  bool isRelayNeeded(const mesh::Packet* relay) override;
++  void onRelayLeftOut(mesh::Packet* relay) override;
++  uint32_t getSecondWait(const mesh::Packet* relay) override { return mayLeaveOutRelays() ? getRetransmitDelay(relay) : 0; }
++#endif
+   const char* getLogDateTime() override;
+   void logRxRaw(float snr, float rssi, const uint8_t raw[], int len) override;
+ 
+diff --git a/src/Dispatcher.cpp b/src/Dispatcher.cpp
+index 0185f6cc..554242a5 100644
+--- a/src/Dispatcher.cpp
++++ b/src/Dispatcher.cpp
+@@ -269,6 +269,9 @@ void Dispatcher::processRecvPacket(Packet* pkt) {
+     uint8_t priority = (action >> 24) - 1;
+     uint32_t _delay = action & 0xFFFFFF;
+ 
++  #ifdef NEIGHBOUR_MAPS
++    pkt->_priority = priority;
++  #endif
+     _mgr->queueOutbound(pkt, priority, futureMillis(_delay));
+   }
+ }
+@@ -306,6 +309,18 @@ void Dispatcher::checkSend() {
+   cad_busy_start = 0;  // reset busy state
+ 
+   outbound = _mgr->getNextOutbound(_ms->getMillis());
++#ifdef NEIGHBOUR_MAPS
++  // Somebody else has relayed it meanwhile, but not everybody around us has heard that.  Others may reach them too, so wait once more.
++  if (outbound && outbound->isRouteFlood() && outbound->_new_copy && !outbound->_waited_again) {
++    outbound->_waited_again = true;
++    uint32_t wait = getSecondWait(outbound);
++    if (wait > 0) {
++      _mgr->queueOutbound(outbound, outbound->_priority, futureMillis(wait));
++      outbound = NULL;
++      return;
++    }
++  }
++#endif
+   if (outbound) {
+     int len = 0;
+     uint8_t raw[MAX_TRANS_UNIT];
+diff --git a/src/Dispatcher.h b/src/Dispatcher.h
+index dadef878..a57acf0f 100644
+--- a/src/Dispatcher.h
++++ b/src/Dispatcher.h
+@@ -171,6 +171,12 @@ protected:
+   virtual int calcRxDelay(float score, uint32_t air_time) const;
+   virtual uint32_t getCADFailRetryDelay() const;
+   virtual uint32_t getCADFailMaxDuration() const;
++
++  /**
++   * \brief  A relay is due, but another copy of it has been heard while it waited.
++   * \returns  how long to wait once more (millis), or 0 to send it now
++   */
++  virtual uint32_t getSecondWait(const Packet* relay) { return 0; }
+   virtual int getInterferenceThreshold() const { return 0; }    // disabled by default
+   virtual bool getCADEnabled() const { return false; }    // hardware CAD disabled by default
+   virtual int getAGCResetInterval() const { return 0; }    // disabled by default
+diff --git a/src/Mesh.cpp b/src/Mesh.cpp
+index 7af1d965..2d328d19 100644
+--- a/src/Mesh.cpp
++++ b/src/Mesh.cpp
+@@ -110,6 +110,7 @@ DispatcherAction Mesh::onRecvPacket(Packet* pkt) {
+   }
+ 
+   if (pkt->isRouteFlood() && filterRecvFloodPacket(pkt)) return ACTION_RELEASE;
++  if (pkt->isRouteFlood()) cancelRedundantRelay(pkt);
+ 
+   DispatcherAction action = ACTION_RELEASE;
+ 
+@@ -331,6 +332,28 @@ DispatcherAction Mesh::onRecvPacket(Packet* pkt) {
+   return action;
+ }
+ 
++// Another copy of a flood that we are still waiting to relay.  Perhaps everybody around has now heard it from someone else.
++// Works before the duplicate check, which would discard this copy.
++void Mesh::cancelRedundantRelay(const Packet* pkt) {
++#ifdef NEIGHBOUR_MAPS
++  for (int i = 0; i < _mgr->getOutboundTotal(); i++) {
++    Packet* q = _mgr->getOutboundByIdx(i);
++    if (!q->isRouteFlood() || q->getPathHashCount() == 0) continue;   // direct, or sent by this node
++    if (q->getPayloadType() != pkt->getPayloadType() || q->payload_len != pkt->payload_len
++      || memcmp(q->payload, pkt->payload, pkt->payload_len) != 0) continue;
++
++    noteSenders(q, pkt);
++    q->_new_copy = true;
++    if (!isRelayNeeded(q)) {
++      _mgr->removeOutboundByIdx(i);
++      onRelayLeftOut(q);
++      releasePacket(q);
++    }
++    return;
++  }
++#endif
++}
++
+ void Mesh::removeSelfFromPath(Packet* pkt) {
+   // remove our hash from 'path'
+   pkt->setPathHashCount(pkt->getPathHashCount() - 1);  // decrement the count
+@@ -347,6 +370,9 @@ DispatcherAction Mesh::routeRecvPacket(Packet* packet) {
+     && n < 63 && (n + 1)*packet->getPathHashSize() <= MAX_PATH_SIZE   // count field is 6 bits: 64 would spill into hash size
+     && allowPacketForward(packet)) {
+     // append this node's hash to 'path'
++  #ifdef NEIGHBOUR_MAPS
++    noteSenders(packet, packet);
++  #endif
+     self_id.copyHashTo(&packet->path[n * packet->getPathHashSize()], packet->getPathHashSize());
+     packet->setPathHashCount(n + 1);
+ 
+diff --git a/src/Mesh.h b/src/Mesh.h
+index 22bb5c6d..cba00eac 100644
+--- a/src/Mesh.h
++++ b/src/Mesh.h
+@@ -71,6 +71,25 @@ protected:
+    */
+   virtual uint8_t getExtraAckTransmitCount() const;
+ 
++  void cancelRedundantRelay(const Packet* pkt);
++#ifdef NEIGHBOUR_MAPS
++  /**
++   * \brief  A copy of a flood that we are about to relay, or are waiting to.  Remember in 'relay' who has sent it.
++   *         For the first copy, both are the same packet.
++   */
++  virtual void noteSenders(Packet* relay, const Packet* copy) { }
++
++  /**
++   * \returns  false if everybody who could hear our relay has the packet already, so that it can be left out
++   */
++  virtual bool isRelayNeeded(const Packet* relay) { return true; }
++
++  /**
++   * \brief  Called instead of logTx() for a relay that has been left out
++   */
++  virtual void onRelayLeftOut(Packet* relay) { }
++#endif
++
+   /**
+    * \brief  Perform search of local DB of peers/contacts.
+    * \returns  Number of peers with matching hash
+diff --git a/src/Packet.cpp b/src/Packet.cpp
+index aad3e2f4..85a4c00b 100644
+--- a/src/Packet.cpp
++++ b/src/Packet.cpp
+@@ -8,6 +8,10 @@ Packet::Packet() {
+   header = 0;
+   path_len = 0;
+   payload_len = 0;
++#ifdef NEIGHBOUR_MAPS
++  _num_senders = _num_maybe_senders = _priority = 0;
++  _from_known = _new_copy = _waited_again = false;
++#endif
+ }
+ 
+ bool Packet::isValidPathLen(uint8_t path_len) {
+diff --git a/src/Packet.h b/src/Packet.h
+index c19d9e9d..9bc0fa75 100644
+--- a/src/Packet.h
++++ b/src/Packet.h
+@@ -49,6 +49,19 @@ public:
+   uint8_t path[MAX_PATH_SIZE];
+   uint8_t payload[MAX_PACKET_PAYLOAD];
+   int8_t _snr;
++#ifdef NEIGHBOUR_MAPS
++  #define MAX_FLOOD_SENDERS   12
++  // runtime-only, for a flood that waits to be relayed: who has sent a copy so far.  See NeighbourMaps
++  uint8_t _senders[MAX_FLOOD_SENDERS][2];
++  uint8_t _num_senders;
++  uint8_t _maybe_senders[MAX_FLOOD_SENDERS];      // IDs of 1 byte, which may fit several repeaters
++  uint8_t _num_maybe_senders;
++  uint8_t _from[2];          // who sent the first copy
++  bool _from_known;
++  bool _new_copy;            // another copy has arrived during the wait
++  bool _waited_again;
++  uint8_t _priority;         // in the send queue
++#endif
+ 
+   /**
+    * \brief calculate the hash of payload + type
+diff --git a/src/helpers/CommonCLI.h b/src/helpers/CommonCLI.h
+index d05b12ac..cb9d9d1d 100644
+--- a/src/helpers/CommonCLI.h
++++ b/src/helpers/CommonCLI.h
+@@ -18,6 +18,10 @@
+ #define ADVERT_LOC_SHARE      1
+ #define ADVERT_LOC_PREFS      2
+ 
++// When everybody around has probably received a flood from others, a repeater may leave out its own relay
++#define RELAY_CANCEL_AUTO    0    // unless somebody depends on this repeater
++#define RELAY_CANCEL_OFF     1    // never
++
+ #define LOOP_DETECT_OFF       0
+ #define LOOP_DETECT_MINIMAL   1
+ #define LOOP_DETECT_MODERATE  2
+@@ -76,6 +80,9 @@ public:
+   uint8_t radio_fem_txgain = 0; // LoRa FEM TX gain setting
+   uint8_t path_hash_mode = 0;   // which path mode to use when sending
+   uint8_t loop_detect = 0;
++  uint8_t relay_cancel = 0;     // for ADAPTIVE_RELAY, RELAY_CANCEL_*
++  uint8_t maps_off = 0;         // for NEIGHBOUR_MAPS (boolean)
++  uint8_t manual_timing = 0;    // for ADAPTIVE_RELAY (boolean): use txdelay and rxdelay
+   uint8_t cad_enabled = 0;      // hardware Channel Activity Detection before TX (boolean)
+   uint8_t extra_sf[4];
+ 
+@@ -224,6 +231,9 @@ private:
+       def("f_max_uns", _parent->flood_max_unscoped);
+       def("f_max_adv", _parent->flood_max_advert);
+       def("loop", _parent->loop_detect);
++      def("cancel", _parent->relay_cancel);
++      def("maps_off", _parent->maps_off);
++      def("manual", _parent->manual_timing);
+     }
+   public:
+     RepeatPrefs(NodePrefs* parent) : _parent(parent) { }
+diff --git a/src/helpers/Dependents.cpp b/src/helpers/Dependents.cpp
+new file mode 100644
+index 00000000..a96e362b
+--- /dev/null
++++ b/src/helpers/Dependents.cpp
+@@ -0,0 +1,89 @@
++#include <helpers/Dependents.h>
++#include <helpers/AdvertDataHelpers.h>
++
++// The person who made a flood packet, as far as it tells: an advert has the public key, and messages between two people a hash of it.
++// Returns false if it comes from a repeater, or from firmware that can tell its home repeater itself.
++static bool originatorOf(const mesh::Packet* p, uint8_t id[2]) {
++  if (p->getPayloadVer() > PAYLOAD_VER_1) return false;
++  switch (p->getPayloadType()) {
++    case PAYLOAD_TYPE_ADVERT: {
++      const int head = PUB_KEY_SIZE + 4 + SIGNATURE_SIZE;
++      if (p->payload_len <= head) return false;
++      memcpy(id, p->payload, 2);
++      AdvertDataParser parser(&p->payload[head], p->payload_len - head);
++      return parser.isValid() && parser.getType() != ADV_TYPE_REPEATER && (parser.getFeat1() & 0x000F) == 0;
++    }
++    case PAYLOAD_TYPE_TXT_MSG: case PAYLOAD_TYPE_REQ: case PAYLOAD_TYPE_RESPONSE: case PAYLOAD_TYPE_PATH:
++      if (p->payload_len < 2) return false;
++      id[0] = p->payload[1];
++      id[1] = 0;
++      return true;
++    default:      // group messages do not say, but it is somebody
++      id[0] = id[1] = 0;
++      return true;
++  }
++}
++
++bool Dependents::isRollCall(const mesh::Packet* packet) {
++  uint8_t id[2];
++  if (!originatorOf(packet, id)) return false;
++  uint8_t hash[MAX_HASH_SIZE];
++  packet->calculatePacketHash(hash);
++  return packet->getPayloadType() == PAYLOAD_TYPE_ADVERT || (hash[0] & 3) == 0;     // else one in four
++}
++
++void Dependents::note(const uint8_t* id, bool notified, uint32_t now) {
++  Person* p = &_people[0];
++  for (Person& q : _people) {
++    if (q.at && q.notified == notified && memcmp(q.id, id, 2) == 0) { p = &q; break; }
++    if (q.at < p->at) p = &q;
++  }
++  memcpy(p->id, id, 2);
++  p->notified = notified;
++  p->at = now + 1;
++}
++
++void Dependents::onNotice(const uint8_t* payload, size_t len, const mesh::Identity& self, uint32_t now) {
++  // type, sender (2), margin, length of our ID, our ID (1 to 3)
++  if (len < 6 || payload[0] != CTL_TYPE_HOME_REPEATER || payload[4] < 1 || payload[4] > 3 || len < 5u + payload[4]) return;
++  if (memcmp(&payload[5], self.pub_key, payload[4]) == 0) note(&payload[1], true, now);      // else for another repeater
++}
++
++void Dependents::onFloodRecv(const mesh::Packet* packet, const mesh::Identity& self, uint32_t now) {
++  int count = packet->getPathHashCount();
++  if (count > 1) return;
++  settle(now);
++
++  uint8_t hash[MAX_HASH_SIZE];
++  packet->calculatePacketHash(hash);
++  if (count == 1) {           // from another repeater, that heard the originator itself
++    if (self.isHashMatch(packet->path, packet->getPathHashSize())) return;
++    for (Pending& w : _pending) if (w.at && memcmp(w.hash, hash, 4) == 0 && w.others < 255) w.others++;
++    return;
++  }
++  uint8_t id[2];
++  if (!isRollCall(packet) || !originatorOf(packet, id)) return;
++  Pending* free = &_pending[0];
++  for (Pending& w : _pending) {
++    if (w.at && memcmp(w.hash, hash, 4) == 0) return;
++    if (w.at < free->at) free = &w;
++  }
++  memcpy(free->hash, hash, 4);
++  memcpy(free->id, id, 2);
++  free->others = 0;
++  free->at = now + 1;
++}
++
++void Dependents::settle(uint32_t now) {
++  for (Pending& w : _pending) {
++    if (w.at == 0 || now + 1 - w.at < WAIT_SECS) continue;
++    if (w.others < FEW) note(w.id, false, now);      // with us, no more than FEW
++    w.at = 0;
++  }
++}
++
++int Dependents::count(uint32_t now) const {
++  int n = 0;
++  for (const Person& p : _people) n += p.at && now + 1 - p.at < (p.notified ? NOTICE_VALID_SECS : LEARNED_VALID_SECS);
++  return n;
++}
+diff --git a/src/helpers/Dependents.h b/src/helpers/Dependents.h
+new file mode 100644
+index 00000000..49684518
+--- /dev/null
++++ b/src/helpers/Dependents.h
+@@ -0,0 +1,59 @@
++#pragma once
++
++#include <Mesh.h>
++
++#define CTL_TYPE_HOME_REPEATER   0xB0     // sub-type of control packets, which nodes that do not know it ignore
++
++/**
++ * \brief  People who hear only a few repeaters.  One of those must not leave out relays just because other repeaters have the packet.
++ *
++ *  Neighbour maps show repeaters, not people.  So a companion that hears few repeaters tells the best of them that it is its home
++ *  repeater, with a small packet that nobody relays.  Older companions cannot do that.  But when they send something, and hardly any
++ *  other repeater picks it up at first hand, they probably depend on this one.  To find out, some packets are a roll call: everybody
++ *  who hears them at first hand relays them.
++ *
++ *  Times are in seconds since start.
++ */
++class Dependents {        // for repeaters
++public:
++  static const int FEW = 3;               // who hears more repeaters than this depends on none of them
++  // Notices come twice a day and are not kept in flash, so after a start it takes this long to know everybody
++  static const uint32_t WARM_UP_SECS = 15*60*60;
++
++  void onNotice(const uint8_t* payload, size_t len, const mesh::Identity& self, uint32_t now);
++
++  /**
++   * \brief  Call for every flood packet received, also for repeats, before anything is added to its path.
++   */
++  void onFloodRecv(const mesh::Packet* packet, const mesh::Identity& self, uint32_t now);
++
++  /**
++   * \param  packet  heard straight from the person who made it
++   * \returns  true if this packet is a roll call.  All repeaters come to the same answer.
++   */
++  static bool isRollCall(const mesh::Packet* packet);
++
++  /**
++   * \returns  number of people who depend on this repeater
++   */
++  int count(uint32_t now) const;
++
++private:
++  static const uint32_t NOTICE_VALID_SECS = 36*60*60;
++  static const uint32_t LEARNED_VALID_SECS = 7*24*60*60;
++  static const uint32_t WAIT_SECS = 60;                     // for other repeaters to relay what we heard at first hand
++
++  struct Person {
++    uint8_t id[2];
++    bool notified;            // else learned
++    uint32_t at;              // 0 = unused
++  } _people[16] = {};
++  struct Pending {
++    uint8_t hash[4], id[2];
++    uint8_t others;           // repeaters that heard the person at first hand too
++    uint32_t at;              // 0 = unused
++  } _pending[8] = {};
++
++  void note(const uint8_t* id, bool notified, uint32_t now);
++  void settle(uint32_t now);
++};
+diff --git a/src/helpers/NeighbourMaps.cpp b/src/helpers/NeighbourMaps.cpp
+new file mode 100644
+index 00000000..310b2c4b
+--- /dev/null
++++ b/src/helpers/NeighbourMaps.cpp
+@@ -0,0 +1,269 @@
++#ifdef NEIGHBOUR_MAPS
++
++#include <helpers/NeighbourMaps.h>
++#include <stdio.h>
++
++// Weakest signal that can be decoded: -7.5 dB at SF7, and 2.5 dB less for each step up
++static float marginOf(float snr, uint8_t sf) { return snr + 2.5f*(sf - 4); }
++
++void NeighbourMaps::read(Entry& e, float snr, uint8_t sf, uint32_t now) {
++  int margin = (int)(marginOf(snr, sf) * 16);
++  e.in_x16 = e.heard_at ? e.in_x16 + (margin - e.in_x16) / 8 : margin;
++  e.heard_at = now ? now : 1;
++}
++
++// An empty entry.  If there is none left, the repeater not heard for longest makes room.
++NeighbourMaps::Entry* NeighbourMaps::findRoom(uint32_t now) {
++  Entry* e = &_entries[0];
++  if (_num < MAX_ENTRIES) {
++    e = &_entries[_num++];
++  } else {
++    for (int i = 1; i < _num; i++) if (_entries[i].heard_at < e->heard_at) e = &_entries[i];
++    if (now - e->heard_at < MAX_AGE_SECS) _dropped_at = now;     // so there is somebody whom we could forget
++  }
++  memset(e, 0, sizeof(*e));
++  e->out = NOT_REPORTED;
++  return e;
++}
++
++void NeighbourMaps::heard(const uint8_t* pub_key, float snr, uint8_t sf, uint32_t now) {
++  Entry *e = NULL, *stranger = NULL;
++  for (int i = 0; i < _num && !e; i++) {
++    if (memcmp(_entries[i].pub_key, pub_key, _entries[i].key_len) != 0) continue;
++    if (_entries[i].key_len == PUB_KEY_SIZE) e = &_entries[i]; else stranger = &_entries[i];
++  }
++  if (!e) {
++    e = stranger ? stranger : findRoom(now);
++    memcpy(e->pub_key, pub_key, PUB_KEY_SIZE);
++    e->key_len = PUB_KEY_SIZE;
++  }
++  read(*e, snr, sf, now);
++}
++
++// Which of our neighbours sent this copy of a flood?  Returns -1 if we know none that it can be, or -2 if it could be several.
++int NeighbourMaps::findLastHop(const mesh::Packet* packet) const {
++  int size = packet->getPathHashSize(), count = packet->getPathHashCount(), found = -1;
++  const uint8_t* id = &packet->path[(count - 1)*size];
++  for (int i = 0; i < _num; i++) {
++    int common = _entries[i].key_len < size ? _entries[i].key_len : size;
++    if (memcmp(_entries[i].pub_key, id, common) != 0) continue;
++    if (found >= 0) return -2;
++    found = i;
++  }
++  return found;
++}
++
++void NeighbourMaps::heardFlood(const mesh::Packet* packet, uint8_t sf, uint32_t now) {
++  int size = packet->getPathHashSize(), count = packet->getPathHashCount();
++  if (count == 0 || size > 3) return;
++  int i = findLastHop(packet);
++  if (i == -2) return;
++  Entry& e = i >= 0 ? _entries[i] : *findRoom(now);
++  if (size > e.key_len) {
++    memcpy(e.pub_key, &packet->path[(count - 1)*size], size);
++    e.key_len = size;
++  }
++  // The path is not signed, so an odd signal must not spoil the average.  Adverts and maps, which are signed, always count.
++  int difference = (int)marginOf(packet->getSNR(), sf) - e.in_x16 / 16;
++  if (e.heard_at == 0 || abs(difference) <= ODD_SIGNAL) read(e, packet->getSNR(), sf, now);
++}
++
++int NeighbourMaps::createMap(const mesh::LocalIdentity& self, uint32_t timestamp, uint32_t now, uint8_t* dest) const {
++  int len = HEAD_SIZE, count = 0;
++  bool listed[MAX_ENTRIES] = {};
++  while (count < MAX_LINKS) {               // the best links first
++    int best = -1;
++    for (int i = 0; i < _num; i++) {
++      if (!listed[i] && _entries[i].key_len >= 2 && now - _entries[i].heard_at < MAX_AGE_SECS && (best < 0 || _entries[i].in_x16 > _entries[best].in_x16)) best = i;
++    }
++    if (best < 0) break;
++    const Entry& e = _entries[best];
++    int in = e.in_x16 / 16;
++    listed[best] = true;
++    memcpy(&dest[len], e.pub_key, 2);
++    dest[len + 2] = (int8_t)(in > 127 ? 127 : in < -127 ? -127 : in);
++    dest[len + 3] = isCurrent(e, now) ? e.out : (int8_t)NOT_REPORTED;
++    len += LINK_SIZE;
++    count++;
++  }
++  if (count == 0) return 0;
++  dest[0] = CTL_TYPE_NEIGHBOUR_MAP;
++  dest[1] = count;
++  memcpy(&dest[2], self.pub_key, 2);
++  memcpy(&dest[4], &timestamp, 4);
++  self.sign(&dest[len], dest, len);
++  return len + SIGNATURE_SIZE;
++}
++
++NeighbourMaps::Result NeighbourMaps::onMapRecv(const mesh::Identity& self, const uint8_t* data, size_t len, float snr, uint8_t sf, uint32_t now) {
++  if (len < HEAD_SIZE + SIGNATURE_SIZE || data[0] != CTL_TYPE_NEIGHBOUR_MAP || data[1] > MAX_LINKS) return REFUSED;
++  size_t body_len = HEAD_SIZE + data[1]*LINK_SIZE;
++  if (len != body_len + SIGNATURE_SIZE) return REFUSED;
++
++  Result result = UNKNOWN_SENDER;
++  for (int i = 0; i < _num; i++) {
++    Entry& e = _entries[i];
++    if (e.key_len < PUB_KEY_SIZE || memcmp(e.pub_key, &data[2], 2) != 0) continue;
++    uint32_t timestamp;
++    memcpy(&timestamp, &data[4], 4);
++    if (e.map_timestamp && (int32_t)(timestamp - e.map_timestamp) <= 0) { result = REFUSED; continue; }     // heard before
++    if (!mesh::Identity(e.pub_key).verify(&data[body_len], data, body_len)) { result = REFUSED; continue; }
++
++    e.map_timestamp = timestamp;
++    e.map_at = now ? now : 1;
++    e.num_links = data[1];
++    e.out = NOT_REPORTED;
++    memcpy(e.links, &data[HEAD_SIZE], data[1]*LINK_SIZE);
++    for (int k = 0; k < e.num_links; k++) {
++      if (memcmp(e.links[k].id, self.pub_key, 2) == 0) e.out = e.links[k].in;
++    }
++    read(e, snr, sf, now);
++    return ACCEPTED;
++  }
++  return result;
++}
++
++static bool sameId(const uint8_t* a, const uint8_t* b) { return a[0] == b[0] && a[1] == b[1]; }
++
++static bool mayBeSender(const mesh::Packet* relay, const uint8_t* id) {
++  return memchr(relay->_maybe_senders, id[0], relay->_num_maybe_senders) != NULL;
++}
++static bool isSender(const mesh::Packet* relay, const uint8_t* id) {
++  for (int i = 0; i < relay->_num_senders; i++) if (sameId(relay->_senders[i], id)) return true;
++  return false;
++}
++
++void NeighbourMaps::noteSenders(mesh::Packet* relay, const mesh::Packet* copy, uint8_t sf) const {
++  if (relay == copy) {
++    relay->_num_senders = relay->_num_maybe_senders = 0;
++    relay->_from_known = false;
++  }
++  int size = copy->getPathHashSize(), count = copy->getPathHashCount();
++  if (count == 0 || size > 3) return;        // straight from a person
++
++  // Anybody could write such a path, so go by it only if it fits a repeater that we know, and its usual signal
++  int last = findLastHop(copy);
++  if (last == -1) return;
++  if (size == 1) {
++    for (int i = 0; i < count && relay->_num_maybe_senders < MAX_FLOOD_SENDERS; i++) {
++      if (!mayBeSender(relay, &copy->path[i])) relay->_maybe_senders[relay->_num_maybe_senders++] = copy->path[i];
++    }
++  }
++  if (last < 0 || _entries[last].key_len < 2) return;
++  int difference = (int)marginOf(copy->getSNR(), sf) - _entries[last].in_x16 / 16;
++  if (abs(difference) > ODD_SIGNAL) return;
++
++  if (relay == copy) {
++    memcpy(relay->_from, _entries[last].pub_key, 2);
++    relay->_from_known = true;
++  }
++  for (int i = size >= 2 ? 0 : count - 1; i < count && relay->_num_senders < MAX_FLOOD_SENDERS; i++) {
++    const uint8_t* id = i == count - 1 ? _entries[last].pub_key : &copy->path[i*size];
++    if (!isSender(relay, id)) memcpy(relay->_senders[relay->_num_senders++], id, 2);
++  }
++}
++
++// Chance (out of 256) that a packet does NOT get across a link: fading of 3.9 dB, and one in ten is lost in collisions
++static uint32_t lossAt(int margin) {
++  static const uint8_t loss[] = {251, 248, 242, 233, 221, 205, 186, 164, 141, 117, 96, 76, 61, 49, 40, 34, 30};      // -8..8 dB
++  return margin < -8 ? 256 : loss[margin > 8 ? 16 : margin + 8];
++}
++
++// Does this neighbour hear us?  Known from its map.  An older one cannot tell, so go by the opposite direction with an allowance.
++bool NeighbourMaps::hearsUs(const Entry& e, bool has_map) {
++  if (has_map) return e.out != NOT_REPORTED ? e.out >= 0 : e.num_links == MAX_LINKS;      // a full list may have left us out
++  return e.in_x16 / 16 >= ONE_WAY_ALLOWANCE;
++}
++
++bool NeighbourMaps::isEverybodyCovered(const mesh::Packet* relay, uint32_t now) const {
++  if ((_dropped_at && now - _dropped_at < MAX_AGE_SECS) || (relay->_num_senders == 0 && relay->_num_maybe_senders == 0)) return false;
++  for (int i = 0; i < _num; i++) {
++    const Entry& e = _entries[i];
++    bool has_map = isCurrent(e, now);
++    if (!isThere(e, now) || !hearsUs(e, has_map)) continue;
++    if (e.key_len >= 2 && isSender(relay, e.pub_key)) continue;       // has it already
++    if (!has_map) return false;           // no telling what this one has heard
++
++    // The fewer links it has, the less it can be left to chance: 5% for each, up to 50%
++    uint32_t missed = mayBeSender(relay, e.pub_key) ? (1 << 16) * (100 - TRUST_IN_1_BYTE) / 100 : 1 << 16;
++    uint32_t limit = (e.num_links < 10 ? e.num_links : 10) * (1 << 16) / 20;
++    for (int k = 0; k < e.num_links && missed > limit; k++) {
++      uint32_t loss = 256;
++      if (isSender(relay, e.links[k].id)) loss = lossAt(e.links[k].in);
++      else if (mayBeSender(relay, e.links[k].id)) loss = 256 - (256 - lossAt(e.links[k].in)) * TRUST_IN_1_BYTE / 100;
++      missed = missed * loss / 256;
++    }
++    if (missed > limit) return false;
++  }
++  return true;
++}
++
++// Going by the map of 'from', do its packets reach this one?
++bool NeighbourMaps::isReached(const Entry& from, const uint8_t* id) {
++  for (int k = 0; k < from.num_links; k++) {
++    const Link& link = from.links[k];
++    if (sameId(link.id, id)) return link.out != NOT_REPORTED ? link.out >= 0 : link.in >= ONE_WAY_ALLOWANCE;
++  }
++  return false;
++}
++
++int NeighbourMaps::getTurn(const mesh::Identity& self, const mesh::Packet* relay, uint32_t now) const {
++  int with_map;
++  count(now, with_map);
++  // The last one in the path is ourselves.  Without another, the packet came straight from a person.
++  if (with_map == 0 || (relay->getPathHashCount() > 1 && !relay->_from_known)) return -1;
++
++  const Entry* from = NULL;      // who sent the first copy.  Without its map, assume that everybody has heard it, and that it reaches nobody else
++  for (int i = 0; relay->_from_known && i < _num && !from; i++) {
++    if (sameId(_entries[i].pub_key, relay->_from) && isCurrent(_entries[i], now)) from = &_entries[i];
++  }
++  // How many repeaters would our relay reach that the first copy did not?
++  int ours = 0;
++  for (int i = 0; i < _num; i++) {
++    const Entry& e = _entries[i];
++    if (!isThere(e, now) || !hearsUs(e, isCurrent(e, now)) || (e.key_len >= 2 && isSender(relay, e.pub_key))) continue;
++    ours += !from || !isReached(*from, e.pub_key);
++  }
++  // Which of those who have heard it, and whom we would hear, can do better?  If one is as good, the lower ID goes first.
++  int turn = 0;
++  for (int i = 0; i < _num && turn < MAX_TURN; i++) {
++    const Entry& e = _entries[i];
++    if (!isCurrent(e, now) || e.in_x16 < 16 || isSender(relay, e.pub_key)) continue;
++    if (from && !isReached(*from, e.pub_key)) continue;
++    int theirs = 0;
++    for (int k = 0; k < e.num_links; k++) {
++      const Link& link = e.links[k];
++      if ((link.out != NOT_REPORTED ? link.out < 0 : link.in < ONE_WAY_ALLOWANCE) || isSender(relay, link.id)) continue;
++      theirs += !from || !isReached(*from, link.id);
++    }
++    if (theirs > ours || (theirs == ours && memcmp(e.pub_key, self.pub_key, PUB_KEY_SIZE) < 0)) turn++;
++  }
++  return relay->getPathHashCount() > 1 ? 2*turn : turn;       // who else has heard a person is a guess
++}
++
++int NeighbourMaps::count(uint32_t now, int& with_map) const {
++  int n = with_map = 0;
++  for (int i = 0; i < _num; i++) {
++    if (!isThere(_entries[i], now)) continue;
++    n++;
++    if (isCurrent(_entries[i], now)) with_map++;
++  }
++  return n;
++}
++
++void NeighbourMaps::format(char* dest, int max_len, uint32_t now) const {
++  int len = 0;
++  dest[0] = 0;
++  for (int i = 0; i < _num && len < max_len - 24; i++) {
++    const Entry& e = _entries[i];
++    if (now - e.heard_at >= MAX_AGE_SECS) continue;
++    len += e.key_len < 2 ? sprintf(&dest[len], "%02X", e.pub_key[0]) : sprintf(&dest[len], "%02X%02X", e.pub_key[0], e.pub_key[1]);
++    len += sprintf(&dest[len], " in %d", e.in_x16 / 16);
++    if (isCurrent(e, now) && e.out != NOT_REPORTED) len += sprintf(&dest[len], " out %d", e.out);
++    if (isCurrent(e, now)) len += sprintf(&dest[len], " map %d", e.num_links);
++    len += sprintf(&dest[len], "\n");
++  }
++  if (len) dest[len - 1] = 0; else strcpy(dest, "none");
++}
++
++#endif
+diff --git a/src/helpers/NeighbourMaps.h b/src/helpers/NeighbourMaps.h
+new file mode 100644
+index 00000000..34298f48
+--- /dev/null
++++ b/src/helpers/NeighbourMaps.h
+@@ -0,0 +1,121 @@
++#pragma once
++
++#include <Mesh.h>
++
++#define CTL_TYPE_NEIGHBOUR_MAP   0xA0     // sub-type of control packets, which nodes that do not know it ignore
++
++/**
++ * \brief  What a repeater knows about the repeaters around it: how well it hears them, how well they hear it, and whom they can reach.
++ *
++ *  Links are often lopsided. A repeater on a tower with a strong transmitter is heard far away, but may not hear the answer.  So each
++ *  repeater tells those in range, about twice an hour, how well it hears its neighbours and what they have reported back.  Such a map
++ *  is never relayed.  The maps serve two purposes:
++ *    - when a flood arrives, they show whose relay would reach the most others, so that it can go first
++ *    - when others have relayed a flood already, they show whether everybody around has probably heard it
++ *
++ *  Repeaters with older firmware send no map.  They are listed too, because they must not be forgotten when a relay is left out.
++ *
++ *  Margins are in dB above the weakest signal that the radio can decode.
++ *  See https://github.com/jasonkresch/meshcore-v2-proposal/blob/main/docs/stage-1.md#neighbour-map
++ */
++class NeighbourMaps {
++public:
++#ifdef MAX_NEIGHBOUR_MAPS
++  static const int MAX_ENTRIES = MAX_NEIGHBOUR_MAPS;
++#else
++  static const int MAX_ENTRIES = 40;
++#endif
++  static const int MAX_LINKS = 24;               // so that a map with its signature fits in a packet
++  static const int LINK_SIZE = 4, HEAD_SIZE = 8;
++  static const int MAX_SIZE = HEAD_SIZE + MAX_LINKS*LINK_SIZE + SIGNATURE_SIZE;
++  static const int NOT_REPORTED = -128;
++  static const int ONE_WAY_ALLOWANCE = 3;        // for links of which we know only the opposite direction
++  static const uint32_t MAX_AGE_SECS = 100*60;   // a map comes about twice an hour, so this forgives two lost ones
++  static const uint32_t GONE_SECS = 5*60*60;     // one that sent maps and has been silent for this long is not there any more
++  static const uint32_t GONE_OLD_SECS = 3*24*60*60;    // an older repeater may send nothing but an advert every 47 hours
++  static const int ODD_SIGNAL = 10;              // a signal that differs by more than this from what is usual may be from somebody else
++  static const int MAX_TURN = 8;
++  static const int TRUST_IN_1_BYTE = 60;         // percent: that an ID of 1 byte in a path belongs to the neighbour that it fits
++
++  // Times ('now') are in seconds since start.
++
++  /**
++   * \brief  A repeater was heard directly, and proved who it is by a signature.
++   */
++  void heard(const uint8_t* pub_key, float snr, uint8_t sf, uint32_t now);
++
++  /**
++   * \brief  A relayed flood arrived, from the last repeater in its path.  This is one more reading of its signal, or the first
++   *         sign of a repeater that we do not know yet.
++   */
++  void heardFlood(const mesh::Packet* packet, uint8_t sf, uint32_t now);
++
++  /**
++   * \brief  Write our own map, signed.
++   * \param  dest  room for MAX_SIZE bytes
++   * \returns  length, or 0 if there are no neighbours to tell about
++   */
++  int createMap(const mesh::LocalIdentity& self, uint32_t timestamp, uint32_t now, uint8_t* dest) const;
++
++  enum Result { ACCEPTED, UNKNOWN_SENDER, REFUSED };
++  /**
++   * \brief  A map arrived.  It is used only if signed by a repeater that we know, and newer than its last one.
++   */
++  Result onMapRecv(const mesh::Identity& self, const uint8_t* data, size_t len, float snr, uint8_t sf, uint32_t now);
++
++  /**
++   * \brief  Note who has sent a copy of a flood that waits to be relayed by us: everybody in the path of that copy.  Call this before
++   *         our own ID is added to the path.
++   * \param  relay  what waits to be relayed.  The first time, this is the same as 'copy'
++   */
++  void noteSenders(mesh::Packet* relay, const mesh::Packet* copy, uint8_t sf) const;
++
++  /**
++   * \returns  true if every repeater that hears us has probably received the packet from one of those who have sent it.  In doubt, false.
++   */
++  bool isEverybodyCovered(const mesh::Packet* relay, uint32_t now) const;
++
++  /**
++   * \brief  How many of our neighbours should relay this before us, because theirs would reach more repeaters that lack it?
++   * \returns  the time to leave to them, in halves of the packet's airtime: 0..2*MAX_TURN, or -1 if we cannot tell: there are no maps yet, or it is not clear which neighbour sent the first copy
++   */
++  int getTurn(const mesh::Identity& self, const mesh::Packet* relay, uint32_t now) const;
++
++  /**
++   * \returns  number of repeaters around us, and how many of those send maps
++   */
++  int count(uint32_t now, int& with_map) const;
++
++  /**
++   * \brief  Forget all maps, but not who is there.  For when this node stops sending its own.
++   */
++  void forgetMaps() { for (int i = 0; i < _num; i++) _entries[i].map_at = 0; }
++
++  /**
++   * \brief  One line of text for each neighbour, for the CLI: ID, margin in, margin out, number of links in its map
++   */
++  void format(char* dest, int max_len, uint32_t now) const;
++
++private:
++  struct Link { uint8_t id[2]; int8_t in, out; };       // of a map: how its sender hears 'id', and how 'id' hears its sender
++  struct Entry {
++    uint8_t pub_key[PUB_KEY_SIZE];    // only the first 'key_len' bytes are known
++    uint8_t key_len;                  // less than PUB_KEY_SIZE if this one is only known from the paths of floods
++    uint32_t heard_at;
++    uint32_t map_at, map_timestamp;   // by our clock, and by THEIRS.  map_at 0 = none
++    int16_t in_x16;                   // average
++    int8_t out;
++    uint8_t num_links;
++    Link links[MAX_LINKS];
++  } _entries[MAX_ENTRIES] = {};
++  int _num = 0;
++  uint32_t _dropped_at = 0;           // when a repeater that is still around had to make room for another one.  0 = never
++
++  Entry* findRoom(uint32_t now);
++  int findLastHop(const mesh::Packet* packet) const;
++  static bool isReached(const Entry& from, const uint8_t* id);
++  static bool hearsUs(const Entry& e, bool has_map);
++  bool isThere(const Entry& e, uint32_t now) const { return now - e.heard_at < (e.map_timestamp ? GONE_SECS : GONE_OLD_SECS); }
++  static void read(Entry& e, float snr, uint8_t sf, uint32_t now);
++  bool isCurrent(const Entry& e, uint32_t now) const { return e.map_at != 0 && now - e.map_at < MAX_AGE_SECS; }
++};
+diff --git a/src/helpers/StaticPoolPacketManager.cpp b/src/helpers/StaticPoolPacketManager.cpp
+index 8a8eefe8..a94ac8ca 100644
+--- a/src/helpers/StaticPoolPacketManager.cpp
++++ b/src/helpers/StaticPoolPacketManager.cpp
+@@ -81,6 +81,10 @@ mesh::Packet* StaticPoolPacketManager::allocNew() {
+ 
+ void StaticPoolPacketManager::free(mesh::Packet* packet) {
+   if (packet == NULL) return;
++#ifdef NEIGHBOUR_MAPS
++  packet->_num_senders = packet->_num_maybe_senders = 0;
++  packet->_from_known = packet->_new_copy = packet->_waited_again = false;
++#endif
+   if (!unused.add(packet, 0, 0)) {
+     MESH_DEBUG_PRINTLN("free: unused queue full, possible double-free detected");
+   }

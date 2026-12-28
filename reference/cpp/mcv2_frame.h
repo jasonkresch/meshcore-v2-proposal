@@ -5,6 +5,7 @@
 //
 // Sending:    messageKeys() once per contact and direction, then seal(), then a native frame or wrapCarrier().
 // Receiving:  unwrapCarrier() if it came inside version 1, then open(), then ReplayWindow in mcv2_replay.h, then receipt().
+// Fresh keys now and then: mcv2_renewal.h.
 #pragma once
 #include <AES.h>
 #include <SHA256.h>
@@ -14,7 +15,7 @@
 
 namespace mcv2 {
 
-enum Kind : uint8_t { MESSAGE = 0, GROUP = 1, RECEIPT = 2, ROUTE = 3, BROKEN = 4, ADVERT = 5, HOP_RECEIPT = 6 };
+enum Kind : uint8_t { MESSAGE = 0, GROUP = 1, RECEIPT = 2, ROUTE = 3, BROKEN = 4, ADVERT = 5, HOP_RECEIPT = 6, LOCAL = 7 };
 
 const uint8_t VERSION_BITS = 1 << 6;       // header bits 6-7
 const uint8_t CARRIER_MARKER = 0xF2;       // proposed; to be agreed
@@ -24,16 +25,8 @@ const int OVERHEAD = HEAD_SIZE + TAG_SIZE;
 const int RECEIPT_SIZE = 8;
 const int MAX_TEXT = 166;                  // plaintext, including its first type byte. Fills version 1's largest payload
 
-// Low half of the first plaintext byte: what follows it
-enum Content : uint8_t { TEXT = 0, TIMED_TEXT = 1, REQUEST = 2, RESPONSE = 3, ROUTES = 4, SIGNED_TEXT = 5 };
-
-// The first plaintext byte. 'back' is 0 for a first attempt; for a repeat, how many counters ago the first attempt was made.
-//
-// Every attempt needs a new counter. Repeaters recognise a packet by its tag, so one sealed again under the same counter would
-// be byte for byte the same, and every repeater that saw the first would drop it.
-inline uint8_t firstByte(Content content, uint8_t back = 0) { return back << 4 | content; }
-inline Content contentOf(uint8_t first_byte) { return (Content)(first_byte & 0x0F); }
-inline uint8_t attemptsBack(uint8_t first_byte) { return first_byte >> 4; }
+// The first plaintext byte: what follows it. Its high half is reserved, and 0.
+enum Content : uint8_t { TEXT = 0, TIMED_TEXT = 1, REQUEST = 2, RESPONSE = 3, ROUTES = 4, SIGNED_TEXT = 5, RENEWAL = 6, GROUP_DATA = 7 };
 
 struct Keys {
   uint8_t mac[16];      // integrity tag
@@ -64,6 +57,22 @@ inline void hkdf(SHA256& sha, Keys& out, const uint8_t salt[32], const uint8_t* 
   sha.update(&n, 1);
   sha.finalizeHMAC(prk, 32, out.third, 16);
 }
+
+// The same for 32 bytes of output
+inline void hkdf32(uint8_t out[32], const uint8_t salt[32], const uint8_t secret[32], const uint8_t* info, size_t info_len) {
+  SHA256 sha;
+  uint8_t prk[32], n = 1;
+  sha.resetHMAC(salt, 32);
+  sha.update(secret, 32);
+  sha.finalizeHMAC(salt, 32, prk, 32);
+  sha.resetHMAC(prk, 32);
+  sha.update(info, info_len);
+  sha.update(&n, 1);
+  sha.finalizeHMAC(prk, 32, out, 32);
+}
+
+// In firmware, use the library's clean(), which no compiler leaves out
+inline void wipe(void* dest, size_t len) { volatile uint8_t* p = (volatile uint8_t*)dest; while (len--) *p++ = 0; }
 
 // Multiplication by x in GF(2^128), as CMAC and S2V need it
 inline void doubleBlock(uint8_t b[16]) {

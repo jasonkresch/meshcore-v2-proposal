@@ -9,7 +9,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        env: [Heltec_v3_repeater, Heltec_v3_companion_radio_ble, RAK_4631_repeater, RAK_4631_companion_radio_ble]
+        env: [Heltec_v3_repeater, Heltec_v3_companion_radio_ble, RAK_4631_repeater, RAK_4631_companion_radio_ble, RAK_4631_room_server, RAK_4631_sensor]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -23,13 +23,17 @@ jobs:
           for p in ../patches/*.patch; do git apply "$p"; done
       - working-directory: MeshCore
         env:
-          PLATFORMIO_BUILD_FLAGS: -D ADAPTIVE_RELAY -D RELAY_NEWER_VERSIONS -D ADV_CAPABILITIES=0x0011
+          PLATFORMIO_BUILD_FLAGS: -D ADAPTIVE_RELAY -D NEIGHBOUR_MAPS -D CHANNEL_SENSING -D RELAY_NEWER_VERSIONS -D TELL_HOME_REPEATER -D ADV_CAPABILITIES=0x0011
         run: pio run -e ${{ matrix.env }}
-      # MyMesh has these functions only if the build options above took effect. They are virtual, so the linker keeps them.
+      # These functions exist only if the build options above took effect. They are virtual, so the linker keeps them.
       - name: The patched code is in the firmware
-        if: endsWith(matrix.env, '_repeater')
         working-directory: MeshCore
         run: |
-          for name in _ZNK6MyMesh20getRelayCancelCopiesEv _ZNK6MyMesh21isThinningGroupFloodsEv _ZNK6MyMesh23isRelayingNewerVersionsEv; do
+          names="_ZNK4mesh10Dispatcher14getChannelLoadEv"
+          case "${{ matrix.env }}" in
+            *_repeater) names="$names _ZN6MyMesh13isRelayNeededEPKN4mesh6PacketE _ZNK6MyMesh21isThinningGroupFloodsEv _ZNK6MyMesh23isRelayingNewerVersionsEv";;
+            *) names="_ZN14RepeaterCensus6onRecvEPKN4mesh6PacketEi";;
+          esac
+          for name in $names; do
             grep -aq "$name" .pio/build/${{ matrix.env }}/firmware.elf && echo "found $name" || { echo "missing $name"; exit 1; }
           done

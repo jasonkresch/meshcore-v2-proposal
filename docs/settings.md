@@ -9,9 +9,9 @@ This page lists every setting that the proposal adds or changes, and says **who 
 | 🟢 **Automatic** | No setting. The firmware decides by itself |
 | 🟡 **Command** | The default suits nearly everyone. It can be changed with a text command and needs no new app: for repeaters and room servers through remote management or USB, for companions through their [command line](https://github.com/meshcore-dev/MeshCore/blob/main/docs/companion_cli.md) (since firmware 1.18), where the app offers it. Which apps do hasn't been checked |
 | 🟠 **App: nice to have** | Works without the app. A change in the app would make it clearer or easier |
-| 🔴 **App: required** | Can't be used until the apps support it |
+| 🔴 **App: required** | Can't be used until the apps support it. At present, nothing has this label |
 
-**State:** *prototype* = in the [test firmware](https://github.com/jasonkresch/MeshCore/tree/v2-prototype). *Older version* = there, but not as described here. *Planned* = not written yet.
+Everything on this page is in the [prototype firmware](https://github.com/jasonkresch/MeshCore/tree/v2-prototype), unless it says *planned*. Nothing of it has been tried on radios yet.
 
 ## Rules for new settings
 
@@ -23,48 +23,50 @@ This page lists every setting that the proposal adds or changes, and says **who 
 
 ## Repeaters
 
-| Setting | Default | Label | What it does | State |
-|---|---|---|---|---|
-| Hop retries, number and timing | from the traffic | 🟢 Automatic | Sends a packet again if the next repeater stays silent | prototype |
-| Detours | on | 🟢 Automatic | Goes around a silent repeater | prototype |
-| Who relays first | from the maps | 🟢 Automatic | Replaces `txdelay` and `rxdelay` for floods | planned |
-| Home repeater | when a radio asks | 🟢 Automatic | Never leaves out a relay while somebody depends on it | older version |
-| Bridge gets every packet | on | 🟢 Automatic | Also if the relay on the radio is left out | planned |
-| Limits for waiting | from the packet length | 🟢 Automatic | Right for slow and fast radio settings alike | older version |
-| `relay.cancel` | `auto` | 🟡 Command | `auto`: leaves out a relay if every neighbour is covered. `off`: relays everything | older version, also with `on` and `quiet`, which are to be removed |
-| `maps` | `on` | 🟡 Command | Tells neighbours whom you hear. `off` also switches off what depends on it | planned. Today it's always on |
-| `relay.timing` | `auto` | 🟡 Command | `manual` brings `txdelay` and `rxdelay` back | planned |
-| `cad` (exists) | **`on`**, was `off` | 🟡 Command | Channel sensing. Switched on once when the firmware is updated, and then left as the owner sets it | planned. The prototype keeps `off` |
-| `txdelay`, `rxdelay` (exist) | unchanged | 🟠 App: nice to have | Not used while `relay.timing` is `auto`. An app that shows them should say so | planned |
-| `v2.native` | `on` | 🟡 Command | Lets this repeater take part in stage 3 | planned |
-| `get maps`, `get detours`, `get relay.cancel` | | 🟠 App: nice to have | Text for now. Good material for a screen that shows links and dependents | prototype |
+| Setting | Default | Label | What it does |
+|---|---|---|---|
+| Hop retries, number and timing | from the traffic | 🟢 Automatic | Sends a packet again if the next repeater stays silent |
+| Detours | on | 🟢 Automatic | Goes around a silent repeater |
+| Who relays first | from the maps | 🟢 Automatic | Replaces `txdelay` and `rxdelay` for floods |
+| Home repeater | when a radio asks | 🟢 Automatic | Never leaves out a relay while somebody depends on it |
+| First 15 hours after a start | | 🟢 Automatic | Leaves out nothing until it knows who depends on it |
+| Bridge gets every packet | on | 🟢 Automatic | Also if the relay on the radio is left out |
+| Passing on unknown versions | up to a tenth of the airtime | 🟢 Automatic | Keeps the way open for version 3 |
+| `relay.cancel` | `auto` | 🟡 Command | `auto`: leaves out a relay if every neighbour is covered. `off`: relays everything. `now`: `auto` without the first 15 hours, until the next start, for tests |
+| `maps` | `on` | 🟡 Command | Tells neighbours whom you hear. `off` also switches off what depends on it. `send.map` sends one at once |
+| `relay.timing` | `auto` | 🟡 Command | `manual` brings `txdelay` and `rxdelay` back |
+| `cad` (exists) | **`on`**, was `off` | 🟡 Command | Channel sensing. Switched on once at the first start after the update, and then left as the owner sets it |
+| `txdelay`, `rxdelay` (exist) | unchanged | 🟠 App: nice to have | Not used for floods while `relay.timing` is `auto`. An app that shows them should say so |
+| `v2.native` | `on` | 🟡 Command | Lets this repeater take part in stage 3 |
+| `get maps`, `get detours`, `get relay.cancel`, `get v2.native` | | 🟠 App: nice to have | Text for now. Good material for a screen that shows links, dependents and how far the area is |
 
 ## Companions
 
-| Setting | Default | Label | What it does | State |
-|---|---|---|---|---|
-| Retry timers and attempts | by the repeaters around | 🟢 Automatic | New timers where at least half of the repeaters are new, else today's. The app gets the time to wait from the firmware, as today | older version |
-| Version 2 for private messages | per contact | 🟢 Automatic | As soon as both have it. No way back to version 1 without a signed advert | prototype |
-| Key renewal | per contact | 🟢 Automatic | [Fresh keys](v2-spec.md#7-key-renewal) now and then | planned |
-| Native version 2 | by area | 🟢 Automatic | [Stage 3](stage-2.md#when-an-area-switches-over) | planned |
-| `v2` | `on` | 🟡 Command | Sends private messages in version 2 | prototype |
-| `home.repeater` | `auto` | 🟡 Command, 🟠 App: nice to have | Tells the best repeater that you depend on it. `off` for those who don't want to transmit unasked, about twice a day | older version, always on |
-| `cad` | **`on`** | 🟡 Command | Channel sensing | planned |
+| Setting | Default | Label | What it does |
+|---|---|---|---|
+| Retry timers and attempts | by the repeaters around | 🟢 Automatic | New timers where at least half of the repeaters are new, else today's. The app gets the time to wait from the firmware, as today |
+| Version 2 for private messages | per contact | 🟢 Automatic | As soon as both have it. No way back to version 1 without a signed advert |
+| Key renewal | per contact | 🟢 Automatic | [Fresh keys](v2-spec.md#7-key-renewal) soon after first contact, then every 30 days or 1,000 messages |
+| Native version 2 | by route and by area | 🟢 Automatic | [Stage 3](stage-2.md#when-an-area-switches-over) |
+| **Secure group channel** | by its name | 🟢 Automatic | A channel whose name begins with `v2:` uses version 2, and with `v2s:` it is signed as well. The name is part of the link or QR code, so [today's apps can create and share one](v2-spec.md#10-groups) |
+| `v2` | `on` | 🟡 Command | Sends private messages in version 2 |
+| `v2.native` | `on` | 🟡 Command | Sends them as native version 2 where the way is ready |
+| `v2.restart <name>` | | 🟡 Command | Begins anew with a contact, if messages can't be read any more |
+| `home.repeater` | `auto` | 🟡 Command, 🟠 App: nice to have | Tells the best repeater that you depend on it. `off` for those who don't want to transmit unasked, about twice a day |
+| `cad` | **`on`**, was `off` | 🟡 Command | Channel sensing |
+
+Room servers and sensors have hop retries, channel sensing and the home repeater, all automatic. Logins, requests and telemetry still use version 1 (*planned*).
 
 ## What the apps would have to add
 
 | What | Label | Until then |
 |---|---|---|
-| **Secure group channels:** create one, share its key (32 bytes and a type) as a link or QR code, see which members are ready | 🔴 App: required | Groups stay in version 1. Nothing breaks |
-| **Signed group messages:** switch it on for a channel, and show who really wrote something | 🔴 App: required | As today, anybody in a channel can use any name |
+| **A switch "secure" and "signed" when creating a channel,** instead of a name that begins with `v2:` or `v2s:` | 🟠 App: nice to have | Type the prefix. Members with older firmware see nothing of such a channel, so the app should also show who is ready |
 | **Show that a message was secure,** for example with a lock | 🟠 App: nice to have | Companions with a screen show `[v2]` |
-| **"This contact has started over"**: the other radio has lost its keys and begins anew | 🟠 App: nice to have, but important for security | Shown on the radio's screen. Without one, only the command line shows it |
-| **"This contact has gone back to old firmware"** | 🟠 App: nice to have | As above |
+| **Notices about a contact:** its radio has started over with new keys, or has gone back to older firmware | 🟠 App: nice to have, but important for security | They appear in the chat with that contact, as a message that begins with "[Notice from your own radio]" |
 | **"Heard by N repeaters"**: explain that fewer is normal now | 🟠 App: nice to have | May look like worse reception |
 | **Dim `txdelay` and `rxdelay`** while the timing is automatic | 🟠 App: nice to have | The values can be changed, but do nothing |
 | **Switches for `relay.cancel`, `maps`, `home.repeater` and `v2.native`** | 🟠 App: nice to have | Text commands |
 | **A map of links** from `get maps`, to help with planning | 🟠 App: nice to have | Text |
 
-Only the first two need an app before they can be used at all, and both belong to the last part of version 2.
-
-A message for the user that no app shows is a weak spot. Two of the notices above matter for security. The device screen helps those who have one. For everybody else, the companion protocol needs a way to send a notice that belongs to a chat. That is worth agreeing on with the app's developers early.
+**Nothing needs a new app any more.** Earlier drafts said that secure channels did. Two workarounds changed that: the channel's name says that it is secure, and notices arrive as messages. Both do their job, but neither is pretty. A notice that looks like a message could also be imitated by the contact itself, so the companion protocol should get a proper way to send one. That is worth agreeing on with the app's developers early.

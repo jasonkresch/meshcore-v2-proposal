@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Runs every experiment behind the proposal. Finished runs are kept in results/raw.jsonl.gz and skipped next time.
 
-    python3 experiments.py            # all; about 1,300 runs, roughly an hour on 2 cores if started from nothing
+    python3 experiments.py            # all; about 3,700 runs, roughly 6 hours on 2 cores if started from nothing
     python3 experiments.py load mix   # some groups only
 """
 import gzip
@@ -67,6 +67,20 @@ HOME_REPEATER = dict(IN_TURN, regard_others=2)
 # companions keep today's timers until at least half of the repeaters around them are new.
 RECOMMENDED = dict(HOME_REPEATER, regard=4, timers_blend=2)
 NATIVE = dict(RECOMMENDED, mode=V2, strong_first=1)
+# What the prototype firmware really does since 27 December 2026. It goes only by what a repeater can know, keeps the tested waits of pull
+# request 2670 and today's rule for a busy channel, and counts 1-byte IDs in paths, which are still the default, as weak evidence.
+# Version 2 packets have 2-byte IDs.
+AS_BUILT = dict(RECOMMENDED, as_built=1, pr2670_waits=1, group_max_age=1e9, person_wait=3, byte_trust=.6, roll_call=1, short_ids=1, backoff=0, group_stretch=0)
+AS_BUILT_NATIVE = dict(AS_BUILT, mode=V2, strong_first=1, short_ids=0)
+# Parts of it, added to today's firmware
+NOTHING = dict(AS_BUILT, cancel=0, cover=0, cover_any=0, useful_first=0, extend=0, scale_wait=0, regard=0, roll_call=0, sense=0, backoff=0, direct_first=0, thin=0,
+               hop_retry=0, detour=0, timers=0, load_timers=0, timers_blend=0)
+TURNS, FIRST, RETRIES, DETOURS, TIMERS = ({k: AS_BUILT[k] for k in keys.split()} for keys in (
+    "cancel cover cover_any useful_first extend scale_wait regard roll_call", "sense direct_first thin", "hop_retry", "hop_retry detour", "timers load_timers timers_blend"))
+ALONE = {
+    "retries": RETRIES, "retries, detours": DETOURS, "turns": TURNS, "turns, first": TURNS | FIRST, "turns, first, half": TURNS | FIRST | dict(upgraded=.5),
+    "turns, first, retries": TURNS | FIRST | DETOURS, "timers": TIMERS,
+}
 # Networks shaped like the one in Belgium, where few repeaters have many links and most have few (see README.md)
 HUBS = dict(neighbours=5, terrain=6, repeaters=150)
 NETWORKS = {
@@ -75,11 +89,52 @@ NETWORKS = {
     "even 4": dict(neighbours=4, group_rate=1), "even 8": dict(neighbours=8, group_rate=5), "even 25": dict(neighbours=25, group_rate=5),
 }
 RELAY_ALL = dict(REVISED, cancel=0, cover=0, cover_any=0, thin=0, group_max_age=1e9)     # the same, but nobody leaves out a relay
-FIRST_SEED = {"hubs": 301, "airtime": 301, "guard": 401, "best": 501}               # REVISED was tuned on 101 to 104
+FIRST_SEED = {"hubs": 301, "airtime": 301, "guard": 401, "best": 501, "final": 801, "vary": 801, "update": 801, "alone": 801, "change": 801, "ready": 801, "tried": 801}               # REVISED was tuned on 101 to 104
+
+
+def traffic(group_rate):
+    """Everything that real networks carry, in the proportions that two public analyzers show (docs/real-networks.md). Shares of airtime with
+    today's firmware: group messages 35%, requests, logins and their answers 37%, adverts 19%, private messages 9%."""
+    return dict(group_rate=group_rate, direct_rate=.07 * group_rate, request_rate=.45 * group_rate, advert_rate=.33 * group_rate, per_person=1)
+
+
+LEVELS = {"quiet": .5, "medium": 2, "busy": 5}                 # group messages a minute. The channel is busy 8%, 24% and 40% of the time today
+VARIED = {
+    "hubs": {}, "15% live below their own repeater": dict(homes=.15), "answers in bursts": dict(poisson=1, chat=.7),
+    "half as many repeaters": dict(repeaters=75, neighbours=2.5), "twice as many repeaters": dict(repeaters=300, neighbours=10),
+    "slow radio setting": dict(sf=9), "fast radio setting": dict(sf=7), "1 in 4 repeaters louder": dict(strong_share=.25, strong_gain=8),
+    "2-byte IDs": dict(short_ids=0),
+    "evenly spread, 4 neighbours": dict(neighbours=4, terrain=0, repeaters=80), "evenly spread, 8": dict(neighbours=8, terrain=0, repeaters=80),
+    "evenly spread, 25": dict(neighbours=25, terrain=0, repeaters=80),
+}
 
 
 def experiments():
     """Yields (group, name, how many seeds, options)."""
+    # The results that the proposal shows
+    for level, rate in LEVELS.items():
+        for kind, o in {"today": dict(mode=TODAY), "chance": dict(mode=TODAY, salt=7), "stage 1": AS_BUILT, "native": AS_BUILT_NATIVE}.items():
+            yield "final", f"{level}/{kind}", 12, dict(HUBS, hours=6, **traffic(rate)) | o
+    for name, network in VARIED.items():
+        for kind, o in {"today": dict(mode=TODAY), "stage 1": AS_BUILT}.items():
+            yield "vary", f"{name}/{kind}", 8, dict(HUBS, hours=4, **traffic(2)) | o | network
+    yield "update", "0%/today", 8, dict(HUBS, hours=4, **traffic(2), mode=TODAY)
+    for name, o in {"25%": dict(upgraded=.25), "25%, hubs first": dict(upgraded=.25, upgrade_order=1), "50%": dict(upgraded=.5), "75%": dict(upgraded=.75),
+                    "100%": {}, "repeaters only": dict(people_upgraded=0), "people only": dict(upgraded=0, people_upgraded=1)}.items():
+        yield "update", name, 8, dict(HUBS, hours=4, **traffic(2)) | AS_BUILT | o
+    for name, o in ALONE.items():
+        yield "alone", name, 8, dict(HUBS, hours=4, **traffic(2)) | NOTHING | o
+    for ready in (.2, .4, .6, .8, .9, .95, 1):
+        yield "ready", f"{ready:g}", 8, dict(HUBS, hours=4, **traffic(2)) | AS_BUILT_NATIVE | dict(native_ready=ready)
+    for event, o in {"vanish": dict(fail_share=.15, event_at=7200), "move": dict(move_share=.5, event_at=7200)}.items():
+        for kind, more in {"today": dict(mode=TODAY), "stage 1": AS_BUILT, "native": AS_BUILT_NATIVE}.items():
+            yield "change", f"{event}/{kind}", 12, dict(HUBS, hours=3, **traffic(2)) | dict(direct_rate=1) | more | o
+    for level in ("medium", "busy"):
+        for name, o in {"today": dict(mode=TODAY), "as built": AS_BUILT, "growing back-off": AS_BUILT | dict(backoff=1), "never on top of others": AS_BUILT | dict(backoff=2),
+                        "groups wait longer when busy": AS_BUILT | dict(group_stretch=2), "half the turn for private floods": AS_BUILT | dict(urgent_turn=.5),
+                        "requests behind private messages": AS_BUILT | dict(requests_later=1), "timers that ignore the load": AS_BUILT | dict(load_timers=0)}.items():
+            yield "tried", f"{level}/{name}", 8, dict(HUBS, hours=4, **traffic(LEVELS[level])) | o
+    # Everything below led up to it
     for name, network in NETWORKS.items():
         yield "hubs", f"{name}/today", 6, dict(network, mode=TODAY, per_person=1)
         yield "hubs", f"{name}/chance", 6, dict(network, mode=TODAY, per_person=1, salt=7)      # today again, with other random events

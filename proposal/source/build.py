@@ -7,6 +7,7 @@ In proposal.html, {{...}} is a Python expression that uses the functions below. 
 have changed, because the charts come from docs/figures.
 """
 import csv
+import hashlib
 import math
 import os
 import re
@@ -53,51 +54,136 @@ def cells(values, bold=False):
     return "".join(f'<td class="n">{f"<b>{v}</b>" if bold else v}</td>' for v in values)
 
 
-def b(network, kind, field, show=percent):
-    return show(ROWS["best", f"{network}/{kind}"][field])
+def f(level, kind, field, show=percent):
+    """A main result: at one level of traffic, with one kind of firmware."""
+    return show(ROWS["final", f"{level}/{kind}"][field])
 
 
-def less(network):
-    return percent(1 - ROWS["best", f"{network}/recommended"]["airtime_per_hour_s"] / ROWS["best", f"{network}/today"]["airtime_per_hour_s"])
+def seconds_of(group, name):
+    return f"{ROWS[group, name]['group_delay_s']:.1f}"
 
 
-def delay(network, kind="recommended"):
-    return b(network, kind, "group_delay_s", lambda v: f"{v:.1f} s")
+TOTALS = summarise.totals()
 
 
-def chance():
-    found = [r["lose_over_5_points"] for (group, name), r in ROWS.items() if group == "best" and name.endswith("/chance")]
-    return f"{percent(min(found))} to {percent(max(found))}"
+def runs():
+    return f"{TOTALS['runs'] // 100 * 100:,}"
 
 
-def cover_table():
-    html = ""
-    for name, field in (("Reached by a group message", "group_reach"), ("… the worst-served tenth of people", "worst_served"), ("Private: confirmed within 30 s", "confirmed_in_30s"),
-                        ("Private: never confirmed", "never_confirmed")):
-        html += f"<tr><td>{name}</td>" + "".join(cells(b(f"hubs, {n}", k, field) for k in ("today", "recommended")) for n in ("quiet", "medium", "busy")) + "</tr>"
-    return html + "<tr><td>Airtime of all nodes</td>" + "".join(cells(["100%", percent(ROWS["best", f"hubs, {n}/recommended"]["airtime_per_hour_s"] / ROWS["best", f"hubs, {n}/today"]["airtime_per_hour_s"])]) for n in ("quiet", "medium", "busy")) + "</tr>"
+def hours():
+    return f"{TOTALS['hours'] // 1000 * 1000:,.0f}"
 
 
-def cases_table():
-    names = {"hubs, very quiet": "Very quiet (0.1 a minute)", "hubs, homes": "15% live below their own repeater", "hubs, bursts": "People answer in bursts", "75 repeaters": "Half as many repeaters",
-             "300 repeaters": "Twice as many repeaters", "SF8, CR8": "Slower setting, as in Europe", "loud": "1 in 4 repeaters 8 dB louder", "even 4": "Evenly spread, 4 neighbours",
-             "even 8": "Evenly spread, 8, busy", "even 25": "Evenly spread, 25, busy"}
-    html = ""
-    for key, name in names.items():
-        values = [b(key, k, f) for f in ("group_reach", "worst_served", "never_confirmed") for k in ("today", "recommended")]
-        air = ROWS["best", f"{key}/recommended"]["airtime_per_hour_s"] / ROWS["best", f"{key}/today"]["airtime_per_hour_s"]
-        html += f"<tr><td>{name}</td>{cells(values + [percent(air), b(key, 'recommended', 'lose_over_5_points')])}</tr>"
-    return html
+def millions():
+    return f"{TOTALS['messages'] / 1e6:.1f}"
 
 
-def changeover_table():
-    names = {"today": "Nobody", "people only": "Companions only", "25%": "A quarter of all, at random", "25%, hubs first": "A quarter, best-connected first", "50%": "Half", "repeaters only": "All repeaters, no companions",
-             "recommended": "<b>Everybody</b>"}
-    html = ""
-    for key, name in names.items():
-        air = ROWS["best", f"hubs, medium/{key}"]["airtime_per_hour_s"] / ROWS["best", "hubs, medium/today"]["airtime_per_hour_s"]
-        html += f"<tr><td>{name}</td>{cells([b('hubs, medium', key, f) for f in ('group_reach', 'worst_served', 'confirmed_in_30s', 'never_confirmed')] + [percent(air), '–' if key == 'today' else b('hubs, medium', key, 'lose_over_5_points')])}</tr>"
-    return html
+def change(level, field, kind="stage 1"):
+    return round(100 * ROWS["final", f"{level}/{kind}"][field]) - round(100 * ROWS["final", f"{level}/today"][field])
+
+
+REPEATERS = 150
+
+
+def better_in(level, get):
+    """In how many of the networks is stage 1 ahead of today?"""
+    today, stage1 = (summarise.by_network("final", f"{level}/{kind}", get) for kind in ("today", "stage 1"))
+    return sum(b > a for a, b in zip(today, stage1)), len(today)
+
+
+def confirmed_share(run):
+    messages = [m for m in run["messages"] if m[summarise.CONNECTED]]
+    return sum(m[summarise.CONFIRMED] >= 0 for m in messages) / len(messages)
+
+
+def sure_text():
+    (a, n), (b, _), (c, _) = (better_in("medium", get) for get in (confirmed_share, lambda r: r["answered"], lambda r: r["group_reach"]))
+    assert a == b == n, "the text says all"
+    return (f"with medium traffic, stage 1 confirmed more private messages and got more requests answered in all {n} networks, and reached more people with group "
+            f"messages in {c} of them.")
+
+
+def worse_text():
+    levels = ("quiet", "medium", "busy")
+    fine = [ROWS["final", f"{level}/stage 1"]["not_worse"] for level in levels]
+    luck = [ROWS["final", f"{level}/chance"]["not_worse"] for level in levels]
+    return (f"With stage 1, at least {percent(min(fine))} of people receive as many group messages as today or more, or at most 5 percentage points fewer (somebody who receives 75% of them "
+            f"today receives 70% or more). The few others lose no more than chance would explain. When today’s firmware runs a second time on the same networks, {percent(1 - min(luck))} of people "
+            f"on the quiet network fall out of that range, because so few messages are sent there that each one counts, and less than 1% on the others.")
+
+
+def delay_text():
+    m, b, today = (ROWS["final", k] for k in ("medium/stage 1", "busy/stage 1", "busy/today"))
+    return (f"Repeaters take turns, so group messages take longer: {m['group_delay_s']:.1f} seconds instead of {seconds_of('final', 'medium/today')} on average with medium traffic, and "
+            f"{b['group_delay_s']:.0f} instead of {today['group_delay_s']:.1f} on the busy network. That one is overloaded with any firmware. There, stage 1 gets more private messages confirmed in the end, "
+            f"but fewer within 30 seconds ({percent(b['confirmed_in_30s'])} instead of {percent(today['confirmed_in_30s'])}), and group messages reach no more people than today. Its channel is in use "
+            f"{percent(today['channel_busy'])} of the time. The busiest repeaters in the UK <a href=\"https://meshcore.co.uk/blog/damaged-packets.html\">receive 23 to 24% of the day</a>, "
+            f"which is close to our medium level. Beyond that, better routing helps, but only less traffic would solve the problem.")
+
+
+def native_text():
+    n, s, t = (ROWS["final", f"medium/{k}"] for k in ("native", "stage 1", "today"))
+    return (f"In the model, native v2 finds better routes than stage 1, and recovers faster. It uses the same rules for floods, and a little less airtime. With medium traffic, it confirms "
+            f"{percent(n['confirmed_in_30s'])} of private messages within 30 seconds and {percent(n['confirmed'])} in the end, against {percent(s['confirmed_in_30s'])} and {percent(s['confirmed'])} for stage 1, and "
+            f"{percent(t['confirmed_in_30s'])} and {percent(t['confirmed'])} today.")
+
+
+def share_of_time(seconds_an_hour):
+    v = 100 * seconds_an_hour / 3600
+    return f"{v:.2f}%" if v < .1 else f"{v:.1f}%"
+
+
+def one_map(links=5):
+    return airtime(map_size(links))
+
+
+def map_share():
+    return "about " + share_of_time(2 * one_map())
+
+
+def map_flooded():
+    """Each list relayed as often as an advert is with stage 1."""
+    r = ROWS["final", "medium/stage 1"]
+    adverts = 60 * .33 * 2                                            # an hour, see traffic() in experiments.py
+    relays = r["air_adverts"] * r["airtime_per_hour_s"] / adverts / airtime(2 + 32 + 4 + 64 + 20 + 3)
+    return share_of_time(2 * airtime(map_size(5) + 4) * relays)
+
+
+def sends_today():
+    return share_of_time(ROWS["final", "medium/today"]["airtime_per_hour_s"] / (REPEATERS + 60))
+
+
+def test_lines():
+    return "3,400"
+
+
+FORK, PROPOSAL = "https://github.com/jasonkresch/MeshCore", "https://github.com/jasonkresch/meshcore-v2-proposal"
+
+
+def diff(path, text):
+    """GitHub marks each file on a comparison page by the SHA-256 of its path."""
+    return f'<a href="{FORK}/compare/v2-base...v2-prototype#diff-{hashlib.sha256(path.encode()).hexdigest()}">{text}</a>'
+
+
+def patch(name, text):
+    return f'<a href="{PROPOSAL}/blob/main/patches/{next((HERE.parent.parent / "patches").glob(name + "*")).name}">{text}</a>'
+
+
+def code_table():
+    """Lines of code were counted in src/ and examples/, on 27 December 2026."""
+    ours = "New"
+    rows = [
+        ("Hop retries", "890", "<b>Florian Sager</b>, unchanged", '<a href="https://github.com/meshcore-dev/MeshCore/pull/2670/files">#2670</a>'),
+        ("Neighbour maps, taking turns, leaving out relays, detours", "670", ours, diff("src/helpers/NeighbourMaps.cpp", "diff") + ", " + patch("0001", "patch 0001")),
+        ("Home repeaters", "360", ours, diff("src/helpers/Dependents.cpp", "diff") + ", " + patch("0006", "patch 0006")),
+        ("Private messages first, channel sensing, retry timers", "240", ours, diff("src/helpers/RoutingPolicy.h", "diff") + ", " + patch("0002", "patch 0002")),
+        ("Passing on unknown versions, capability field, carrier marker", "120", ours, patch("0003", "patches 0003") + ", " + patch("0004", "0004") + ", " + patch("0005", "0005")),
+        ("Secure private messages", "1,450", ours + ", on MeshCore’s present crypto library", diff("src/helpers/v2/V2Frame.h", "encryption") + ", " + diff("src/helpers/BaseChatMeshV2.cpp", "messages")),
+        ("Key renewal", "300", ours, diff("src/helpers/v2/V2Renewal.h", "diff")),
+        ("Native version 2, switching over by area", "750", ours, diff("src/Mesh.cpp", "routing") + ", " + diff("src/helpers/v2/V2Area.h", "areas")),
+        ("Secure and signed group channels", "220", ours, diff("src/helpers/v2/V2Group.h", "diff")),
+    ]
+    return "".join(f'<tr><td><b>{a}</b></td><td class="n">about {n}</td><td>{who}</td><td>{link}</td></tr>' for a, n, who, link in rows)
 
 
 def switching_table():
@@ -122,17 +208,6 @@ def map_size(links):
     return 2 + 8 + 4 * min(links, 24) + 64
 
 
-def maps_one_hop():
-    return " to ".join(f"{round(160 * airtime(map_size(n)), -1):.0f}" for n in (SPARSE, DENSE))
-
-
-def maps_flooded():
-    """Each map relayed as often as a group message is in stage 1, at light traffic."""
-    group_message = 2 + 3 + 48                                   # 30 characters plus an 8-character name, in version 1
-    relays = ROWS["load", "8/2/1"]["airtime_per_group_s"] / airtime(group_message + 3)
-    return f"{round(160 * airtime(map_size(SPARSE) + 4) * relays, -2):,.0f}"
-
-
 def svg(name):
     return (HERE / name).read_text()
 
@@ -144,7 +219,7 @@ def main():
     page_file = HERE / "filled.html"
     page_file.write_text(html)
     footer = ('<div style="font-family:Liberation Sans,Arial;font-size:8px;color:#777;width:100%;padding:0 .85in;display:flex;justify-content:space-between">'
-              "<span>MeshCore: a path to version 2 · Draft 7 · Independent community proposal</span>"
+              "<span>MeshCore: smarter routing and version 2 · Draft 8 · Independent community proposal</span>"
               '<span><span class="pageNumber"></span> / <span class="totalPages"></span></span></div>')
     from playwright.sync_api import sync_playwright
     chrome = os.environ.get("CHROME") or shutil.which("google-chrome") or shutil.which("chromium")

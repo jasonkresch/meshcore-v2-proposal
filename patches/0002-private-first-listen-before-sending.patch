@@ -1,19 +1,35 @@
+diff --git a/examples/companion_radio/DataStore.cpp b/examples/companion_radio/DataStore.cpp
+index 60f719b9..4dcab9a1 100644
+--- a/examples/companion_radio/DataStore.cpp
++++ b/examples/companion_radio/DataStore.cpp
+@@ -204,6 +204,13 @@ void DataStore::loadPrefs(NodePrefs& prefs) {
+       //_fs->remove("/new_prefs"); // remove old
+     }
+   }
++#ifdef CHANNEL_SENSING
++  if (prefs.defaults_ver < 1) {        // once after an update, and then as the owner sets it
++    prefs.cad_enabled = 1;
++    prefs.defaults_ver = 1;
++    savePrefs(prefs);
++  }
++#endif
+ }
+ 
+ void DataStore::loadPrefsInt(const char *filename, NodePrefs& _prefs) {
 diff --git a/examples/simple_repeater/MyMesh.h b/examples/simple_repeater/MyMesh.h
-index 8094909c..2b6e7cb4 100644
+index caeda8ba..36c0fcb1 100644
 --- a/examples/simple_repeater/MyMesh.h
 +++ b/examples/simple_repeater/MyMesh.h
-@@ -135,6 +135,9 @@ protected:
-   }
+@@ -155,6 +155,7 @@ protected:
  
    bool allowPacketForward(const mesh::Packet* packet) override;
-+#ifdef ADAPTIVE_RELAY
+ #ifdef ADAPTIVE_RELAY
 +  bool isThinningGroupFloods() const override { return true; }
-+#endif
-   const char* getLogDateTime() override;
-   void logRxRaw(float snr, float rssi, const uint8_t raw[], int len) override;
- 
+   bool mayLeaveOutRelays() const;
+   void noteSenders(mesh::Packet* relay, const mesh::Packet* copy) override { maps.noteSenders(relay, copy, _prefs.sf); }
+   bool isRelayNeeded(const mesh::Packet* relay) override;
 diff --git a/src/Dispatcher.cpp b/src/Dispatcher.cpp
-index 0185f6cc..65244889 100644
+index 554242a5..ddbc59f4 100644
 --- a/src/Dispatcher.cpp
 +++ b/src/Dispatcher.cpp
 @@ -53,6 +53,16 @@ void Dispatcher::updateTxBudget() {
@@ -42,7 +58,7 @@ index 0185f6cc..65244889 100644
      if (pkt->isRouteFlood()) {
        n_recv_flood++;
 diff --git a/src/Dispatcher.h b/src/Dispatcher.h
-index dadef878..f7b30302 100644
+index a57acf0f..c3029d51 100644
 --- a/src/Dispatcher.h
 +++ b/src/Dispatcher.h
 @@ -130,10 +130,13 @@ class Dispatcher {
@@ -68,7 +84,7 @@ index dadef878..f7b30302 100644
      duty_cycle_window_ms = 3600000;
    }
  
-@@ -187,6 +192,7 @@ public:
+@@ -193,6 +198,7 @@ public:
    unsigned long getTotalAirTime() const { return total_air_time; }
    unsigned long getReceiveAirTime() const {return rx_air_time; }
    unsigned long getRemainingTxBudget() const { return tx_budget_ms; }
@@ -77,7 +93,7 @@ index dadef878..f7b30302 100644
    uint32_t getNumSentDirect() const { return n_sent_direct; }
    uint32_t getNumRecvFlood() const { return n_recv_flood; }
 diff --git a/src/Mesh.cpp b/src/Mesh.cpp
-index 7af1d965..f6eeb787 100644
+index 2d328d19..f68199b2 100644
 --- a/src/Mesh.cpp
 +++ b/src/Mesh.cpp
 @@ -1,4 +1,5 @@
@@ -86,13 +102,18 @@ index 7af1d965..f6eeb787 100644
  //#include <Arduino.h>
  
  namespace mesh {
-@@ -350,6 +351,12 @@ DispatcherAction Mesh::routeRecvPacket(Packet* packet) {
+@@ -376,6 +377,17 @@ DispatcherAction Mesh::routeRecvPacket(Packet* packet) {
      self_id.copyHashTo(&packet->path[n * packet->getPathHashSize()], packet->getPathHashSize());
      packet->setPathHashCount(n + 1);
  
 +    if (isThinningGroupFloods()) {
++    #ifdef NEIGHBOUR_MAPS
 +      // n == 0: we heard the sender itself, and may be the only repeater that did, so never thin those out
-+      if (n > 0 && isGroupFlood(packet) && _rng->nextInt(0, 1000) < groupRelayDropPerMille(getChannelLoad())) return ACTION_RELEASE;
++      if (n > 0 && isGroupFlood(packet) && _rng->nextInt(0, 1000) < groupRelayDropPerMille(getChannelLoad()) && !isRelayNeeded(packet)) {
++        onRelayLeftOut(packet);
++        return ACTION_RELEASE;
++      }
++    #endif
 +      return ACTION_RETRANSMIT_DELAYED(isUrgentFlood(packet) ? 1 : 10 + n, getRetransmitDelay(packet));
 +    }
 +
@@ -100,7 +121,7 @@ index 7af1d965..f6eeb787 100644
      // as this propagates outwards, give it lower and lower priority
      return ACTION_RETRANSMIT_DELAYED(packet->getPathHashCount(), d);   // give priority to closer sources, than ones further away
 diff --git a/src/Mesh.h b/src/Mesh.h
-index 22bb5c6d..3a2c0e29 100644
+index cba00eac..ea3fb9ec 100644
 --- a/src/Mesh.h
 +++ b/src/Mesh.h
 @@ -56,6 +56,11 @@ protected:
@@ -108,13 +129,84 @@ index 22bb5c6d..3a2c0e29 100644
    virtual bool allowPacketForward(const Packet* packet);
  
 +  /**
-+   * \returns  true to relay group floods last, and to relay fewer of them as the channel fills
++   * \returns  true to relay group floods last, and to leave out needless relays of them sooner as the channel fills
 +   */
 +  virtual bool isThinningGroupFloods() const { return false; }
 +
    /**
     * \returns  number of milliseconds delay to apply to retransmitting the given packet.
     */
+diff --git a/src/helpers/CommonCLI.cpp b/src/helpers/CommonCLI.cpp
+index 436dc5c9..1d7e658f 100644
+--- a/src/helpers/CommonCLI.cpp
++++ b/src/helpers/CommonCLI.cpp
+@@ -44,6 +44,18 @@ void CommonCLI::loadPrefs(FILESYSTEM* fs) {
+   //    fs->remove("/com_prefs");  // remove old
+     }
+   }
++  updateDefaults(fs);
++}
++
++// Some defaults are better now.  Stored settings do not tell the old default from the owner's choice, so change them once after an
++// update, and from then on leave them as they are.
++void CommonCLI::updateDefaults(FILESYSTEM* fs) {
++#ifdef CHANNEL_SENSING
++  if (_prefs->defaults_ver >= 1) return;
++  _prefs->cad_enabled = 1;
++  _prefs->defaults_ver = 1;
++  savePrefs(fs);
++#endif
+ }
+ 
+ void CommonCLI::loadPrefsInt(FILESYSTEM* fs, const char* filename) {  // Legacy prefs loader
+diff --git a/src/helpers/CommonCLI.h b/src/helpers/CommonCLI.h
+index cb9d9d1d..ddfa0c17 100644
+--- a/src/helpers/CommonCLI.h
++++ b/src/helpers/CommonCLI.h
+@@ -83,6 +83,7 @@ public:
+   uint8_t relay_cancel = 0;     // for ADAPTIVE_RELAY, RELAY_CANCEL_*
+   uint8_t maps_off = 0;         // for NEIGHBOUR_MAPS (boolean)
+   uint8_t manual_timing = 0;    // for ADAPTIVE_RELAY (boolean): use txdelay and rxdelay
++  uint8_t defaults_ver = 0;     // see CommonCLI::updateDefaults()
+   uint8_t cad_enabled = 0;      // hardware Channel Activity Detection before TX (boolean)
+   uint8_t extra_sf[4];
+ 
+@@ -270,6 +271,7 @@ protected:
+     def("repeat", repeat);
+     def("room", room);
+     def("power", power);
++    def("defaults", defaults_ver);
+     def("custom", custom);
+   }
+ 
+@@ -359,6 +361,7 @@ class CommonCLI {
+   mesh::RTCClock* getRTCClock() { return _rtc; }
+   void savePrefs();
+   void loadPrefsInt(FILESYSTEM* _fs, const char* filename);
++  void updateDefaults(FILESYSTEM* _fs);
+ 
+   void handleRegionCmd(char* command, char* reply);
+   void handleGetCmd(uint32_t sender_timestamp, char* command, char* reply);
+diff --git a/src/helpers/CompanionNodePrefs.h b/src/helpers/CompanionNodePrefs.h
+index 9150cccc..c26d4623 100644
+--- a/src/helpers/CompanionNodePrefs.h
++++ b/src/helpers/CompanionNodePrefs.h
+@@ -55,6 +55,7 @@ public:
+   uint8_t default_scope_key[16];
+   float tz_offset = 0;
+   float adc_multiplier = 0;   // battery ADC multiplier, 0 = board default
++  uint8_t defaults_ver = 0;          // see DataStore::loadPrefs()
+ #ifdef ENABLE_WIFI_INTERFACE
+   #ifndef WIFI_SSID
+     #define WIFI_SSID ""
+@@ -235,6 +236,7 @@ private:
+       def("tel_env", _parent->telemetry_mode_env);
+       def("tz_offset", _parent->tz_offset);
+       def("adc_mult", _parent->adc_multiplier);
++      def("defaults", _parent->defaults_ver);
+     }
+   public:
+     CompanionPrefs(NodePrefs* parent) : _parent(parent) { }
 diff --git a/src/helpers/RoutingPolicy.h b/src/helpers/RoutingPolicy.h
 index 225e5cd4..11b5c0db 100644
 --- a/src/helpers/RoutingPolicy.h

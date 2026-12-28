@@ -1,8 +1,8 @@
 # Networks shaped like real ones
 
-This page tells how the [recommended design of stage 1](stage-1.md) came about, step by step, with the results of each step. If you only want the outcome, read that page.
+This page tells how the [recommended design of stage 1](stage-1.md) came about, step by step, with the results of each step. If you only want the outcome, read that page. "Never confirmed" and "airtime" are better when they are lower. The newer tables, on the other pages, only have figures that are better when they are higher.
 
-It started with a mistake. Up to 26 December 2026, every result came from simulated networks in which all repeaters have about the same number of neighbours. Real networks don't look like that. On networks that do, the first design made some things **worse than today's firmware**. The [prototype firmware](https://github.com/jasonkresch/MeshCore/tree/v2-prototype) still has that first design.
+It started with a mistake. Up to 26 December 2026, every result came from simulated networks in which all repeaters have about the same number of neighbours. Real networks don't look like that. On networks that do, the first design made some things **worse than today's firmware**. The first builds of the prototype firmware had that design.
 
 ## What real networks look like
 
@@ -23,7 +23,7 @@ These are summary figures from two public analyzers, read on 26 December 2026.
 
 The analyzers only know links that they have seen in packets, so the real numbers of neighbours are higher.
 
-Two things follow. A few hubs hold these networks together, and most repeaters have few links. And chat is less than half of the traffic. The model still leaves out the rest.
+Two things follow. A few hubs hold these networks together, and most repeaters have few links. And chat is less than half of the traffic. Steps 1 to 5 left out the rest. [Step 6](#step-6-what-a-repeater-can-really-know) has it.
 
 ## Step 1: what that did to the first design
 
@@ -173,26 +173,42 @@ The result, on a network with hubs and medium traffic:
 | **Everybody** | 82% | 74% | 56% | 10% | 6.1 s | 65% | 0% |
 <!-- end -->
 
+## Step 6: what a repeater can really know
+
+Writing the firmware showed where the model had been too kind, and that led to more changes:
+
+- **The model told repeaters things they can't know,** for example who hears a person's own transmission. A packet straight from a person now gets a guess: half of the usual wait.
+- **1-byte IDs.** With 25 neighbours, many of them share an ID, and treating those as unknown made repeaters wait and relay for nothing. Now such an ID counts as weak evidence, 60% certain.
+- **People with old firmware.** Once relays were left out, repeaters could no longer tell from the silence of others that somebody depended on them. That is what the [roll call](stage-1.md#home-repeaters) is for.
+- **Everything else on the air.** Steps 1 to 5 had only group and private messages. Adverts, logins, status and telemetry requests are now in the model too, in the proportions of the table at the top.
+
+The [results on the stage 1 page](stage-1.md#what-it-brings) are from this step, again on networks that were not used before. They are smaller for group messages than in the steps above (72% → 74% with medium traffic, where step 5 had 74% → 82%), because the channel is about twice as full. Requests to repeaters, which steps 1 to 5 didn't have, gain the most (45% → 72% answered).
+
+It also changed two smaller things. Growing pauses while the channel is busy, and longer waits for group messages on a busy channel, had looked harmless before. With all of the traffic, they make a busy network slower, so both were [dropped](stage-1.md#what-was-tried-and-dropped).
+
 ## Where it is still worse than today
 
-- **Group messages take longer,** by 1 to 3 seconds on networks with hubs, by 5 with twice as many repeaters, and by 7 on the densest network.
+- **Group messages take longer,** by about 2 seconds with medium traffic, by 5 on the busy network, and by 6 with twice as many repeaters.
+- **Overloaded networks** get fewer quick confirmations than today, although more in the end. See [what gets worse](stage-1.md#what-it-brings).
 - **Two kinds of people can still lose:** those with old firmware who never transmit, and those whom no repeater hears. No repeater can know about them.
 
 ## Other cases that need care
 
-Found by going through the firmware and the design. "Planned" means that the design has an answer, but the prototype doesn't have it yet.
+Found by going through the firmware and the design. The prototype has all of these answers.
 
 | Case | What could go wrong | Answer |
 |---|---|---|
-| A repeater that passes packets on over a [bridge](https://github.com/meshcore-dev/MeshCore/tree/main/src/helpers/bridges) | By default it bridges what it *sends*. If it leaves out a relay, the other side gets nothing | The bridge gets every packet. Planned |
-| Slow radio settings | Group relays were dropped after 6 seconds, whatever the setting. A long packet can take that long by itself | The limit grows with the airtime. Planned |
-| Paths with 1-byte IDs | Two neighbours may share an ID, so a copy can't be told apart | It counts for neither. [Costs a little](operators.md#short-ids-are-fine-longer-ones-a-little-better), but does no harm. Planned |
-| Somebody who fakes copies of a packet | A repeater could be tricked into staying silent. Today it can't | A copy counts only from a known neighbour with its usual signal. Home repeaters never stay silent. That makes it harder, not impossible. Jamming has the same effect and is easier. Planned |
+| A repeater that passes packets on over a [bridge](https://github.com/meshcore-dev/MeshCore/tree/main/src/helpers/bridges) | By default it bridges what it *sends*. If it leaves out a relay, the other side gets nothing | The bridge gets every packet. |
+| Slow radio settings | Group relays were dropped after 6 seconds, whatever the setting. A long packet can take that long by itself | The limit is gone, and all waits grow with the airtime |
+| Paths with 1-byte IDs | Two neighbours may share an ID, so a copy can't be told apart | It counts as a hint, not as proof. [Costs a little](operators.md#short-ids-are-fine-longer-ones-a-little-better), but does no harm |
+| Somebody who fakes copies of a packet | A repeater could be tricked into staying silent. Today it can't | A copy counts only from a known neighbour with its usual signal. Home repeaters never stay silent. That makes it harder, not impossible. Jamming has the same effect and is easier. |
 | Radios that hear but aren't heard, and never send anything | A repeater can't know that they depend on it | None. Their owner can ask for `relay.cancel off` |
-| Privacy of silent radios | The home-repeater notice shows twice a day that somebody is there | The ID is random and changes at each start. The notice can be switched off. Planned |
-| Privacy of conversations | Version 2 shows 2 bytes of each key instead of 1, and a counter. That makes it easier to see who writes to whom, and how often | Counters that [follow the clock](v2-spec.md#6-counters) don't show how often. Hiding the IDs is an [open question](v2-spec.md#10-open-questions) |
-| The same identity on two radios | Both count for themselves, so messages from the one that is behind are refused as repeats. Version 1 allows this | Counters that follow the clock solve it, if both clocks are right. Planned |
-| Repeaters that filter "group data" | Private messages in version 2 don't get through, and there is no way back to version 1 | Open |
+| Privacy of silent radios | The home-repeater notice shows twice a day that somebody is there | The ID is random and changes at each start. The notice can be switched off. |
+| Privacy of conversations | Version 2 shows 2 bytes of each key instead of 1, and a counter. That makes it easier to see who writes to whom, and how often | Counters that [follow the clock](v2-spec.md#6-counters) don't show how often. Hiding the IDs is an [open question](v2-spec.md#11-open-questions) |
+| The same identity on two radios | Both count for themselves, so messages from the one that is behind are refused as repeats. Version 1 allows this | Counters that follow the clock solve it, if both clocks are right. |
+| Repeaters that filter "group data" | Private messages in version 2 don't get through, and there is no way back to version 1 | Open. `set v2 off` brings version 1 back by hand |
+| A repeater that restarts often | It has to learn again who depends on it | It leaves out nothing for 15 hours, so it saves less, but does no harm |
+| Key renewal and long messages | A fresh key takes 34 bytes, so a message of more than 127 characters has no room for it | The next shorter message carries it |
 | Very short messages | 10 characters take 386 ms instead of 325 ms | Accepted |
 | Long names | Adverts with a location have room for 21 bytes instead of 23 | Accepted |
 | "Heard by N repeaters" in apps | Fewer relays mean smaller numbers, which may look like worse reception | [Needs explaining in the apps](settings.md#what-the-apps-would-have-to-add) |
@@ -201,5 +217,4 @@ Found by going through the firmware and the design. "Planned" means that the des
 ## What would make this solid
 
 1. **Real links.** With the lists of who hears whom from several analyzers, the model could run on real topologies instead of similar ones. Published results would contain neither names nor places.
-2. **Real traffic:** adverts, requests and logins, at the rates that the analyzers see.
-3. **Radios.** A model can show that something is a bad idea. It can't prove that something is a good one.
+2. **Radios.** A model can show that something is a bad idea. It can't prove that something is a good one.

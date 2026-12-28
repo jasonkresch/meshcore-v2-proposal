@@ -1,0 +1,377 @@
+diff --git a/docs/companion_cli.md b/docs/companion_cli.md
+index 0399dc3e..64c325de 100644
+--- a/docs/companion_cli.md
++++ b/docs/companion_cli.md
+@@ -80,6 +80,17 @@ Since version 1.18 meshcore companion radio firmware has a CLI interface, which
+ 
+ ---
+ 
++#### View or change whether this node tells its home repeater (built with `TELL_HOME_REPEATER`)
++**Usage:**
++- `get home.repeater`
++- `set home.repeater <auto|off>`
++
++**Default:** `auto`
++
++**Note:** A node that hears no more than three repeaters well tells the best one, about twice a day, with a small packet that nobody relays. That repeater then keeps relaying everything. The packet doesn't tell who the sender is.
++
++---
++
+ #### View or change the buzzer state
+ **Usage:**
+ - `get buzzer`
+diff --git a/examples/companion_radio/MyMesh.cpp b/examples/companion_radio/MyMesh.cpp
+index 66fad5cb..d3574840 100644
+--- a/examples/companion_radio/MyMesh.cpp
++++ b/examples/companion_radio/MyMesh.cpp
+@@ -794,7 +794,17 @@ bool MyMesh::onContactPathRecv(ContactInfo& contact, uint8_t* in_path, uint8_t i
+   return BaseChatMesh::onContactPathRecv(contact, in_path, in_path_len, out_path, out_path_len, extra_type, extra, extra_len);
+ }
+ 
++#ifdef TELL_HOME_REPEATER
++mesh::DispatcherAction MyMesh::onRecvPacket(mesh::Packet* packet) {
++  census.onRecv(packet, (int)(packet->getSNR() + 2.5f*(_prefs.sf - 4)), uptimeSecs());
++  return BaseChatMesh::onRecvPacket(packet);
++}
++#endif
++
+ void MyMesh::onControlDataRecv(mesh::Packet *packet) {
++#ifdef TELL_HOME_REPEATER
++  if (packet->payload[0] == CTL_TYPE_NEIGHBOUR_MAP || packet->payload[0] == CTL_TYPE_HOME_REPEATER) return;     // not for the app
++#endif
+   if (packet->payload_len + 4 > sizeof(out_frame)) {
+     MESH_DEBUG_PRINTLN("onControlDataRecv(), payload_len too long: %d", packet->payload_len);
+     return;
+@@ -2094,6 +2104,26 @@ bool MyMesh::handleCommand(const char* command, uint32_t sender_timestamp, char*
+     return true;
+   }
+ 
++#ifdef TELL_HOME_REPEATER
++  if (strcmp(command, "get home.repeater") == 0) {
++    uint8_t notice[RepeaterCensus::NOTICE_SIZE];
++    uint32_t now = uptimeSecs();
++    int len = census.createNotice(self_id.pub_key, notice, now);
++    sprintf(reply, "> %s, hears %d repeaters", _prefs.home_repeater_off ? "off" : "auto", census.count(now));
++    if (len) {
++      strcat(reply, ", depends on ");
++      mesh::Utils::toHex(&reply[strlen(reply)], &notice[5], notice[4]);
++    }
++    return true;
++  }
++  if (strcmp(command, "set home.repeater auto") == 0 || strcmp(command, "set home.repeater off") == 0) {
++    _prefs.home_repeater_off = command[18] == 'o';
++    savePrefs();
++    strcpy(reply, "OK");
++    return true;
++  }
++#endif
++
+   if (strcmp(command, "reboot") == 0) {
+     board.reboot(); // doesn't return
+     return true;
+@@ -2606,6 +2636,15 @@ void MyMesh::loop() {
+ #endif
+   }
+ 
++#ifdef TELL_HOME_REPEATER
++  if (!_prefs.home_repeater_off) {
++    uint8_t notice[RepeaterCensus::NOTICE_SIZE];
++    int len = census.poll(*getRNG(), notice, uptimeSecs());
++    mesh::Packet* pkt = len ? createControlData(notice, len) : NULL;
++    if (pkt) sendZeroHop(pkt);
++  }
++#endif
++
+   // is there are pending dirty contacts write needed?
+   if (dirty_contacts_expiry && millisHasNowPassed(dirty_contacts_expiry)) {
+     saveContacts();
+diff --git a/examples/companion_radio/MyMesh.h b/examples/companion_radio/MyMesh.h
+index 28694b8c..156af4b7 100644
+--- a/examples/companion_radio/MyMesh.h
++++ b/examples/companion_radio/MyMesh.h
+@@ -67,6 +67,10 @@
+ #endif
+ 
+ #include <helpers/BaseChatMesh.h>
++#ifdef TELL_HOME_REPEATER
++  #include <helpers/Dependents.h>
++  #include <helpers/NeighbourMaps.h>
++#endif
+ #include <helpers/TransportKeyStore.h>
+ #include <helpers/MeshEventListener.h>
+ 
+@@ -171,6 +175,10 @@ protected:
+   bool onChannelLoaded(uint8_t channel_idx, const ChannelDetails& ch) override { return setChannel(channel_idx, ch); }
+   bool getChannelForSave(uint8_t channel_idx, ChannelDetails& ch) override { return getChannel(channel_idx, ch); }
+ 
++#ifdef TELL_HOME_REPEATER
++  mesh::DispatcherAction onRecvPacket(mesh::Packet* packet) override;
++#endif
++
+   void clearPendingReqs() {
+     pending_login = pending_status = pending_telemetry = pending_discovery = pending_req = 0;
+   }
+@@ -215,6 +223,10 @@ private:
+   void saveChannels() { _store->saveChannels(this); }
+   void saveContacts();
+ 
++#ifdef TELL_HOME_REPEATER
++  RepeaterCensus census;
++  uint32_t uptimeSecs() const { return _ms->getMillis() / 1000; }
++#endif
+   DataStore* _store;
+   NodePrefs _prefs;
+   uint32_t pending_login;
+diff --git a/examples/simple_room_server/MyMesh.cpp b/examples/simple_room_server/MyMesh.cpp
+index 73dda885..b1534d94 100644
+--- a/examples/simple_room_server/MyMesh.cpp
++++ b/examples/simple_room_server/MyMesh.cpp
+@@ -315,6 +315,9 @@ bool MyMesh::allowPacketForward(const mesh::Packet *packet) {
+ }
+ 
+ mesh::DispatcherAction MyMesh::onRecvPacket(mesh::Packet* pkt) {
++#ifdef TELL_HOME_REPEATER
++  census.onRecv(pkt, (int)(pkt->getSNR() + 2.5f*(_prefs.sf - 4)), _ms->getMillis() / 1000);
++#endif
+   if (pkt->getRouteType() == ROUTE_TYPE_TRANSPORT_FLOOD) {
+     recv_pkt_region = region_map.findMatch(pkt, REGION_DENY_FLOOD);
+   } else if (pkt->getRouteType() == ROUTE_TYPE_FLOOD) {
+@@ -1012,6 +1015,13 @@ bool MyMesh::saveFilter(ClientInfo* client) {
+ void MyMesh::loop() {
+   mesh::Mesh::loop();
+ 
++#ifdef TELL_HOME_REPEATER
++  uint8_t notice[RepeaterCensus::NOTICE_SIZE];
++  int notice_len = census.poll(*getRNG(), notice, _ms->getMillis() / 1000);
++  mesh::Packet* notice_pkt = notice_len ? createControlData(notice, notice_len) : NULL;
++  if (notice_pkt) sendZeroHop(notice_pkt);
++#endif
++
+   if (millisHasNowPassed(next_push) && acl.getNumClients() > 0) {
+     // check for ACK timeouts
+     for (int i = 0; i < acl.getNumClients(); i++) {
+diff --git a/examples/simple_room_server/MyMesh.h b/examples/simple_room_server/MyMesh.h
+index 50fddfa1..cabf70c9 100644
+--- a/examples/simple_room_server/MyMesh.h
++++ b/examples/simple_room_server/MyMesh.h
+@@ -88,7 +88,14 @@ struct PostInfo {
+   char text[MAX_POST_TEXT_LEN+1];
+ };
+ 
++#ifdef TELL_HOME_REPEATER
++  #include <helpers/Dependents.h>
++#endif
++
+ class MyMesh : public mesh::Mesh, public CommonCLICallbacks {
++#ifdef TELL_HOME_REPEATER
++  RepeaterCensus census;
++#endif
+   FILESYSTEM* _fs;
+   MonotonicMillis uptime;
+   unsigned long next_local_advert, next_flood_advert;
+diff --git a/examples/simple_sensor/SensorMesh.cpp b/examples/simple_sensor/SensorMesh.cpp
+index 1e317b6e..b06da22a 100644
+--- a/examples/simple_sensor/SensorMesh.cpp
++++ b/examples/simple_sensor/SensorMesh.cpp
+@@ -610,6 +610,9 @@ void SensorMesh::handleCommand(ClientInfo* from, uint32_t sender_timestamp, char
+ }
+ 
+ mesh::DispatcherAction SensorMesh::onRecvPacket(mesh::Packet* pkt) {
++#ifdef TELL_HOME_REPEATER
++  census.onRecv(pkt, (int)(pkt->getSNR() + 2.5f*(_prefs.sf - 4)), _ms->getMillis() / 1000);
++#endif
+   if (pkt->getRouteType() == ROUTE_TYPE_TRANSPORT_FLOOD) {
+     recv_pkt_region = region_map.findMatch(pkt, REGION_DENY_FLOOD);
+   } else if (pkt->getRouteType() == ROUTE_TYPE_FLOOD) {
+@@ -1097,6 +1100,13 @@ bool  SensorMesh::getGPS(uint8_t channel, float& lat, float& lon, float& alt) {
+ void SensorMesh::loop() {
+   mesh::Mesh::loop();
+ 
++#ifdef TELL_HOME_REPEATER
++  uint8_t notice[RepeaterCensus::NOTICE_SIZE];
++  int notice_len = census.poll(*getRNG(), notice, _ms->getMillis() / 1000);
++  mesh::Packet* notice_pkt = notice_len ? createControlData(notice, notice_len) : NULL;
++  if (notice_pkt) sendZeroHop(notice_pkt);
++#endif
++
+   if (next_flood_advert && millisHasNowPassed(next_flood_advert)) {
+     mesh::Packet* pkt = createSelfAdvert();
+     unsigned long delay_millis = 0;
+diff --git a/examples/simple_sensor/SensorMesh.h b/examples/simple_sensor/SensorMesh.h
+index 667ea614..e615b1c7 100644
+--- a/examples/simple_sensor/SensorMesh.h
++++ b/examples/simple_sensor/SensorMesh.h
+@@ -45,7 +45,14 @@
+ #define MAX_SEARCH_RESULTS     24
+ #define MAX_CONCURRENT_ALERTS   4
+ 
++#ifdef TELL_HOME_REPEATER
++  #include <helpers/Dependents.h>
++#endif
++
+ class SensorMesh : public mesh::Mesh, public CommonCLICallbacks {
++#ifdef TELL_HOME_REPEATER
++  RepeaterCensus census;
++#endif
+ public:
+   SensorMesh(mesh::MainBoard& board, mesh::Radio& radio, mesh::MillisecondClock& ms, mesh::RNG& rng, mesh::RTCClock& rtc, mesh::MeshTables& tables);
+   void begin(FILESYSTEM* fs);
+diff --git a/src/helpers/CompanionNodePrefs.h b/src/helpers/CompanionNodePrefs.h
+index 9150cccc..ca0fb90b 100644
+--- a/src/helpers/CompanionNodePrefs.h
++++ b/src/helpers/CompanionNodePrefs.h
+@@ -48,6 +48,9 @@ public:
+   uint8_t _client_repeat = 0;  // DEPRECATED -> use repeat.disable_fwd
+   uint8_t path_hash_mode = 0;    // which path mode to use when sending
+   uint8_t autoadd_max_hops = 0;  // 0 = no limit, 1 = direct (0 hops), N = up to N-1 hops (max 64)
++#ifdef TELL_HOME_REPEATER
++  uint8_t home_repeater_off = 0;     // do not tell the best repeater that we depend on it
++#endif
+   uint8_t cad_enabled = 0;
+   uint8_t interference_threshold = 0;
+   uint8_t agc_reset_interval = 0;  // secs / 4
+@@ -232,6 +235,9 @@ private:
+       def("man_add", _parent->manual_add_contacts);
+       def("tel_base", _parent->telemetry_mode_base);
+       def("tel_loc", _parent->telemetry_mode_loc);
++#ifdef TELL_HOME_REPEATER
++      def("home_off", _parent->home_repeater_off);
++#endif
+       def("tel_env", _parent->telemetry_mode_env);
+       def("tz_offset", _parent->tz_offset);
+       def("adc_mult", _parent->adc_multiplier);
+diff --git a/src/helpers/Dependents.cpp b/src/helpers/Dependents.cpp
+index a96e362b..e29bac48 100644
+--- a/src/helpers/Dependents.cpp
++++ b/src/helpers/Dependents.cpp
+@@ -1,4 +1,5 @@
+ #include <helpers/Dependents.h>
++#include <helpers/NeighbourMaps.h>
+ #include <helpers/AdvertDataHelpers.h>
+ 
+ // The person who made a flood packet, as far as it tells: an advert has the public key, and messages between two people a hash of it.
+@@ -87,3 +88,73 @@ int Dependents::count(uint32_t now) const {
+   for (const Person& p : _people) n += p.at && now + 1 - p.at < (p.notified ? NOTICE_VALID_SECS : LEARNED_VALID_SECS);
+   return n;
+ }
++
++void RepeaterCensus::onRecv(const mesh::Packet* packet, int margin, uint32_t now) {
++  const uint8_t* id;
++  int size;
++  bool is_map = packet->isRouteDirect() && packet->getPayloadType() == PAYLOAD_TYPE_CONTROL && packet->payload_len > NeighbourMaps::HEAD_SIZE
++    && packet->payload[0] == CTL_TYPE_NEIGHBOUR_MAP;
++  if (is_map) {
++    id = &packet->payload[2];
++    size = 2;
++  } else {
++    int count = packet->getPathHashCount();
++    size = packet->getPathHashSize();
++    if (!packet->isRouteFlood() || count == 0 || size > 3) return;
++    id = &packet->path[(count - 1)*size];
++  }
++
++  Heard *h = NULL, *oldest = &_heard[0];
++  for (Heard& e : _heard) {
++    int common = e.id_len < size ? e.id_len : size;
++    if (common && memcmp(e.id, id, common) == 0) { h = &e; break; }
++    if (e.at < oldest->at) oldest = &e;
++  }
++  if (!h || !isValid(*h, now)) {
++    if (!h) h = oldest;
++    *h = Heard();
++    h->margin_x16 = margin*16;
++  }
++  if (size > h->id_len) { memcpy(h->id, id, size); h->id_len = size; }      // packets differ in the size of IDs
++  h->margin_x16 += (margin*16 - h->margin_x16) / 8;
++  if (h->times < 0xFFFF) h->times++;
++  h->at = now + 1;
++}
++
++int RepeaterCensus::poll(mesh::RNG& rng, uint8_t* dest, uint32_t now) {
++  if (_next == 0) {
++    rng.random(_random_id, 2);
++    _next = now + 10*60;
++  }
++  if ((int32_t)(now - _next) < 0 && _next - now <= 14*60*60) return 0;     // more than that: the clock has wrapped around
++  int len = createNotice(_random_id, dest, now);
++  _next = now + (len ? rng.nextInt(10*60*60, 14*60*60) : 10*60);
++  return len;
++}
++
++int RepeaterCensus::createNotice(const uint8_t random_id[2], uint8_t* dest, uint32_t now) const {
++  const Heard* best = NULL;
++  int good = 0;
++  uint32_t times = 0;
++  for (const Heard& h : _heard) {
++    if (!isValid(h, now)) continue;
++    times += h.times;
++    good += h.margin_x16 >= GOOD_MARGIN*16;
++    if (!best || h.margin_x16 > best->margin_x16) best = &h;
++  }
++  if (times < 10 || good > Dependents::FEW) return 0;
++  int len = 0, margin = best->margin_x16 / 16;
++  dest[len++] = CTL_TYPE_HOME_REPEATER;
++  dest[len++] = random_id[0];
++  dest[len++] = random_id[1];
++  dest[len++] = (int8_t)(margin > 127 ? 127 : margin < -127 ? -127 : margin);
++  dest[len++] = best->id_len;
++  memcpy(&dest[len], best->id, best->id_len);
++  return len + best->id_len;
++}
++
++int RepeaterCensus::count(uint32_t now) const {
++  int n = 0;
++  for (const Heard& h : _heard) n += isValid(h, now);
++  return n;
++}
+diff --git a/src/helpers/Dependents.h b/src/helpers/Dependents.h
+index 49684518..a8aa8279 100644
+--- a/src/helpers/Dependents.h
++++ b/src/helpers/Dependents.h
+@@ -57,3 +57,46 @@ private:
+   void note(const uint8_t* id, bool notified, uint32_t now);
+   void settle(uint32_t now);
+ };
++
++/**
++ * \brief  Which repeaters does this node hear?  For all nodes that are not repeaters.
++ *
++ *  Margins are in dB above the weakest signal that the radio can decode.  Times are in seconds since start.
++ */
++class RepeaterCensus {
++public:
++  static const int NOTICE_SIZE = 8;
++  static const int GOOD_MARGIN = 3;
++
++  /**
++   * \brief  Call for every packet received, also for repeats.
++   */
++  void onRecv(const mesh::Packet* packet, int margin, uint32_t now);
++
++  /**
++   * \brief  Call regularly.  About twice a day, at random times, this returns a notice to be sent to nodes in range.
++   * \returns  its length, or 0 if there is nothing to send now
++   */
++  int poll(mesh::RNG& rng, uint8_t* dest, uint32_t now);
++
++  /**
++   * \brief  A notice to our home repeater: the one we hear best, if we hear no more than Dependents::FEW of them well.
++   * \param  random_id  the same until the next start, and does not tell who we are
++   * \returns  its length, or 0 if we do not need one, or cannot tell yet
++   */
++  int createNotice(const uint8_t random_id[2], uint8_t* dest, uint32_t now) const;
++
++  int count(uint32_t now) const;
++
++private:
++  static const uint32_t VALID_SECS = 24*60*60;
++  uint8_t _random_id[2] = {};
++  uint32_t _next = 0;         // notice.  0 = not started
++  struct Heard {
++    uint8_t id[3], id_len;    // 0 = unused
++    int16_t margin_x16;       // average
++    uint16_t times;
++    uint32_t at;              // 0 = never
++  } _heard[16] = {};
++  bool isValid(const Heard& h, uint32_t now) const { return h.id_len && now + 1 - h.at < VALID_SECS; }
++};

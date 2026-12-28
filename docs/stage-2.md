@@ -16,7 +16,7 @@ The whole plan depends on this, so it was tested by compiling the real packet co
 ## What ships
 
 1. The code to read version 2, both as a packet of its own and inside version 1. See the [specification](v2-spec.md).
-2. Passing on newer versions unread, using only the route and the last 8 bytes ([patch 0003](../patches)). This needs a limit on its share of airtime, so that unknown packets can't crowd out the rest. The patch doesn't have one yet.
+2. Passing on newer versions unread, using only the route and the last 8 bytes ([patch 0003](../patches)). Unknown versions together get at most a tenth of a repeater's airtime, so that they can't crowd out the rest.
 3. Capability bits in adverts ([patch 0004](../patches)).
 4. The carrier marker, reserved so that nobody else starts using it ([patch 0005](../patches)).
 
@@ -39,23 +39,28 @@ The second spare field could hold height above ground and antenna gain, as an op
 | Feature | Who has to be ready | When it turns on |
 |---|---|---|
 | Secure private messages and receipts | the two people | as soon as each has the other's version 2 advert. Works through old repeaters |
-| Secure group channel | every member | when the channel's owner creates a version 2 channel. The app shows who is ready |
+| Secure group channel | every member | when somebody creates a channel with [`v2:` in front of its name](v2-spec.md#10-groups). Members with older firmware see nothing of it |
 | Hop receipts and detours | two neighbouring repeaters | as soon as they hear each other's map |
 | Native version 2 on a known route | every repeater on it | route by route, from their adverts |
-| Native version 2 floods | nearly all repeaters in the area | area by area, by the rules below |
+| Native version 2 floods | nearly all repeaters in the area, and for group messages all of them | area by area, by the rules below |
 | Ending version 1 | everyone | never automatically |
 
 ## When an area switches over
 
 ![People reached by a native version 2 flood, by share of repeaters that can relay it, on a network with hubs](figures/native-threshold.png)
 
-Around hubs, one old repeater can cut off many people, because old repeaters drop native packets. In the model, a native flood reaches as many people as today's floods do, on average, once about three quarters of the repeaters are ready. But the worst-served tenth are better off than today only when about 95% are. So a trial starts at 95%.
+Around hubs, one old repeater can cut off many people, because old repeaters drop native packets. In the model, a native flood reaches as many people as today's floods do, on average, once a little more than 80% of the repeaters are ready. But the worst-served tenth depend on single repeaters: with 95% ready, they still get slightly fewer messages than today, and with all of them ready, clearly more.
 
-Drafts up to number 6 said 60%. That came from evenly spread networks, where it is enough.
+So there are two limits:
 
-**Waiting costs almost nothing.** Until an area switches, floods travel inside version 1 packets, for one byte more, and are just as secure. Known routes don't wait for the area: they use native version 2 as soon as every repeater on them is ready.
+- **A trial starts at 95%.** Once it has shown that native packets get through, *private* messages go out as native floods. If one isn't confirmed, it is sent again inside version 1.
+- **Group messages wait for everybody.** They have no receipts, so nobody would notice if one got lost. They go native only while the area is on and *every* repeater seen in the past week is ready.
 
-The share isn't enough to go by, though, because the last few old repeaters may be the important ones. So a trial also measures what actually gets through before anything relies on it.
+Drafts up to number 6 said 60%. That came from evenly spread networks, where it is enough. Draft 7 said 95% for everything.
+
+**Waiting costs almost nothing.** Until then, floods travel inside version 1 packets, for one byte more, and are just as secure. Known routes don't wait for the area: they use native version 2 as soon as every repeater on them is ready.
+
+The share isn't enough to go by, though, because it doesn't show whether packets really arrive. That is what the trial measures, before anything relies on it.
 
 ```mermaid
 stateDiagram-v2
@@ -71,15 +76,15 @@ stateDiagram-v2
 |---|---|---|---|
 | Dormant | v2 inside v1 | v1 | v1 |
 | Trial | v2 inside v1 | v1 | one in four as native v2 |
-| On | native v2 first, then inside v1 | native v2 on v2 channels, v1 on v1 channels | one in four as native v2 |
+| On | native v2 first, then inside v1 | native v2 on v2 channels if every repeater is ready, else inside v1. v1 on v1 channels | one in four as native v2 |
 
-Each node works this out once a day from what it hears.
+Each node works this out once a day from what it hears. `get v2.native` shows the result.
 
 **Who counts.** A repeater counts if its ID appeared in the path of a received packet in the past week. That way, made-up or abandoned repeaters carry no weight. It counts as ready if it says it can read version 2 (bits 0-3) and its owner allows it (bit 6). Bit 4 is not enough: a repeater that passes version 2 on without understanding it leaves its own link out of the route cost, which makes routes through it look better than they are. If a ready and an unready repeater share an ID, neither counts. At least 3 repeaters must be seen.
 
 **What the trial measures.** Repeaters send adverts anyway, about every 47 hours. During a trial, one in four goes out as native version 2, and each node compares how many of each kind arrive over the past 28 days. This takes no extra airtime. Old nodes miss one advert in four while it lasts. The area switches on after 7 days in a row in which version 2 did at least 90% as well, with at least 30 native adverts counted. It goes back to the trial after 7 days in a row below 75%.
 
-**If it goes wrong.** A private message that was sent natively and isn't confirmed is sent again inside version 1. Group messages have no receipts, so they stay in version 1 until the area is on, and a channel can be kept there for longer if some of its members sit behind an old repeater.
+**If it goes wrong.** A private message that was sent natively and isn't confirmed is sent again inside version 1. Group messages have no receipts, so they stay inside version 1 until the area is on and nobody in it is left behind. Whoever sees that some members of a channel still miss messages can keep their own radio there for longer with `set v2.native off`.
 
 **Owners have the last word.** Clearing bit 6 takes a repeater out of the count, and keeps the node itself from sending native version 2.
 
@@ -105,4 +110,4 @@ An advert every 47 hours is not much to go on, and chance moves the counts more 
 
 Nodes that hear only about 10 repeaters rarely collect 30 native adverts in 28 days, so their areas mostly stay in the trial. They lose little by it: private messages are just as secure inside version 1 and cost one byte more.
 
-[`mcv2_activation.h`](../reference/cpp/mcv2_activation.h) implements these rules, with tests.
+The prototype firmware implements these rules, and [`mcv2_activation.h`](../reference/cpp/mcv2_activation.h) shows them by themselves, with tests.

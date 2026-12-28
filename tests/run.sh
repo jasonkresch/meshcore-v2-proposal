@@ -21,7 +21,7 @@ compile() {   # tree, test file, extra flags...
   local src="$build/$1/src" test="$2"; shift 2
   g++ -std=c++17 -w -fpermissive -include stdio.h -include stdint.h -include string.h -include math.h "$@" \
     -I"$build/mocks" -I"$here/../reference/cpp/host" -I"$src" -I"$here" "$here/$test" "$src"/{Mesh,Dispatcher,Packet,Utils}.cpp \
-    "$src"/helpers/{StaticPoolPacketManager,AdvertDataHelpers}.cpp -o "$build/run"
+    "$src"/helpers/{StaticPoolPacketManager,AdvertDataHelpers}.cpp ${extra:-} -o "$build/run"
 }
 
 if [[ $what == old || $what == all ]]; then
@@ -40,9 +40,15 @@ if [[ $what == patches || $what == all ]]; then
   export_tree "$base" patched
   for p in "$here"/../patches/*.patch; do (cd "$build/patched" && patch -s -p1 < "$p"); done
   echo "== all patches on $base"
-  compile patched patches_test.cpp -DPATCHED -DADV_CAPABILITIES=0x0031
+  flags=(-DPATCHED -DADAPTIVE_RELAY -DNEIGHBOUR_MAPS -DCHANNEL_SENSING -DRELAY_NEWER_VERSIONS -DTELL_HOME_REPEATER)
+  extra="$build/patched/src/helpers/NeighbourMaps.cpp $build/patched/src/helpers/Dependents.cpp"
+  compile patched patches_test.cpp "${flags[@]}" -DADV_CAPABILITIES=0x0031
   "$build/run" || status=1
-  compile patched patches_test.cpp -DPATCHED > /dev/null
+  compile patched patches_test.cpp "${flags[@]}" > /dev/null
   "$build/run" > "$build/log" || { cat "$build/log"; status=1; }
+  echo "== all patches, but without their build options: the same as before"
+  extra=""
+  compile patched old_firmware_test.cpp
+  "$build/run" > "$build/log" && tail -1 "$build/log" || { cat "$build/log"; status=1; }
 fi
 exit $status

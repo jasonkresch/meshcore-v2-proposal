@@ -18,7 +18,7 @@ class Sealing(unittest.TestCase):
             self.assertEqual(m.s2v(KEYS.mac, associated, text), standard[:16])
 
     def test_every_changed_bit_is_noticed(self):
-        sealed = m.seal(KEYS, m.MESSAGE, BOB[:2], ALICE[:2], 5, m.first_byte(m.TEXT) + b"meet at the bridge")
+        sealed = m.seal(KEYS, m.MESSAGE, BOB[:2], ALICE[:2], 5, b"\x00meet at the bridge")
         for i in range(len(sealed) * 8):
             bad = bytearray(sealed)
             bad[i // 8] ^= 1 << i % 8
@@ -45,14 +45,29 @@ class Sealing(unittest.TestCase):
         self.assertNotEqual(keystream_a, keystream_c)
 
     def test_a_repeat_looks_like_a_new_packet(self):
-        first = m.seal(KEYS, m.MESSAGE, BOB[:2], ALICE[:2], 5, m.first_byte(m.TEXT) + b"hello")
-        again = m.seal(KEYS, m.MESSAGE, BOB[:2], ALICE[:2], 6, m.first_byte(m.TEXT, back=1) + b"hello")
+        plain = m.timed_text(1_798_067_200, b"hello")
+        first, again = (m.seal(KEYS, m.MESSAGE, BOB[:2], ALICE[:2], n, plain) for n in (5, 6))
         self.assertNotEqual(first[-8:], again[-8:])               # the bytes by which repeaters recognise a packet
-        counter, text = m.open_sealed(KEYS, m.MESSAGE, again)
-        self.assertEqual((counter - (text[0] >> 4), text[0] & 15, text[1:]), (5, m.TEXT, b"hello"))
+        self.assertEqual(m.open_sealed(KEYS, m.MESSAGE, first)[1], m.open_sealed(KEYS, m.MESSAGE, again)[1])    # and the recipient
 
     def test_overhead(self):
         self.assertEqual(len(m.seal(KEYS, m.MESSAGE, BOB[:2], ALICE[:2], 1, b"\x00" + b"x" * 30)), 30 + 17)
+
+
+class Renewal(unittest.TestCase):
+    def test_both_sides_agree_and_need_the_old_secret(self):
+        a, b = m.X25519PrivateKey.generate(), m.X25519PrivateKey.generate()
+        raw, pub = lambda k: k.private_bytes_raw(), lambda k: k.public_key().public_bytes_raw()
+        new = m.next_secret(SHARED, raw(a), pub(b), 1)
+        self.assertEqual(new, m.next_secret(SHARED, raw(b), pub(a), 1))
+        self.assertNotEqual(new, m.next_secret(SHARED, raw(b), pub(a), 2))
+        self.assertNotEqual(new, m.next_secret(os.urandom(32), raw(b), pub(a), 1))
+
+    def test_counters_follow_the_clock_and_never_go_back(self):
+        now = 1_798_067_200
+        self.assertEqual(m.next_counter(0, now), now - m.EPOCH_2024)
+        self.assertEqual(m.next_counter(now - m.EPOCH_2024, now), now - m.EPOCH_2024 + 1)
+        self.assertEqual(m.next_counter(5, 0), 6)
 
 
 class Receipts(unittest.TestCase):

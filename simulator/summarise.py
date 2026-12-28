@@ -5,6 +5,7 @@ import statistics as st
 
 import experiments as ex
 
+GROUP, MAP, ADVERT = 0, 6, 7                  # in airtime_by_kind
 AFTER, CONNECTED, FIRST, DELIVERED, CONFIRMED, ATTEMPTS, FLOODS, AIRTIME, SENT, MOVED, HOPS, TIMEOUT = range(12)
 
 
@@ -37,6 +38,16 @@ def summary(results, group=""):
             confirmed_in_30s=sum(c <= 30 for c in confirmed) / len(ms),
             receipt_median_s=percentile(confirmed, .5), receipt_95th_s=percentile(confirmed, .95),
             attempts=st.mean(m[ATTEMPTS] for m in ms), floods=st.mean(m[FLOODS] for m in ms), airtime_per_direct_s=st.mean(m[AIRTIME] for m in ms))
+        row["confirmed"] = 1 - row["never_confirmed"]
+    if "ideal" in results[0]:                       # newer runs: with requests and adverts, and the airtime that a planner who knows everything would need
+        row.update(efficiency=sum(r["ideal"] for r in results) / sum(r["airtime"] for r in results))
+        if results[0].get("requests"):
+            row.update(answered=sum(r["answered"] * r["requests"] for r in results) / sum(r["requests"] for r in results),
+                       advert_reach=st.mean(r["advert_reach"] for r in results))
+            kinds = [sum(r["airtime_by_kind"][i] for r in results) for i in range(len(results[0]["airtime_by_kind"]))]
+            requests, whole = sum(r["request_airtime"] for r in results), sum(kinds)
+            row.update(air_groups=kinds[GROUP] / whole, air_adverts=kinds[ADVERT] / whole, air_requests=requests / whole, air_maps=kinds[MAP] / whole)
+            row["air_private"] = 1 - row["air_groups"] - row["air_adverts"] - row["air_requests"] - row["air_maps"]
     if "group_reach_homes" in results[0]:
         row["group_reach_homes"] = st.mean(r["group_reach_homes"] for r in results)
     row.update(group_reach=st.mean(r["group_reach"] for r in results), airtime_per_group_s=st.mean(r["group_airtime"] for r in results),
@@ -60,8 +71,23 @@ def table():
                 change = [a - b for a, b in zip(got, before)]
                 rows[group, name].update(group_delay_s=st.mean(r["group_delay"] for r in results), worst_change=min(change),
                                          worst_served=st.mean(sorted(got)[:len(got) // 10]),
-                                         lose_over_5_points=sum(c < -.05 for c in change) / len(change))
+                                         lose_over_5_points=sum(c < -.05 for c in change) / len(change),
+                                         not_worse=1 - sum(c < -.05 for c in change) / len(change))
     return rows
+
+
+def by_network(group, name, get):
+    """One value for each random network, to compare two designs on the same ones."""
+    done = ex.load_finished()
+    for g, n, seeds, options in ex.experiments():
+        if (g, n) == (group, name):
+            return [get(r) for r in runs(done, seeds, options, ex.FIRST_SEED.get(g, ex.SEEDS_FROM))]
+
+
+def totals():
+    """How much has been simulated: runs, hours, and messages whose fate was followed."""
+    done = ex.load_finished().values()
+    return dict(runs=len(done), hours=sum(r["hours"] for r in done), messages=sum(len(r["messages"]) + r.get("groups", 0) + r.get("requests", 0) + r.get("adverts", 0) for r in done))
 
 
 def late_receipts(neighbours):

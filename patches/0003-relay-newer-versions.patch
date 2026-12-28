@@ -61,25 +61,37 @@ index dadef878..f14f7494 100644
  
    virtual void logRx(Packet* packet, int len, float score) { }   // hooks for custom logging
 diff --git a/src/Mesh.cpp b/src/Mesh.cpp
-index 7af1d965..9f05cd8c 100644
+index 7af1d965..bbd4781c 100644
 --- a/src/Mesh.cpp
 +++ b/src/Mesh.cpp
-@@ -38,7 +38,25 @@ int Mesh::searchChannelsByHash(const uint8_t* hash, GroupChannel channels[], int
+@@ -38,7 +38,37 @@ int Mesh::searchChannelsByHash(const uint8_t* hash, GroupChannel channels[], int
    return 0;  // not found
  }
  
 +DispatcherAction Mesh::relayNewerVersion(Packet* pkt) {
++  // Nobody can tell what these are, so they may only take a tenth of the airtime.  A running total that fades within minutes.
++  uint32_t now = _ms->getMillis();
++  _newer_load *= expf(-(float)(now - _newer_at) / 60000.0f);
++  _newer_at = now;
++  if (_newer_load > 0.1f) return ACTION_RELEASE;
++
 +  // Uses only the route, which keeps the same layout in every version.  Repeats are recognised by the last 8 bytes, see
 +  // Packet::getIdBytes(): a node that does know the version may have updated what comes before them.
 +  if (pkt->isRouteFlood()) {
-+    if (filterRecvFloodPacket(pkt) || _tables->wasSeen(pkt)) return ACTION_RELEASE;
++    if (filterRecvFloodPacket(pkt)) return ACTION_RELEASE;
++  #ifdef NEIGHBOUR_MAPS
++    cancelRedundantRelay(pkt);      // from patch 0001, if that is applied too
++  #endif
++    if (_tables->wasSeen(pkt)) return ACTION_RELEASE;
 +    _tables->markSeen(pkt);
++    _newer_load += _radio->getEstAirtimeFor(pkt->getRawLength()) / 60000.0f;
 +    return routeRecvPacket(pkt);
 +  }
 +  // no hops left: meant for whoever hears it, so not ours to pass on
 +  if (pkt->getPathHashCount() == 0 || !self_id.isHashMatch(pkt->path, pkt->getPathHashSize())
 +    || !allowPacketForward(pkt) || _tables->wasSeen(pkt)) return ACTION_RELEASE;
 +  _tables->markSeen(pkt);
++  _newer_load += _radio->getEstAirtimeFor(pkt->getRawLength()) / 60000.0f;
 +  removeSelfFromPath(pkt);
 +  return ACTION_RETRANSMIT_DELAYED(0, getDirectRetransmitDelay(pkt));
 +}
@@ -91,10 +103,19 @@ index 7af1d965..9f05cd8c 100644
      if (pkt->path_len < MAX_PATH_SIZE) {
        uint8_t i = 0;
 diff --git a/src/Mesh.h b/src/Mesh.h
-index 22bb5c6d..b861af9f 100644
+index 22bb5c6d..3b83a3df 100644
 --- a/src/Mesh.h
 +++ b/src/Mesh.h
-@@ -43,6 +43,7 @@ protected:
+@@ -28,6 +28,8 @@ class Mesh : public Dispatcher {
+   RTCClock* _rtc;
+   RNG* _rng;
+   MeshTables* _tables;
++  float _newer_load = 0;      // share of the last minute spent on relaying versions that we cannot read
++  uint32_t _newer_at = 0;
+ 
+   void removeSelfFromPath(Packet* packet);
+   void routeDirectRecvAcks(Packet* packet, uint32_t delay_millis);
+@@ -43,6 +45,7 @@ protected:
     * \brief  Decide what to do with received packet, ie. discard, forward, or hold
     */
    DispatcherAction routeRecvPacket(Packet* packet);

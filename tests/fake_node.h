@@ -8,6 +8,10 @@
 #include <helpers/SimpleMeshTables.h>
 #include <helpers/StaticPoolPacketManager.h>
 #include <helpers/AdvertDataHelpers.h>
+#ifdef PATCHED
+#include <helpers/Dependents.h>
+#include <helpers/NeighbourMaps.h>
+#endif
 
 #include <cstdio>
 #include <cstdlib>
@@ -36,6 +40,7 @@ void LocalIdentity::calcSharedSecret(uint8_t* secret, SECRET_ARG) const { memset
 struct FakeRadio : mesh::Radio {
   Bytes incoming;
   std::vector<Bytes> sent;
+  float snr = 0;
   int recvRaw(uint8_t* dest, int) override {
     int len = incoming.size();
     if (len) memcpy(dest, incoming.data(), len);
@@ -48,9 +53,10 @@ struct FakeRadio : mesh::Radio {
   bool isSendComplete() override { return true; }
   void onSendFinished() override {}
   bool isInRecvMode() const override { return true; }
+  float getLastSNR() const override { return snr; }
 };
 struct FakeMillis : mesh::MillisecondClock {
-  unsigned long now = 1;
+  unsigned long now = 100000;
   unsigned long getMillis() override { return now; }
 };
 struct FakeClock : mesh::RTCClock {
@@ -74,7 +80,7 @@ struct FakeRepeater : Parts, mesh::Mesh {
   bool advert_ok = false;
   std::string advert_name;
   uint16_t advert_feature1 = 0;
-  uint8_t cancel_copies = 0;
+  uint32_t relay_wait = 1000;
   bool thin_groups = false, relay_newer = false;
 
   explicit FakeRepeater(uint8_t id0 = 0xA1, uint8_t id1 = 0xB2)
@@ -84,7 +90,7 @@ struct FakeRepeater : Parts, mesh::Mesh {
     self_id.pub_key[1] = id1;
   }
   bool allowPacketForward(const mesh::Packet*) override { return true; }
-  uint32_t getRetransmitDelay(const mesh::Packet*) override { return 1000; }
+  uint32_t getRetransmitDelay(const mesh::Packet*) override { return relay_wait; }
   uint32_t getDirectRetransmitDelay(const mesh::Packet*) override { return 1000; }
   void onAdvertRecv(mesh::Packet*, const mesh::Identity&, uint32_t, const uint8_t* data, size_t len) override {
     AdvertDataParser parser(data, len);
@@ -93,7 +99,29 @@ struct FakeRepeater : Parts, mesh::Mesh {
     advert_feature1 = parser.getFeat1();
   }
 #ifdef PATCHED
-  uint8_t getRelayCancelCopies() const override { return cancel_copies; }
+  // As in examples/simple_repeater/MyMesh.cpp, which cannot be built here
+  static const int SF = 8;
+  NeighbourMaps maps;
+  Dependents dependents;
+  bool leave_out = true;
+  int left_out = 0;
+  uint32_t secs() { return Parts::millis.now / 1000; }
+  bool mayLeaveOut() { return leave_out && dependents.count(secs()) == 0; }
+  mesh::DispatcherAction onRecvPacket(mesh::Packet* pkt) override {
+    if (pkt->isRouteFlood()) { maps.heardFlood(pkt, SF, secs()); dependents.onFloodRecv(pkt, self_id, secs()); }
+    return Mesh::onRecvPacket(pkt);
+  }
+  void onControlDataRecv(mesh::Packet* pkt) override {
+    if (pkt->payload[0] == CTL_TYPE_HOME_REPEATER) dependents.onNotice(pkt->payload, pkt->payload_len, self_id, secs());
+    if (pkt->payload[0] == CTL_TYPE_NEIGHBOUR_MAP) maps.onMapRecv(self_id, pkt->payload, pkt->payload_len, pkt->getSNR(), SF, secs());
+  }
+  void noteSenders(mesh::Packet* relay, const mesh::Packet* copy) override { maps.noteSenders(relay, copy, SF); }
+  bool isRelayNeeded(const mesh::Packet* relay) override {
+    if (!mayLeaveOut() || !maps.isEverybodyCovered(relay, secs())) return true;
+    return relay->getPathHashCount() == 1 && Dependents::isRollCall(relay);
+  }
+  void onRelayLeftOut(mesh::Packet*) override { left_out++; }
+  uint32_t getSecondWait(const mesh::Packet*) override { return mayLeaveOut() ? 1000 : 0; }
   bool isThinningGroupFloods() const override { return thin_groups; }
   bool isRelayingNewerVersions() const override { return relay_newer; }
 #endif

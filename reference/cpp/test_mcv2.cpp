@@ -2,6 +2,7 @@
 #include "mcv2_activation.h"
 #include "mcv2_frame.h"
 #include "mcv2_neighbour_map.h"
+#include "mcv2_renewal.h"
 #include "mcv2_replay.h"
 
 #include <cstdio>
@@ -59,6 +60,10 @@ static void vectors(const char* file) {
       size_t inner_len;
       const uint8_t* fixed = unwrapCarrier(wrapped.data(), w, inner, inner_len);
       ok = ok && fixed && inner == kind && inner_len == sealed.size();
+    } else if (name == "next secret") {
+      uint8_t pub[32], next[32];
+      ok = Curve25519::eval(pub, v["private"].data(), NULL) && !memcmp(pub, v["public"].data(), 32)
+        && Renewal::nextSecret(next, v["shared"].data(), v["private"].data(), v["their_public"].data(), v["epoch"][0]) && !memcmp(next, v["secret"].data(), 32);
     }
     n++;
     good += ok;
@@ -94,33 +99,95 @@ static void forgery() {
 
 static void replay() {
   ReplayWindow w;
-  bool ok = w.accept(0) && !w.accept(0) && w.accept(3) && w.accept(1) && !w.accept(1) && !w.accept(3) && w.accept(2);
-  check(ok, "each counter is accepted once, in any order");
-  w.accept(100);
-  check(!w.accept(36) && w.accept(37), "counters 64 or more behind are refused");
+  check(w.accept(1) && !w.accept(1) && w.accept(4) && w.accept(2) && !w.accept(2) && !w.accept(4) && w.accept(3), "each counter is accepted once, in any order");
+  for (uint32_t c = 100; c < 105; c++) w.accept(c);
+  check(!w.accept(3) && w.accept(5) && !w.accept(4), "lower than the 6 highest seen: refused");
   ReplayWindow restarted(w.highest());
-  check(!restarted.accept(100) && !restarted.accept(50) && restarted.accept(101), "receiver restart: old messages refused, the next one accepted");
+  check(!restarted.accept(104) && !restarted.accept(50) && restarted.accept(105), "receiver restart: old messages refused, the next one accepted");
 
-  // attempts at one message: the first is lost, the second arrives, the third arrives too, the first turns up late
-  ReplayWindow a(10);
-  bool shown = a.accept(11) && a.firstTime(11, 1);
-  bool again = a.accept(12) && a.firstTime(12, 2);
-  check(shown && !again && !a.accept(10), "several attempts at a message: shown once");
-  check(a.accept(13) && a.firstTime(13, 0), "the next message is shown");
-  ReplayWindow early;
-  check(early.accept(2) && !early.firstTime(2, 5), "a repeat that points before counter 0: not shown");
-
+  const uint32_t NOON = 1798300000;
+  uint32_t flash = 0, writes = 0, last = 0;
+  bool rises = true;
   SendCounter s;
-  uint32_t c = 0, save = 0, flash = 0, writes = 0;
-  bool needs;
-  for (int i = 0; i < 200; i++) { s.next(c, needs, save); if (needs) { flash = save; writes++; } }
+  auto send = [&](SendCounter& from, uint32_t time) {
+    uint32_t c = from.peek(time);
+    if (c >= from.limit()) { from.raiseLimit(c); flash = from.limit(); writes++; }
+    from.use(c);
+    rises = rises && c > last;
+    return last = c;
+  };
+  send(s, NOON);
+  check(last == NOON - EPOCH_2024, "the first counter is the time");
+  for (int i = 0; i < 300; i++) send(s, NOON + 2);
+  check(rises && writes == 1, "300 messages at once: each has its own counter, and one flash write is enough");
   SendCounter after(flash);
-  uint32_t first = 0;
-  after.next(first, needs, save);
-  check(c == 199 && first > c && first - c <= SAVE_EVERY && writes == 4, "sender restart: never repeats a counter, one flash write per 64 messages");
-  SendCounter last(0xFFFFFFF0);
-  check(!last.next(c, needs, save), "stops instead of wrapping around");
-  check(SendCounter::afterLoss(1798300000) > 90000000, "counters lost: starts far ahead of anything used before");
+  send(after, NOON + 5);
+  check(rises, "sender restart: never repeats a counter");
+  SendCounter lost_storage, wrong_clock(flash);
+  check(lost_storage.peek(NOON + 7200) > last, "storage lost: the clock is ahead of all counters used before");
+  check(wrong_clock.peek(0) == flash && SendCounter(0xFFFFFFF0).peek(NOON) == 0, "clock lost: goes on from the last. All used up: stops");
+}
+
+// Two radios, with every message sealed under the keys that Renewal tells. Returns what the recipient makes of an offer.
+struct Side {
+  Renewal keys;
+  uint8_t seed;
+  explicit Side(uint8_t seed) : seed(seed) {}
+  void begin() { uint8_t random[32]; for (int i = 0; i < 32; i++) random[i] = seed * 31 + i * 7; seed++; keys.begin(random); }
+};
+static const uint8_t LONG_TERM[32] = {9, 8, 7, 6, 5, 4, 3, 2, 1};
+
+// One message. False if the other side has no keys for it
+static bool say(Side& from, Side& to, uint32_t time, bool arrives = true, bool first_try = true) {
+  if (from.keys.isDue(time)) from.begin();
+  uint8_t offer[OFFER_SIZE], secret[32];
+  bool offers = from.keys.wantsToOffer(first_try);
+  if (offers) from.keys.writeOffer(offer);
+  memcpy(secret, from.keys.forSending(LONG_TERM, first_try), 32);
+  from.keys.onMessage();
+  if (!arrives) return true;
+  Renewal::Which which = Renewal::PRESENT;
+  for (int i = 0; which != Renewal::END; i++) {
+    const uint8_t* k = to.keys.candidate(i, LONG_TERM, which);
+    if (!k || memcmp(k, secret, 32) != 0) continue;
+    if (which == Renewal::OTHER && to.keys.has(Renewal::COMPUTED)) to.keys.onNextKeysUsed(LONG_TERM, time);
+    if (offers && to.keys.onOffer(offer, which, LONG_TERM) == Renewal::NEEDS_KEY_PAIR) { to.begin(); to.keys.onOffer(offer, which, LONG_TERM); }
+    to.keys.onMessage();
+    to.keys.forgetOldKeys(time);
+    return true;
+  }
+  return false;
+}
+
+static void renewal() {
+  Side ann(1), ben(100);
+  uint32_t t = 1000;
+  bool read = true;
+  for (int i = 0; i < 3; i++) read = say(ann, ben, t++) && say(ben, ann, t++) && read;
+  check(read && ann.keys.epoch() == 1 && ben.keys.epoch() == 1 && !memcmp(ann.keys.present(LONG_TERM), ben.keys.present(LONG_TERM), 32)
+        && memcmp(ann.keys.present(LONG_TERM), LONG_TERM, 32), "after a few messages, both have the same new keys");
+  for (int i = 0; i < 40; i++) read = say(ann, ben, t++) && say(ben, ann, t++) && read;
+  check(read && !ann.keys.has(Renewal::KEEPS_OLD), "and have forgotten the old ones after 64 more");
+  t += RENEW_AFTER_SECS;
+  for (int i = 0; i < 40; i++) read = say(ben, ann, t++) && say(ann, ben, t++) && read;
+  check(read && ann.keys.epoch() == 2 && ben.keys.epoch() == 2, "a month later: once more");
+
+  // Messages get lost at random, for as long as it takes. A further try must always be readable
+  int unreadable = 0, renewed = 0;
+  srand(1);
+  for (int run = 0; run < 300; run++) {
+    Side a(run), b(run + 77);
+    uint32_t now = 1000;
+    for (int i = 0; i < 60; i++, now += 60) {
+      Side &from = rand() % 2 ? a : b, &to = &from == &a ? b : a;
+      bool arrives = rand() % 3 > 0;
+      if (!say(from, to, now, arrives) || !arrives) unreadable += !say(from, to, now, true, false);
+    }
+    renewed += a.keys.epoch() == 1 && b.keys.epoch() == 1;
+  }
+  check(unreadable == 0 && renewed == 300, "one message in three is lost: further tries are always readable, and all get new keys");
+  uint8_t next[32], zero[32] = {0}, own[32] = {8};
+  check(!Renewal::nextSecret(next, LONG_TERM, own, zero, 1), "an invalid public key is refused");
 }
 
 static void neighbourMap() {
@@ -208,6 +275,8 @@ int main(int argc, char** argv) {
   forgery();
   printf(" counters\n");
   replay();
+  printf(" key renewal\n");
+  renewal();
   printf(" neighbour map\n");
   neighbourMap();
   printf(" switching on by area\n");

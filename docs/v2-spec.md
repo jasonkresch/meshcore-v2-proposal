@@ -1,4 +1,4 @@
-# Version 2 specification (draft 3)
+# Version 2 specification (draft 4)
 
 **This is a draft for discussion. No cryptographer has reviewed it. Please don't use it to protect real messages.**
 
@@ -6,7 +6,7 @@ This document describes the packets, keys and rules of version 2. There are two 
 
 "Must" marks a rule that other nodes depend on. Values marked *proposed* need agreement from the MeshCore maintainers.
 
-Private messages inside version 1 also exist as [firmware for testing](https://github.com/jasonkresch/MeshCore/tree/v2-prototype), which passes the same vectors. Writing it settled a few details in this draft: every new contact's counter starts from the clock ([section 6](#6-counters)), and a route return can leave the route as it is or confirm nothing ([section 2](#plaintext)).
+All of it except requests, logins and telemetry also exists as [firmware for testing](https://github.com/jasonkresch/MeshCore/tree/v2-prototype), which passes the same vectors. Writing it changed this draft in several places. The larger ones: counters follow the clock ([section 6](#6-counters)), key renewal is specified in full ([section 7](#7-key-renewal)), the hop field and the reports along a route have exact formats ([section 2](#2-packet-layout)), and groups have a section of their own ([section 10](#10-groups)).
 
 ## 1. Rules for every version after 1
 
@@ -16,10 +16,11 @@ These let a repeater pass on packets it can't read. [Patch 0003](../patches) imp
 2. The **last 8 bytes** of a packet must identify it, and relays must not change them. Repeaters use only these bytes, plus the type, to recognise a repeat and to check the region code. Packets that are never relayed are exempt.
 3. Anything between the path and those 8 bytes belongs to the version. Relays that know the version may update it.
 4. A repeater that does not know the version adds or removes its own ID in the path, exactly as in version 1, and changes nothing else.
+5. All unknown versions together may take up at most a tenth of a repeater's airtime.
 
 Rule 2 is there because version 2 relays update a hop field. If other repeaters compared the whole packet, every updated copy would look new to them, and floods would multiply.
 
-A repeater that passes a packet on without understanding it also leaves its link out of the route cost and its ID out of the list of hops passed. Routes through it then look better than they are. That is acceptable for a few stragglers, but it is why such repeaters [don't count as ready](stage-2.md#when-an-area-switches-over).
+A repeater that passes a packet on without understanding it also leaves its link out of the route cost and its ID out of the list of hops passed. Routes through it then look better than they are. That is acceptable for a few stragglers, but it's why such repeaters [don't count as ready](stage-2.md#when-an-area-switches-over).
 
 ## 2. Packet layout
 
@@ -34,10 +35,10 @@ A repeater that passes a packet on without understanding it also leaves its link
 | Region codes | 0 or 4 | as version 1, but computed over the type and the last 8 bytes |
 | Path length | 1 | as version 1. Version 2 uses 2-byte IDs (`01` in bits 6-7) |
 | Path | 2 per hop | flood: repeaters passed so far. Routed: repeaters still to come |
-| Hop field | 1, or 1 + 2 per hop passed | flood: route cost. Routed: number of hops passed, then their IDs |
+| Hop field | 1, 2, or 1 + 2 per hop passed | flood: route cost. Local flood: route cost, relays still allowed. Routed: number of hops passed (bits 0-5), then their IDs. Bit 7 of that number: somebody has changed the route |
 | Fixed part | see below | never changed by relays |
 
-The **route cost** is the expected number of transmissions so far, in eighths, and stops at 255. Each relay adds `1 / p`, where `p` is its estimate of the chance that a packet gets across the link it arrived on (never below 0.05).
+The **route cost** is the expected number of transmissions so far, in eighths, and stops at 255. Each relay adds `1 / p`, where `p` is its estimate of the chance that a packet gets across the link it arrived on (never below 0.05). The firmware looks this up by the signal, in dB above the weakest one that can be decoded: 143 at −6 dB, 58 at −4, 29 at −2, 18 at 0, 13 at 2, 10 at 4, 9 from 6 dB.
 
 ### Packet types
 
@@ -47,28 +48,30 @@ The **route cost** is the expected number of transmissions so far, in eighths, a
 | 1 | Group message | channel hint (2), from (2), counter (4), ciphertext, tag (8) |
 | 2 | Receipt | counter (4), receipt tag (4) |
 | 3 | Route return | as Message. The plaintext holds the routes |
-| 4 | Route broken | reporting repeater (2), silent repeater (2), first 4 bytes of the affected packet's tag |
+| 4 | Route broken | reporting repeater (2), silent repeater (2), first 4 bytes of the affected packet's tag. Routed back to the sender |
 | 5 | Advert | public key (32), time (4), advert data, signature (64) |
-| 6 | Hop receipt | first 4 bytes of the packet's tag, status (1). Sent to nodes in range only, never relayed |
+| 6 | Hop receipt | first 4 bytes of the packet's tag, status (1, 0 = has it). Sent to nodes in range only, never relayed |
+| 7 | Local flood | the fixed part of a message, unchanged and still sealed as type 0. See [somebody has moved](#8-delivery) |
 
-"To" and "from" are the first 2 bytes of the public keys. They are only hints, so a node tries every contact that matches. Unlike version 1, a group message doesn't carry the sender's name. The app looks it up from the sender's advert, and shows the 2-byte ID until it has one.
+"To" and "from" are the first 2 bytes of the public keys. They are only hints, so a node tries every contact that matches.
 
 Counters and times are little-endian, as in version 1.
 
 ### Plaintext
 
-The first byte is part of the encrypted text. Its low half says what follows. Its high half is 0 for the first attempt at a message, and otherwise says how many counters ago the first attempt was made (see [section 6](#6-counters)).
+The first byte is part of the encrypted text. Its low half says what follows. Its high half is reserved, and 0.
 
-| Low half | Then |
+| Value | Then |
 |---|---|
-| 0 | text (UTF-8) |
-| 1 | time sent (4), text. For messages that may be stored on the way |
+| 0 | text (UTF-8). For groups |
+| 1 | time sent (4), text. For private messages |
 | 2, 3 | request, response: same contents as version 1 after its timestamp |
 | 4 | route return: path length byte (as in the header, or `FF` to keep the present route), IDs, path length byte of the backup route (0 if there is none), IDs, counter of the message being confirmed (4, or `FFFFFFFF` for none) |
-| 5 | signed text: Ed25519 signature (64) over the associated data and text, then the text |
-| 6 | key renewal ([section 7](#7-key-renewal)): epoch (1), public key (32), then a first byte and content as in this table |
+| 5 | signed text, see [section 10](#10-groups): Ed25519 signature (64), text |
+| 6 | key renewal ([section 7](#7-key-renewal)): epoch (1, highest bit: "I have yours"), public key (32), then a first byte and content as in this table |
+| 7 | group data: type (2), data. Same contents as version 1's group data packet |
 
-There is no padding. A message takes 17 bytes on top of its text, or 21 with the time. Version 1 takes between 9 and 24, and 16.5 on average.
+There is no padding. A private message takes 21 bytes on top of its text, and a group message 17. Version 1 takes between 9 and 24, and 16.5 on average.
 
 ## 3. Keys
 
@@ -94,7 +97,7 @@ output = HKDF-SHA256(salt, secret, info = "group", 48 bytes)
 
 If `shared` is all zeros, the other public key is invalid and must be refused ([RFC 7748](https://www.rfc-editor.org/rfc/rfc7748#section-6.1)).
 
-Keys should be replaced from time to time, see [section 7](#7-key-renewal).
+After a [key renewal](#7-key-renewal), the result of that takes the place of `shared`.
 
 ## 4. Encryption
 
@@ -106,6 +109,8 @@ tag        = first 8 bytes of S2V(integrity key, associated, plaintext)
 start      = tag (8) | counter (4) | from (2) | block number, big-endian from 0 (2)
 ciphertext = plaintext XOR AES-CTR(encryption key, start)
 ```
+
+For a group, the channel hint takes the place of "to". A local flood uses the header of a message.
 
 To open a packet, decrypt, compute the tag again, and compare all 8 bytes in constant time. If they differ, discard everything.
 
@@ -123,55 +128,62 @@ receipt = counter (4) | first 4 bytes of AES-CMAC(receipt key of the message's d
 
 A receipt says nothing about the text, and only somebody with the key can make one. The sender keeps the counters of all its attempts at a message and accepts a receipt for any of them.
 
-If exactly the same packet arrives twice, the last repeater missed the first hop receipt, so the recipient repeats that and nothing else. If another *attempt* at the message arrives, the sender missed the receipt, so the recipient sends one for the new counter.
+If exactly the same native packet arrives twice, the last repeater doesn't know that it got through, so the recipient answers with a hop receipt and nothing else. If another *attempt* at the message arrives, the sender missed the receipt, so the recipient sends one for the new counter.
 
 ## 6. Counters
 
-**Sending.** Each counter is used once per contact or channel. The first one is the number of seconds since 1 January 2024 (*proposed*), so that it lies ahead of any that were used before the contact was removed or the storage was lost. The sender saves a limit 64 ahead in flash and may use counters up to that limit without another write. After a restart it continues from the saved limit, so it may skip up to 64 counters but never repeats one. If flash can't be written, it stops sending when it reaches the limit. It must not fall back to version 1. It stops at 2^32 - 128 and needs new keys.
+**Sending.** Each counter is used once per contact, and once for all channels together. It is the time in seconds since 1 January 2024 (*proposed*), or the last counter + 1 if that is higher. So:
 
-**Receiving.** Each counter is accepted once, and any that are 64 or more behind the highest one seen are refused. The highest is saved with the contact. If a message makes the receiver do something, it saves first and acts second. After a restart, counters up to the saved one are refused.
+- A device that has lost its storage doesn't fall behind, because the clock is ahead of whatever it used before.
+- Two radios with the same identity don't refuse each other's messages, as long as both clocks are right.
+- The counter doesn't show how many messages two people have exchanged, only when this one was sent, which an observer knows anyway.
+- A wrong clock does no harm by itself, because counters never go back.
 
-**Trying again.** Every attempt at a message must use a new counter. Sealed again under the old one, it would be byte for byte the same packet, and every repeater that saw the first attempt would drop it as a repeat. The high half of the first plaintext byte says how many counters ago the first attempt was made, up to 15. The recipient then knows that it's the same message, shows it once, and confirms it again. This doesn't apply to hop retries, where one repeater sends the identical packet to the next.
+The sender saves a limit 600 ahead in flash and may use counters up to that limit without another write, so it writes about once in ten minutes at most. After a restart it continues from the saved limit, or from the clock if that is higher, so it never repeats a counter. If flash can't be written, it stops sending when it reaches the limit. It must not fall back to version 1. It stops shortly before 2^32. A clock that says 2092 or later is taken for broken, so that it can't use up the counters.
 
-**Lost counters.** A device whose identity was restored from a backup, but not its counters, would be ignored by its contacts if it started from 0. Starting from the clock avoids that, as long as the clock is right and there was less than one message a second. If the clock was wrong, the contacts have to remove it and add it again.
+**Receiving.** The recipient remembers the 6 highest counters it has accepted from a contact. It accepts a new one if it is higher than the lowest of those and not among them. That leaves room for messages that overtake each other on the way. The highest is saved with the contact. If a message makes the receiver do something, it saves first and acts second. After a restart, counters up to the saved one are refused.
 
-**Planned change: counters that follow the clock.** Instead of adding 1 each time, the sender would use the time in seconds since 1 January 2024, or the last counter + 1 if that is higher. That has three advantages. Two radios with the same identity no longer refuse each other's messages, as long as both clocks are right. A radio that has lost its storage is ahead of its old counters without any special case. And the counter no longer shows how many messages two people have exchanged, only when this one was sent, which an observer knows anyway. Two details have to change with it: the saved limit has to be an hour ahead instead of 64 counters, so that not every message needs a write to flash, and it is only used if the clock hasn't been set since the start. The recipient would recognise further attempts by the time and text of the message instead of "how many counters ago". Neither the sample code nor the prototype does this yet.
+**Trying again.** Every attempt at a message must use a new counter. Sealed again under the old one, it would be byte for byte the same packet, and every repeater that saw the first attempt would drop it as a repeat. The time and the text stay the same, though, and that is how the recipient recognises another attempt: it shows the message once and confirms every attempt. This doesn't apply to hop retries, where one repeater sends the identical packet to the next.
 
-[`mcv2_replay.h`](../reference/cpp/mcv2_replay.h) implements both sides as they were before that change.
+[`mcv2_replay.h`](../reference/cpp/mcv2_replay.h) implements both sides.
 
 ## 7. Key renewal
 
-**Not implemented yet.** With the keys of section 3 alone, whoever steals a device's long-term key can read everything that was ever recorded from it. This section is a proposal for changing that. It works without the user doing anything, and without both radios being on at the same time.
+With the keys of section 3 alone, whoever steals a device's long-term key can read everything that was ever recorded from it. Fresh keys now and then change that. It happens without the user doing anything, and without both radios being on at the same time.
 
-A contact's keys belong to an *epoch*, which starts at 0 with the `shared` of section 3.
+A contact's keys belong to an *epoch*, which starts at 0 with the `shared` of section 3. After 127, the count goes on at 1.
 
-1. **Offer.** Ann's radio makes a fresh X25519 key pair and puts the public key into one of her next messages that has room for it: content type 6, epoch (1), public key (32), then ordinary content. It does so soon after first contact, and later after 30 days or 1,000 messages. It never sends a packet just for this, and repeats the same public key in later messages until step 4.
+1. **Offer.** Ann's radio makes a fresh X25519 key pair, saves it, and puts the public key into her next messages, in front of their ordinary content: `06`, epoch (1), public key (32). It does so soon after first contact, and later after 30 days or 1,000 messages. It never sends a packet just for this. If a message has no room for the 34 bytes, the next one will do. The same public key goes into the first three messages, and then into every fourth, until step 4.
 2. **Answer.** Ben's radio makes its own pair and puts that public key into his next message or route return in the same way. The highest bit of the epoch byte says "I have yours". If both make an offer at once, each offer is the answer to the other one.
-3. **New keys.** Both compute `shared' = HKDF(salt = shared, secret = X25519(fresh keys), info = "MeshCore v2 epoch" | epoch)` and derive the keys of section 3 from it. Because the old `shared` goes in too, an attacker needs both.
-4. **Switch.** Each side sends under the new keys once it knows that the other can compute them: after a public key with "I have yours", or after anything that arrives under the new keys. Until then it sends under the old ones, and accepts both.
-5. **Forget.** Each side erases the old keys, and its fresh private key, when the other has used the new ones and 64 more messages or 7 days have passed.
+3. **New keys.** Both compute `shared' = HKDF-SHA256(salt = shared, secret = X25519(fresh keys), info = "MeshCore v2 epoch" | epoch, 32 bytes)` and derive the keys of section 3 from it. Because the old `shared` goes in too, an attacker needs both.
+4. **Switch.** Each side seals the *first* try of a message with the new keys once it knows that the other can compute them, which means after a public key with "I have yours". **Any further try goes back to the present keys,** which the other side has for certain, and carries the offer again. Once anything has arrived under the new keys, or was confirmed under them, they become the present ones.
+5. **Forget.** Each side erases its fresh private key at once, and the old keys after 64 more messages or 7 days.
 
-**If the other side is offline,** nothing happens. Without an answer, both go on with the present keys, which either can still read, and the offer is repeated with a later message. A message that is on its way during the switch is tried with the old keys as well.
+Keys must be in flash before anything relies on them, or a restart at the wrong moment could leave the two sides with different ones.
 
-**If storage is lost,** the device only has its long-term key. It writes in epoch 0, with a new offer. The recipient accepts that if the counter is ahead of the last one of epoch 0, tells the user that this contact has started over, and begins a new exchange. Somebody who has stolen the long-term key could do the same. Then the user sees the notice, and older messages stay protected.
+**If the other side is offline,** or doesn't take part, nothing happens. Both go on with the present keys. A message that is on its way during the switch is tried with the old keys as well.
 
-**Still open.** Flash storage keeps old copies of files until their pages are needed again, so erasing a key takes more than deleting a file. One way is to encrypt the stored keys with another key that sits in a flash page of its own, which can really be erased.
+**If storage is lost,** the device only has its long-term key. It writes in epoch 0, with a new offer. The recipient accepts that if the counter is higher than the last one, tells the user that this contact has started over, and begins a new exchange. If the device that lost its storage doesn't write first, it can't read what arrives. Then it answers with a route return under the long-term key, with an offer in it, at most once in 10 minutes. Somebody who has stolen the long-term key could do all of this too. Then the user sees the notice, and older messages stay protected.
+
+**Limits of the prototype.** It keeps renewed keys for up to 32 contacts. Others stay with the long-term keys. Flash storage keeps old copies of files until their pages are needed again, so erasing a key takes more than deleting a file. One way is to encrypt the stored keys with another key that sits in a flash page of its own, which can really be erased. The prototype doesn't do that yet, so somebody who takes a radio apart may still find recent keys.
+
+[`mcv2_renewal.h`](../reference/cpp/mcv2_renewal.h) implements both sides, with tests.
 
 ## 8. Delivery
 
 Times are for the default radio settings. `t` is the packet's airtime.
 
-**Floods.** Native version 2 floods follow the same rules as in stage 1: repeaters [take turns](stage-1.md#taking-turns), [leave out a relay](stage-1.md#leaving-out-needless-relays) only if every neighbour is covered, and [home repeaters](stage-1.md#home-repeaters) never do. In addition, a repeater that received a weak copy waits up to 0.6 windows longer, so that good links go first.
+**Floods.** Native version 2 floods follow the same rules as in stage 1: repeaters [take turns](stage-1.md#taking-turns), [leave out a relay](stage-1.md#leaving-out-needless-relays) only if every neighbour is covered, and [home repeaters](stage-1.md#home-repeaters) never do. In addition, a repeater that received a weak copy waits up to 1.5`t` longer, so that good links go first.
 
 **Finding a route.** The sender floods the message, and each relay adds the cost of its link. A relay that hears a cheaper copy while its own is waiting sends the cheaper one. The recipient waits 0.6 s + 2`t` after the first copy, then answers with the cheapest route and the next cheapest that differs. It sends the answer back along the cheapest route. If the sender has to flood a second time, the answer is flooded too.
 
-**Along a route.** Each repeater passes the packet on after a random 0 to 0.3`t`, then listens for the next one to do the same. After 1.3`t` + 0.4 s of silence, plus a random 0 to `t`, it sends again, up to twice, waiting longer each time. A repeater that receives a packet it has already forwarded answers with a hop receipt.
+**Along a route.** Each repeater moves its ID from the path to the hops passed, and passes the packet on after a random 0 to 0.3`t`. Then it listens for the next one to do the same, and sends again if it doesn't, with the [waits of stage 1](stage-1.md#hop-retries). A repeater that receives a packet it has already forwarded answers with a hop receipt, so that the one before it can stop. The last repeater sends a receipt twice, because nobody confirms that one.
 
-**Detour.** After three tries without an answer, the repeater looks in its [neighbour maps](stage-1.md#neighbour-map) for one that hears it and is heard by the hop after the silent one. It puts that repeater in the path instead and tries again. Each repeater may try two detours for a packet. If the path has changed on arrival, the recipient answers with a route return, so both sides learn the working route.
+**Detour.** After the last try without an answer, the repeater looks in its [neighbour maps](stage-1.md#neighbour-map) for one that hears it and is heard by the hop after the silent one. It puts that repeater in the path instead and tries again, with the hops passed as before. On arrival, the recipient sees which way the packet really came.
 
-**Route broken.** Without a detour, the repeater reports back to the sender, who uses the backup route next and floods after that. The report is not authenticated. It may only change which route is tried next.
+**Route broken.** Without a detour, the repeater reports back to the sender along the hops passed. The sender then sends the message again by itself, along the backup route if it has one, and as a flood otherwise. In a message sent along another route in this way, bit 7 of the hop field is set. The recipient then answers with a route return, along the way the message came, so that both sides use the working route from then on. The report is not authenticated. All it can do is change which route is tried next.
 
-**Somebody has moved.** If the last hop fails, that repeater turns the packet into a flood with 2 hops left.
+**Somebody has moved.** If the person at the end of a route doesn't answer, the last repeater turns the message into a *local flood*: type 7, with 2 relays left, and the hops passed as its path. Whoever receives it treats it like any other message that came by flood.
 
 **The sender's timers** are those of [stage 1](stage-1.md#retry-timers), except that a known route gets 10`t` + 0.3 s for each link, because each hop may be retried.
 
@@ -190,9 +202,28 @@ Until an area is ready, version 2 travels in a version 1 "group data" packet, wh
 - The fixed part is identical in both forms. A version 2 repeater could therefore convert a packet at the edge of a ready area without any keys. This has not been simulated.
 - It costs 1 byte more than a native packet.
 - The largest version 1 payload leaves room for 166 bytes of plaintext. That is enough for the 160 characters that MeshCore apps allow, with the time.
+- Types 4, 6 and 7 never travel this way.
 - Repeaters that thin out group traffic ([patch 0002](../patches)) should look at the inner type, so that private messages are not treated as group messages.
 
-## 10. Open questions
+## 10. Groups
+
+A version 2 channel has a 16-byte secret like any other, and is recognised by its **name**: `v2:` at the start means that everything in it uses version 2, and `v2s:` that messages are signed as well. The name travels with the key when a channel is shared as a link or QR code, so this works with today's apps, and everybody in the channel makes the same choice. In such a channel, version 1 messages are refused.
+
+A message goes out inside version 1, or natively where the [area](stage-2.md#when-an-area-switches-over) is on and every repeater in it is ready. "From" is the first 2 bytes of the author's public key. Unlike version 1, the packet doesn't carry a name. The recipient looks it up among its contacts, and shows the 2 bytes as `A1B2` if there is none.
+
+**Signed messages.** Everybody in a channel has its key, so the key doesn't prove who has written something. A signature does. The author signs
+
+```
+"MeshCore v2 signed" | header with its route bits set to 0 (1) | channel hint (2) | from (2) | counter (4) | text
+```
+
+with the Ed25519 key of their adverts. The signature takes 64 bytes, which leaves room for 101 characters. The recipient checks it against the public keys of all contacts that match "from", and shows the name only if one fits, and `A1B2 (unknown)` otherwise.
+
+**Repeats.** Each author counts for themselves, by the rules of section 6. From an author that hasn't been heard since the start, a recipient accepts a counter if it is higher than the highest one it had seen from anybody before its last start, and at most an hour behind the highest seen since.
+
+**What a channel can't do.** Whoever has the secret can read everything, including old recordings, and nobody can be removed from a channel without making a new one.
+
+## 11. Open questions
 
 1. Is an 8-byte tag right? It allows one forgery in 2^64 tries, for 8 bytes in every message.
 2. Is the [key renewal](#7-key-renewal) right, and how can old keys be erased for good?
@@ -201,3 +232,4 @@ Until an area is ready, version 2 travels in a version 1 "group data" packet, wh
 5. How are lost or stolen keys revoked?
 6. Do route costs measured by different radios compare well enough?
 7. Should adverts in version 2 carry height and antenna data? See [stage 2](stage-2.md#capability-bits).
+8. Requests, logins and telemetry still use version 1. They need rules of their own, because they give commands.

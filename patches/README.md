@@ -1,59 +1,75 @@
 # Patches
 
-These are five small, separate changes to MeshCore's `dev` branch, made against commit [`61aefad5`](https://github.com/meshcore-dev/MeshCore/commit/61aefad54656615e5579dcf56665e03741a9abdd) of 26 December 2026. Each one applies by itself, or together with the others in any order:
+There are two kinds here. The first six are small, separate changes for MeshCore's `dev` branch. They cover the parts of [stage 1](../docs/stage-1.md) and [stage 2](../docs/stage-2.md) that don't depend on anybody else's work. The seventh, in [`prototype/`](prototype), is the whole [prototype firmware](https://github.com/jasonkresch/MeshCore/tree/v2-prototype) in one piece.
+
+## Small changes for `dev`
+
+They were made against commit [`61aefad5`](https://github.com/meshcore-dev/MeshCore/commit/61aefad54656615e5579dcf56665e03741a9abdd) of 26 December 2026, and can be applied in any order that puts 0001 before 0002 and 0006:
 
 ```
 cd MeshCore
 git checkout 61aefad54656615e5579dcf56665e03741a9abdd
-git apply ../meshcore-v2-proposal/patches/0001-cancel-redundant-relays.patch
+git apply ../meshcore-v2-proposal/patches/0001-take-turns-leave-out-covered-relays.patch
 ```
 
-| Patch | Stage | Lines | What it does | Off unless built with |
-|---|---|---|---|---|
-| 0001 cancel redundant relays | 1 | +73 | Drops a queued relay after 2 or 3 further copies, and waits longer so that there is time to hear them | `-D ADAPTIVE_RELAY` |
-| 0002 direct first, thin group floods | 1 | +57 | Sends direct messages before group messages and adverts, and relays fewer group floods as the channel fills | `-D ADAPTIVE_RELAY` |
-| 0003 relay newer versions | 2 | +53 -4 | Passes on packets of a newer version unread | `-D RELAY_NEWER_VERSIONS` |
-| 0004 advert capability bits | 2 | +22 -3 | Lets a node say what it can do | `-D ADV_CAPABILITIES=...` |
-| 0005 reserve v2 carrier marker | 2 | +10 | Changes documentation only | |
+| Patch | Stage | Lines of code | What it does | Needs | Off unless built with |
+|---|---|---|---|---|---|
+| 0001 take turns, leave out covered relays | 1 | +777 | Repeaters exchange neighbour maps. The one that reaches the most others relays first. A relay is left out if every neighbour has probably heard the packet, and nobody depends on this repeater | | `-D NEIGHBOUR_MAPS -D ADAPTIVE_RELAY` |
+| 0002 private messages first, listen before sending | 1 | +84 | Group messages and adverts wait behind private ones, and needless relays of group messages are left out sooner as the channel fills. Turns on channel sensing (`cad`) once after the update | 0001 | `-D CHANNEL_SENSING`, and as above |
+| 0003 relay newer versions | 2 | +60 -4 | Passes on packets of a newer version unread, for up to a tenth of the airtime | | `-D RELAY_NEWER_VERSIONS` |
+| 0004 advert capability bits | 2 | +11 -2 | Lets a node say what it can do | | `-D ADV_CAPABILITIES=...` |
+| 0005 reserve v2 carrier marker | 2 | | Changes documentation only | | |
+| 0006 tell the home repeater | 1 | +205 | Companions, room servers and sensors that hear few repeaters tell the best one, so that it leaves out nothing | 0001 | `-D TELL_HOME_REPEATER` |
+
+The line counts leave out documentation. Every patch that adds a command or a packet also describes it in MeshCore's `docs/`.
+
+**What changed since the first version of these patches:** the old 0001 dropped a relay after hearing two or three copies. That is simpler, but around well-connected repeaters it [left people without messages](../docs/real-networks.md), so please don't use it. The new 0001 goes by neighbour maps instead. 0002 no longer thins out relays that somebody still needs. 0003 got its limit on airtime. 0006 is new.
 
 Hop retries are missing on purpose, because [#2670](https://github.com/meshcore-dev/MeshCore/pull/2670) and [#2980](https://github.com/meshcore-dev/MeshCore/pull/2980) already cover them.
 
+## The whole prototype
+
+[`prototype/v2-prototype.patch`](prototype/v2-prototype.patch) contains everything that the prototype adds to MeshCore: the changes above, detours, companion timers, secure private messages with key renewal, native version 2 with switching over by area, and secure group channels. It goes on top of `dev` at the same commit **with #2670 merged**, which is the branch [`v2-base`](https://github.com/jasonkresch/MeshCore/tree/v2-base) of the fork:
+
+```
+git clone --branch v2-base https://github.com/jasonkresch/MeshCore.git
+cd MeshCore
+git apply ../meshcore-v2-proposal/patches/prototype/v2-prototype.patch
+```
+
+It's easier to read [on GitHub](https://github.com/jasonkresch/MeshCore/compare/v2-base...v2-prototype), where the tests are included too. The patch is here so that this repository is complete by itself. It is far too big for a pull request.
+
 ## What has been tested
 
-The changes in `src/` have been compiled from the real sources and tested on a PC, with a fake radio. To repeat that, run `tests/run.sh <path to a MeshCore clone> patches`.
+The changes in `src/` have been compiled from the real sources and tested on a PC, with a fake radio. To repeat that, run `tests/run.sh <path to a MeshCore clone> patches`. It also checks that nothing changes when the build options are missing.
 
-Firmware with all five patches also builds for the Heltec V3 and the RAK4631, both as a repeater and as a companion radio. You can repeat that with the "Firmware builds" workflow on this repository's Actions tab.
+The lines in `examples/` that connect them to the firmware can't be tested that way. They have only been checked by a compiler here, but the prototype, which has nearly the same lines, passes [tests of whole networks](https://github.com/jasonkresch/MeshCore/tree/v2-prototype/test/v2_network) with old and new nodes. The "Firmware builds" workflow on this repository's Actions tab builds the six patches for real boards.
 
-That firmware has not been run yet. The few lines in `examples/simple_repeater` that switch the changes on are not covered by the tests on a PC, so they have only been compiled and read.
+**None of it has run on a radio.**
 
-There are three known gaps:
+Known gaps:
 
-- Patch 0001 needs the repeater's neighbour list. Six Ikoka repeater builds don't define `MAX_NEIGHBOURS`, and there it does nothing.
-- Patch 0003 has no limit on the airtime that unknown versions may use.
-- If 0001 and 0003 are used together, floods of a newer version are passed on, but not cancelled when enough neighbours have relayed them.
+- 0001 has to learn who is around before it leaves out anything, so in the first 15 hours after a start it relays everything.
+- Somebody who can copy a neighbour's packets and signal strength can make a repeater believe that everybody is covered. The effect is limited to what one transmitter can reach.
+- If #2670 is merged as well, 0003 needs one more change: `SimpleMeshTables` must look at the version before it takes a packet of type 3 for an ACK. The prototype has it.
 
 ## Effect in the simulator
 
-These results use the retry rules from MeshCore's `docs/agents/sending_packets.md`. The simulator follows the patches closely, but it doesn't run their code.
+A network with hubs and medium traffic, everything that real networks carry included. Higher is better in every column. The simulator follows the patches closely, but it doesn't run their code.
 
-<!-- table: patches -->
-| Busy network | Never confirmed | Confirmed in 30 s | Group reach | Airtime |
-|---|---:|---:|---:|---:|
-| Today's firmware, sparse | 27% | 53% | 82% | 100% |
-| Today's firmware, dense | 23% | 63% | 81% | 100% |
-| 0001 and 0002, sparse | 14% | 51% | 88% | 79% |
-| 0001 and 0002, dense | 4.6% | 65% | 95% | 47% |
-| 0001 and 0002, with `set cad on`, sparse | 10% | 51% | 90% | 79% |
-| 0001 and 0002, with `set cad on`, dense | 1.6% | 67% | 96% | 45% |
-| 0001 and 0002 on half of the nodes, sparse | 18% | 53% | 85% | 90% |
-| 0001 and 0002 on half of the nodes, dense | 9.8% | 65% | 88% | 72% |
+<!-- table: alone -->
+| Added to today's firmware | Group messages reach | Worst served | Private, confirmed in 30 s | Private, confirmed | Requests answered | Airtime efficiency | Nobody worse off |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| *Nothing* | 70% | 63% | 42% | 59% | 48% | 12% |  |
+| Hop retries ([#2670](https://github.com/meshcore-dev/MeshCore/pull/2670)) | 71% | 63% | 46% | 65% | 52% | 12% | 99% |
+| Hop retries and detours | 69% | 62% | 43% | 56% | 54% | 12% | 95% |
+| New retry timers | 70% | 63% | 37% | 66% | 54% | 12% | 94% |
+| Taking turns, leaving out relays, home repeaters (patches 0001, 0006) | 73% | 67% | 57% | 74% | 55% | 15% | 100% |
+| The same, private first, listening before sending (0001, 0002, 0006) | 76% | 69% | 60% | 82% | 57% | 16% | 100% |
+| The same, on half of the nodes | 72% | 66% | 50% | 66% | 51% | 13% | 99% |
+| Everything but the new timers | 74% | 67% | 60% | 78% | 65% | 15% | 100% |
+| **All of Stage 1** | 75% | 68% | 56% | 83% | 72% | 16% | 100% |
 <!-- end -->
-
-In dense networks, the two patches together save about half of the airtime, and far fewer receipts go missing. Sparse networks gain less. With only half of the nodes updated, both kinds of network still come out ahead.
-
-Don't expect messages to be confirmed faster, though. The share confirmed within 30 seconds barely moves, and in the sparse network it even drops by about 2 points. For speed, you need hop retries as well.
-
-There was a sixth patch, which only lengthened the timer for flood receipts. It was dropped after the simulator showed that it [didn't help](../docs/stage-1.md#what-was-tried-and-dropped).
 
 ## Before you open a pull request
 

@@ -2,7 +2,7 @@
 
 Everything here changes when a node transmits, how often, or which route it writes into a packet. Apart from two small packets that only go to direct neighbours, the packets stay as they are, so old and new nodes can work side by side from the first upgrade.
 
-This is the design that the proposal recommends. **It has two goals: fewer lost messages on average, and nobody noticeably worse off than today.** The second one ruled out several ideas that looked good on average. [Networks shaped like real ones](real-networks.md) tells how it came about, with the results for each step. The [prototype firmware](https://github.com/jasonkresch/MeshCore/tree/v2-prototype) has an older version of it.
+This is the design that the proposal recommends, and the one in the [prototype firmware](https://github.com/jasonkresch/MeshCore/tree/v2-prototype). **It has two goals: more messages get through on average, and nobody is noticeably worse off than today.** The second one ruled out several ideas that looked good on average. [Networks shaped like real ones](real-networks.md) tells how it came about.
 
 If you run a repeater, the [guide for repeater owners](operators.md) is the shorter read. All settings are in the [register of settings](settings.md).
 
@@ -22,38 +22,44 @@ All of it works without any settings.
 
 ## What it brings
 
-On simulated networks that weren't used for choosing the design:
+On simulated networks that weren't used for choosing the design, and with everything that real networks carry: group and private messages, adverts, and requests to repeaters. **Higher is better in every column**, and each cell shows today's firmware and then stage 1.
 
-<!-- table: best -->
-| Today → recommended | Group messages reach | Worst served | Private: confirmed in 30 s | Never confirmed | Group message takes | Airtime | Lose over 5 points |
+<!-- table: vary -->
+| Today → stage 1 | Group messages reach | Worst served | Private, confirmed in 30 s | Private, confirmed | Requests answered | Airtime efficiency | Nobody worse off |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| Hubs, very quiet (0.1 group messages a minute) | 93% → 95% | 82% → 86% | 61% → 72% | 25% → 9% | 3.7 → 4.0 s | 73% | 11% |
-| Hubs, quiet (0.5) | 80% → 89% | 70% → 77% | 49% → 71% | 36% → 10% | 4.3 → 5.1 s | 56% | 2% |
-| **Hubs, medium (2)** | 74% → 82% | 66% → 74% | 43% → 56% | 41% → 10% | 4.8 → 6.1 s | 65% | 0% |
-| Hubs, busy (5) | 64% → 72% | 56% → 65% | 36% → 38% | 47% → 19% | 5.4 → 8.5 s | 73% | 0% |
-| 15% of people below their own repeater | 75% → 82% | 68% → 76% | 45% → 58% | 37% → 10% | 4.9 → 6.4 s | 63% | 0% |
-| People answering in bursts | 72% → 77% | 64% → 68% | 35% → 51% | 47% → 13% | 4.8 → 6.9 s | 66% | 0% |
-| Half as many repeaters | 74% → 78% | 64% → 69% | 45% → 59% | 39% → 16% | 4.2 → 4.5 s | 72% | 0% |
-| Twice as many repeaters | 73% → 84% | 66% → 76% | 38% → 45% | 41% → 6% | 5.3 → 10.3 s | 52% | 0% |
-| Slower setting, as in Europe | 68% → 75% | 59% → 67% | 29% → 35% | 43% → 14% | 7.0 → 9.6 s | 66% | 0% |
-| 1 in 4 repeaters 8 dB louder | 73% → 80% | 65% → 76% | 43% → 60% | 43% → 12% | 4.2 → 5.9 s | 55% | 0% |
-| Evenly spread, 4 neighbours | 88% → 93% | 81% → 86% | 52% → 62% | 17% → 2% | 4.2 → 4.4 s | 83% | 0% |
-| Evenly spread, 8 neighbours, busy | 80% → 91% | 76% → 88% | 53% → 52% | 22% → 2% | 4.5 → 7.7 s | 85% | 0% |
-| Evenly spread, 25 neighbours, busy | 81% → 95% | 77% → 93% | 65% → 65% | 15% → 1% | 4.2 → 11.1 s | 59% | 0% |
+| **Hubs, quiet traffic** | 88% → 91% | 78% → 82% | 57% → 71% | 69% → 86% | 60% → 86% | 12% → 15% | 99% |
+| **Hubs, medium traffic** | 72% → 74% | 65% → 67% | 42% → 51% | 57% → 82% | 45% → 72% | 13% → 16% | 99% |
+| **Hubs, busy traffic** | 54% → 54% | 48% → 48% | 27% → 20% | 44% → 63% | 26% → 49% | 14% → 16% | 100% |
+| 15% live below their own repeater | 72% → 74% | 64% → 67% | 47% → 57% | 63% → 87% | 48% → 75% | 14% → 17% | 100% |
+| Answers in bursts | 68% → 71% | 60% → 63% | 41% → 47% | 59% → 83% | 50% → 74% | 12% → 16% | 100% |
+| Half as many repeaters | 71% → 75% | 62% → 66% | 46% → 57% | 61% → 76% | 49% → 67% | 23% → 27% | 100% |
+| Twice as many repeaters | 69% → 75% | 64% → 70% | 39% → 47% | 57% → 91% | 45% → 76% | 6% → 8% | 100% |
+| Slow radio setting | 61% → 63% | 54% → 58% | 22% → 26% | 56% → 78% | 40% → 63% | 12% → 15% | 100% |
+| Fast radio setting | 81% → 83% | 73% → 76% | 57% → 69% | 57% → 84% | 54% → 77% | 12% → 16% | 100% |
+| 1 in 4 repeaters louder | 70% → 73% | 65% → 68% | 36% → 50% | 50% → 77% | 47% → 73% | 9% → 13% | 100% |
+| 2-byte IDs | 70% → 74% | 63% → 66% | 42% → 54% | 59% → 82% | 48% → 72% | 12% → 16% | 100% |
+| Evenly spread, 4 neighbours | 84% → 87% | 78% → 81% | 74% → 79% | 88% → 97% | 59% → 83% | 24% → 26% | 100% |
+| Evenly spread, 8 | 85% → 91% | 80% → 87% | 79% → 84% | 91% → 100% | 64% → 92% | 15% → 18% | 100% |
+| Evenly spread, 25 | 84% → 94% | 80% → 91% | 82% → 85% | 92% → 100% | 68% → 95% | 6% → 10% | 100% |
 <!-- end -->
 
-"Worst served" is the average over the tenth of people who receive the fewest group messages. "Lose over 5 points" compares each person with the same person on today's firmware. By chance alone, that happens to 1% to 18% of people, depending on the network. Two runs of today's firmware differ by as much.
+- *Group messages reach* is the share of people who receive a group message, and *worst served* the average over the tenth of people who receive the fewest.
+- *Private, confirmed* is the share of private messages for which the sender gets a receipt, ever or within 30 seconds.
+- *Requests answered* are logins, status and telemetry requests to repeaters.
+- *Airtime efficiency* compares the airtime with what a planner would need who knows every link, never has to retry, and wants the same messages delivered to the same people: 100% would be ideal. The [simulator's README](../simulator/README.md#airtime-efficiency) explains it.
+- *Nobody worse off* is the share of people who receive at least as many group messages as they do today, less 5 percentage points (75% → 71% still counts, 75% → 69% doesn't). Chance alone moves some people by more than that. Two runs of today's firmware differ as much for 15% of people on the quiet network, where so few messages are sent that each one counts, and for less than 1% on the others.
+
+**What gets worse:** group messages take longer, because repeaters take turns: about 7 seconds instead of 5 with medium traffic, and 11 instead of 6.5 on the busy network. That one is overloaded with any firmware. Stage 1 still gets more messages confirmed and more requests answered there, but fewer confirmations come within 30 seconds, and group messages reach no more people than today. Its channel is in use 36% of the time. The busiest repeaters in the UK are [receiving 23 to 24% of the day](https://meshcore.co.uk/blog/damaged-packets.html), which is close to the medium level.
 
 ## Hop retries
 
 After passing on a routed packet, a repeater listens for the next one to do the same. If it hears nothing, it sends the packet again.
 
 - It counts as delivered once the same packet is heard with fewer hops left. On the last link, hearing the recipient's receipt will do.
-- The wait is 2.5`t` + 0.4 s, or 1.3`t` + 0.4 s if the next repeater is known to run new firmware, plus a random 0 to `t`. It grows by 60% with each retry, and by a factor of 1 + 2 × load.
+- The waits are those of [#2670](https://github.com/meshcore-dev/MeshCore/pull/2670), which were tuned on hardware: 1.5 s + 2`t`, a little random, and longer for the second retry. Shorter ones looked better in earlier drafts, but in the model they make no difference once everything else is in place.
 - Two retries at most. If the next repeater did pass the packet on and only the echo was lost, the retry does no harm, because version 1 already ignores packets it has seen.
-- A receipt on its last link never produces an echo, so the repeater simply sends it twice.
 
-There is no patch for this here, because [#2670](https://github.com/meshcore-dev/MeshCore/pull/2670) and [#2980](https://github.com/meshcore-dev/MeshCore/pull/2980) already implement the idea, and #2670 has been tested on hardware.
+There is no patch for this here, because #2670 and [#2980](https://github.com/meshcore-dev/MeshCore/pull/2980) already implement the idea, and #2670 has been tested on hardware.
 
 ## Neighbour map
 
@@ -72,7 +78,7 @@ So each repeater sends its neighbours a short list of the repeaters it hears. Fo
 
 Both readings are in dB above the weakest signal the radio can decode, averaged over time. The second is −128 if the neighbour hasn't reported one, as with old firmware.
 
-Repeaters send this about twice an hour, at random intervals. For 80 repeaters together it takes about 120 to 170 seconds of airtime an hour, which is 1 to 2% of today's traffic in the model. All results for stage 1 and version 2 include it. Flooding the same lists to everybody would take about 5,900 seconds.
+Repeaters send this about twice an hour, at random intervals. Each one spends about 0.04% of its time on it, or a second and a half an hour. All results for stage 1 and version 2 include that. Flooding the same lists to everybody would take each repeater more than 40 times as long.
 
 A map that a repeater has sent serves three purposes: detours, turns, and leaving out relays.
 
@@ -80,15 +86,17 @@ A map that a repeater has sent serves three purposes: detours, turns, and leavin
 
 [`mcv2_neighbour_map.h`](../reference/cpp/mcv2_neighbour_map.h) has the encoding and the search for a detour, with tests.
 
-**Which signals count.** Links are measured from maps, adverts and the relays of old repeaters. If one signal fits several neighbours because their short IDs are the same, it counts for none of them.
+**Which signals count.** Links are measured from maps, adverts and the relays of old repeaters. If one signal fits several neighbours because their short IDs are the same, it counts for none of them. A repeater keeps up to 40 neighbours. If it hears more than that, it goes back to relaying everything.
 
 ## Taking turns
 
 When a flood arrives, every repeater that hears it wants to relay it. Today each one waits a random time of up to 2.5`t`. Which one goes first is a matter of luck.
 
-Instead, each repeater works out how many others it could still reach: the repeaters that hear it and that the sender doesn't reach. From the maps, it knows the same number for its neighbours. It waits one `t` for each neighbour that could reach more, up to 8, plus a random time of up to 1`t`. For group messages, that is multiplied by 1 + 2 × load.
+Instead, each repeater works out how many others it could still reach: the repeaters that hear it and that the sender doesn't reach. From the maps, it knows the same number for its neighbours. It waits one `t` for each neighbour that could reach more, up to 8, plus a random time of up to 1`t`.
 
 If another copy arrives during the wait, but some neighbours are still not covered, it waits once more, because somebody else may cover them too.
+
+Without maps, or if it isn't clear which neighbour sent the first copy, it waits a random time as today. A packet heard straight from a person gets half of the wait, because no repeater can know who else has heard that person.
 
 So a repeater on a hill goes first, without anybody configuring it. This is the opposite of a common piece of advice today, to give high sites a longer `txdelay`. See the [guide for repeater owners](operators.md#what-changes).
 
@@ -99,11 +107,12 @@ While a flood waits in the send queue, the repeater notes who has sent a copy: e
 The relay is left out only if **every** neighbour is covered. Otherwise it is sent. If the maps are missing, old or doubtful, it is sent as well.
 
 - **Old repeaters** send no map, but they relay every flood they hear. As long as an old neighbour hasn't been heard relaying the packet, it counts as not covered.
-- **A copy counts only if it is plausible:** it comes from a known neighbour, and its signal is within 10 dB of what is usual for that neighbour. That makes it harder to silence a repeater with forged copies.
+- **IDs of 1 byte are weak evidence.** Most networks use them in paths, and several repeaters can share one. So a copy with such an ID counts as 60% certain. In dense networks that makes a large difference.
+- **A copy counts only if it is plausible:** it comes from a known neighbour, and its signal is within 10 dB of what is usual for that neighbour. That makes it harder to silence a repeater with forged copies, but not impossible: somebody who imitates a neighbour's signal can still do it for as far as one transmitter reaches.
 - **Bridges** get every packet, whether or not the relay on the radio is left out.
 - This applies to all floods: messages, requests, logins and adverts.
 
-[#3019](https://github.com/meshcore-dev/MeshCore/pull/3019) by Florian Sager follows the same idea with other means, and the simpler rule of counting copies is in [#4178](https://github.com/meshcore-dev/MeshCore/issues/4178) and in [patch 0001](../patches). Counting copies does harm around hubs and should not ship.
+[#3019](https://github.com/meshcore-dev/MeshCore/pull/3019) by Florian Sager follows the same idea with other means, and the simpler rule of counting copies is in [#4178](https://github.com/meshcore-dev/MeshCore/issues/4178) and in the first version of patch 0001. Counting copies does harm around hubs and should not ship.
 
 ## Home repeaters
 
@@ -113,7 +122,9 @@ So each radio that isn't a repeater (companions, room servers, sensors) looks at
 
 The notice is one packet of up to 8 bytes that nobody relays, sent about twice a day at random times: `B0`, an ID (2 bytes), the signal in dB above the weakest one that can be decoded (1), the length of the repeater's ID (1), and that ID (1 to 3). It counts for 36 hours. The ID is random and changes at each start, so that it doesn't show whose radio it is. The packet isn't signed. Forging one only makes a repeater relay as much as it does today.
 
-Radios with older firmware can't tell. When a repeater hears a person's own transmission, it counts how many others relay it at first hand within a minute. If there are at most two, this repeater takes care of that person for a week, and so do the others.
+Radios with older firmware can't tell. For them there is a **roll call**: every advert, and one in four of the other packets that a repeater hears straight from a person, is relayed by everybody who hears it. Each repeater then counts how many others do so within a minute. If there are at most two, that person hears few repeaters, and this one takes care of them for a week, and so do the others.
+
+**After a restart,** a repeater doesn't know yet who depends on it, and leaves out nothing for the first 15 hours. By then, everybody has had time to say so at least once.
 
 Who can't be helped this way: somebody with old firmware who never transmits, or whose transmissions no repeater hears. For those cases, the owner can turn the leaving out of relays off.
 
@@ -121,9 +132,9 @@ Who can't be helped this way: somebody with old firmware who never transmits, or
 
 Send receipts and routed packets first, then private messages that flood, then group messages. Adverts can wait as well.
 
-As the channel fills, relay fewer group floods: skip one with probability 1.5 × (load − 5%) / 95%, but only if every neighbour is covered. A repeater that heard the message straight from its sender always relays it. A group message that has waited for 6 s or 20`t`, whichever is longer, is dropped unless a neighbour probably hasn't heard it.
+As the channel fills, leave out needless relays of group messages sooner: with probability 1.5 × (load − 5%) / 95%, don't even wait for another copy, but only if every neighbour is covered already. A repeater that heard the message straight from its sender always relays it.
 
-Channel sensing (`set cad on` today) is on. When the channel is busy, wait a random time that doubles up to 1 s, and keep waiting for as long as it stays busy. Today a node transmits regardless after 4 s, on top of whoever is talking.
+Channel sensing (`set cad on` today) is on, so that a node also notices packets that it can't follow. The rest stays as it is: it tries again after 0.12 to 0.36 s, and transmits after 4 s at the latest. Waiting for longer [had no clear advantage](#what-was-tried-and-dropped) in the model.
 
 ## Retry timers
 
@@ -142,43 +153,27 @@ Two things would help until version 2 arrives. Both come from reading the source
 
 ## What each part contributes
 
-These two tables come from evenly spread networks and from earlier versions of the design, so the numbers differ from those above. They still show which parts belong together. This is what each change does by itself when added to today's firmware, on a busy network (5 group messages a minute):
+Each change added to today's firmware by itself, on a network with hubs and medium traffic. Higher is better in every column:
 
-<!-- table: parts -->
-| Added alone | Confirmed in 30 s, sparse | Dense | Never confirmed, sparse | Dense | Airtime, sparse | Dense |
-|---|---:|---:|---:|---:|---:|---:|
-| *Today's firmware* | 55% | 63% | 19% | 18% | 100% | 100% |
-| All congestion changes and timers | 58% | 93% | 0.8% | 0% | 72% | 31% |
-| Hop retries with neighbour map | 66% | 77% | 11% | 7.3% | 97% | 97% |
-| Hop retries only | 62% | 75% | 17% | 10% | 96% | 95% |
-| All congestion changes | 52% | 77% | 6.9% | 0.8% | 74% | 31% |
-| Direct messages first, thin out group floods | 55% | 70% | 19% | 14% | 89% | 87% |
-| Cancel needless relays | 56% | 69% | 20% | 14% | 95% | 88% |
-| Prefer strong copies | 56% | 65% | 19% | 17% | 101% | 100% |
-| Better first routes from the map | 55% | 66% | 18% | 15% | 100% | 99% |
-| Retry timers | 53% | 59% | 9.8% | 9.1% | 101% | 102% |
-| Channel sensing | 54% | 55% | 16% | 14% | 103% | 105% |
-| Longer, scaled waits | 42% | 24% | 14% | 16% | 110% | 114% |
-| **All of stage 1** | 63% | 94% | 0.4% | 0% | 65% | 25% |
+<!-- table: alone -->
+| Added to today's firmware | Group messages reach | Worst served | Private, confirmed in 30 s | Private, confirmed | Requests answered | Airtime efficiency | Nobody worse off |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| *Nothing* | 70% | 63% | 42% | 59% | 48% | 12% |  |
+| Hop retries ([#2670](https://github.com/meshcore-dev/MeshCore/pull/2670)) | 71% | 63% | 46% | 65% | 52% | 12% | 99% |
+| Hop retries and detours | 69% | 62% | 43% | 56% | 54% | 12% | 95% |
+| New retry timers | 70% | 63% | 37% | 66% | 54% | 12% | 94% |
+| Taking turns, leaving out relays, home repeaters (patches 0001, 0006) | 73% | 67% | 57% | 74% | 55% | 15% | 100% |
+| The same, private first, listening before sending (0001, 0002, 0006) | 76% | 69% | 60% | 82% | 57% | 16% | 100% |
+| The same, on half of the nodes | 72% | 66% | 50% | 66% | 51% | 13% | 99% |
+| Everything but the new timers | 74% | 67% | 60% | 78% | 65% | 15% | 100% |
+| **All of Stage 1** | 75% | 68% | 56% | 83% | 72% | 16% | 100% |
 <!-- end -->
 
-Hop retries come first. They help more than any other single step, and they need nothing else. The rest belongs together: longer waits give repeaters time to hear each other's copies, but without leaving out relays they are just waits, and delivery gets much worse. Channel sensing alone slows dense networks down too, so turning on `set cad on` everywhere is not a fix.
-
-The prototype, step by step:
-
-<!-- table: prototype -->
-| Busy network | Confirmed in 30 s, sparse | Dense | Never confirmed, sparse | Dense | Airtime, sparse | Dense |
-|---|---:|---:|---:|---:|---:|---:|
-| *Today's firmware* | 55% | 63% | 19% | 18% | 100% | 100% |
-| Hop retries, cancelling, priorities | 57% | 78% | 8.9% | 2.2% | 76% | 48% |
-| + retry timers | 58% | 83% | 1.6% | 0.2% | 74% | 45% |
-| + detours from neighbour maps | 59% | 85% | 0.7% | 0.1% | 75% | 44% |
-| + dropping stale group relays: **the prototype** | 58% | 91% | 2.2% | 0.2% | 74% | 34% |
-| The prototype with `set cad on` | 59% | 93% | 1.2% | 0.1% | 69% | 30% |
-| *All of stage 1* | 63% | 94% | 0.4% | 0% | 65% | 25% |
-<!-- end -->
+**Leaving out relays, in turns, brings the most.** It makes room for everything else, also for private messages and requests. Hop retries help those as well, but less than we had expected, probably because most losses in this model happen in floods, which nobody retries. In #2670's test on hardware, over weak links, they raised delivery from 81 to 96 of 100. The new timers by themselves do more harm than good to quick confirmations. They belong together with the rest, which is why companions only use them where the repeaters are new.
 
 ## What was tried and dropped
+
+All of these were simulated, and made things worse or no better.
 
 - **Only a longer flood timer.** Today's timer is too short for messages that cross several repeaters, but the early second flood also works as a useful repeat. With nothing but the timer changed, confirmation within 30 seconds became 5 to 8 points rarer, with little gained in return.
 - **Starting with a small flood** and widening it if nobody answers. It saved almost no airtime and delayed first contact.
@@ -190,3 +185,9 @@ The prototype, step by step:
 - **Leaving out relays only while the channel is busy.** It brought little, because relays collide with each other even when the channel is quiet on average.
 - **Better first routes from the map,** and **preferring strong copies** in version 1. Nothing measurable in combination with the rest. In native version 2, preferring strong copies does help.
 - **New timers in companions among old repeaters.** Fewer messages were confirmed quickly than with today's.
+- **Dropping group messages that have waited for long.** It helped the first design, which waited longer. With this one it has no measurable effect.
+- **Shorter waits between hop retries** than those of #2670. No measurable gain with the other changes in place.
+- **Growing pauses while the channel is busy.** Up to draft 7 this was part of the design. With all of the traffic of real networks, the picture is mixed: a few percentage points more private messages and requests get through with medium traffic, but on the busy network confirmations come later, and group messages take 3 seconds longer. So today's rule stays.
+- **Never sending on top of somebody else,** however long the wait. No difference beyond chance.
+- **Longer waits for group messages on a busy channel.** They only made them slower.
+- **Shorter turns for private messages,** and **requests to repeaters behind private messages.** No gain. With shorter turns, more relays collide, and fewer messages are confirmed.

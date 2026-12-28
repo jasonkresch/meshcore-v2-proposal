@@ -2,36 +2,122 @@
 #include "fake_node.h"
 #include <helpers/RoutingPolicy.h>
 
+// Repeater number n, with a 2-byte ID in paths
+static Bytes from(const Bytes& body, int type, const std::vector<int>& repeaters, int version = 0) {
+  Bytes path;
+  for (int n : repeaters) { path.push_back(0x10 + n); path.push_back(0x40 + n); }
+  return frame(version, type, FLOOD, 0x40 | repeaters.size(), path, body);
+}
+
+// A repeater among others that send maps.  All hear each other well, unless a test says otherwise.
+struct Hill : FakeRepeater {
+  struct Link { int neighbour; int margin; };
+  int others;
+  uint32_t map_time = 0;
+  explicit Hill(int others) : others(others) { keep(); }
+  static Bytes key(int n) { Bytes k(PUB_KEY_SIZE, n); k[0] = 0x10 + n; k[1] = 0x40 + n; return k; }
+  void meet(int n, const std::vector<Link>& hears) {
+    maps.heard(key(n).data(), Parts::radio.snr, SF, secs());
+    Bytes map{CTL_TYPE_NEIGHBOUR_MAP, (uint8_t)(hears.size() + 1), key(n)[0], key(n)[1]};
+    uint32_t t = ++map_time;
+    for (int i = 0; i < 4; i++) map.push_back(t >> 8*i);
+    for (uint8_t b : {0xA1, 0xB2, 20, 20}) map.push_back(b);             // it hears us, and we hear it
+    for (const Link& l : hears) for (int b : {(int)key(l.neighbour)[0], (int)key(l.neighbour)[1], l.margin, l.margin}) map.push_back(b);
+    map.insert(map.end(), SIGNATURE_SIZE, 1);
+    hear(frame(0, PAYLOAD_TYPE_CONTROL, ROUTED, 0, {}, map));
+  }
+  // Everybody sends a new map
+  void keep() {
+    for (int i = 0; i < others; i++) {
+      std::vector<Link> hears;
+      for (int k = 0; k < others; k++) if (k != i) hears.push_back({k, 20});
+      meet(i, hears);
+    }
+  }
+  mesh::Packet* packetFrom(const std::vector<int>& repeaters) {
+    static mesh::Packet p;
+    Bytes raw = from(junk(35), PAYLOAD_TYPE_GRP_TXT, repeaters);
+    p.readFrom(raw.data(), raw.size());
+    p._snr = Parts::radio.snr * 4;
+    maps.noteSenders(&p, &p, SF);
+    p.path[p.getPathHashCount()*2] = 0xA1;
+    p.path[p.getPathHashCount()*2 + 1] = 0xB2;
+    p.setPathHashCount(p.getPathHashCount() + 1);
+    return &p;
+  }
+};
+
 static Bytes with_path(const Bytes& body, int type, const Bytes& path) { return frame(0, type, FLOOD, path.size(), path, body); }
 
 int main() {
   const int GROUP = PAYLOAD_TYPE_GRP_TXT, TEXT = PAYLOAD_TYPE_TXT_MSG;
 
-  printf(" 0001 cancel redundant relays\n");
+  printf(" 0001 take turns, leave out covered relays\n");
   {
-    FakeRepeater r;
-    r.cancel_copies = 2;
+    Hill h(3);
     Bytes body = junk(35);
-    r.hear(with_path(body, GROUP, {0x10}));
-    check(r.waiting() == 1, "first copy: relay queued");
-    r.hear(with_path(junk(35), GROUP, {0x11}));
-    check(r.waiting() == 2, "a different packet does not count as a copy");
-    r.hear(with_path(body, GROUP, {0x10, 0x20}));
-    check(r.waiting() == 2, "one further copy: relay kept");
-    r.hear(with_path(body, GROUP, {0x10, 0x30}));
-    check(r.waiting() == 1, "second further copy: relay dropped");
-    int free_before = r.Parts::pool.getFreeCount();
-    r.wait(5000);
-    check(r.Parts::radio.sent.size() == 1 && free_before == 15, "the other relay is still sent, and no packet buffer leaks");
-
-    FakeRepeater off;
-    for (int i = 0; i < 6; i++) off.hear(with_path(body, GROUP, {0x10, (uint8_t)i}));
-    check(off.waiting() == 1, "switched off: relay always kept, as today");
+    h.hear(from(body, GROUP, {0}));
+    check(h.waiting() == 1, "first copy, from repeater 1: relay queued, as repeater 3 may have missed it");
+    h.hear(from(junk(35), GROUP, {1}));
+    check(h.waiting() == 2, "a different packet is not taken for a copy");
+    h.hear(from(body, GROUP, {0, 1}));
+    check(h.waiting() == 1 && h.left_out == 1, "repeater 2 has relayed it too, and repeater 3 hears both: left out");
+    int free_before = h.Parts::pool.getFreeCount();
+    h.wait(5000);
+    check(h.Parts::radio.sent.size() == 1 && free_before == 15, "the other relay is still sent, and no packet buffer leaks");
   }
-  check(mesh::relayCancelCopies(5) == 0 && mesh::relayCancelCopies(8) == 3 && mesh::relayCancelCopies(25) == 2, "few neighbours: never cancel");
-  check(mesh::relayWindow(1000, 400, 3) == 1000 && mesh::relayWindow(1000, 400, 25) == 6000, "wait grows with the number of neighbours");
+  {
+    // Everything that must keep the relay, although two others have sent it
+    auto kept = [&](const char* what, auto prepare) {
+      Hill h(3);
+      prepare(h);
+      Bytes body = junk(35);
+      h.hear(from(body, GROUP, {0}));
+      h.hear(from(body, GROUP, {0, 1}));
+      check(h.waiting() == 1 && h.left_out == 0, what);
+    };
+    kept("a repeater that only hears us: kept", [](Hill& h) { h.meet(7, {}); });
+    kept("a repeater with older firmware, which sends no map: kept", [](Hill& h) { h.maps.heard(Hill::key(7).data(), 0, h.SF, h.secs()); });
+    kept("a repeater that we know only from the paths of floods: kept", [](Hill& h) { h.hear(from(junk(35), GROUP, {7})); h.wait(5000); });
+    kept("repeater 3 hears the others badly: kept", [](Hill& h) { h.meet(2, {{0, 1}, {1, 1}}); });
+    kept("a copy with an odd signal may be from somebody else: kept", [](Hill& h) { h.Parts::radio.snr = 12; });
+    kept("somebody depends on this repeater: kept", [](Hill& h) { h.hear(frame(0, PAYLOAD_TYPE_CONTROL, ROUTED, 0, {}, {CTL_TYPE_HOME_REPEATER, 1, 2, 10, 2, 0xA1, 0xB2})); });
+    kept("switched off, or in the first hours after a start: kept", [](Hill& h) { h.leave_out = false; });
+  }
+  {
+    // A person sends, and then some of the four other repeaters relay it
+    auto relayed = [](Hill& h, int relays) {
+      for (int i = 0; i < 400; i++) {
+        h.keep();
+        Bytes body = junk(35);
+        h.hear(frame(0, GROUP, FLOOD, 0, {}, body));
+        for (int k = 0; k < relays; k++) h.hear(from(body, GROUP, {k}));
+        for (int k = 0; k < 10; k++) h.wait(5000);
+      }
+      return (int)h.Parts::radio.sent.size();
+    };
+    Hill many(4), few(4);
+    int kept = relayed(many, 4);
+    printf("        of 400 packets heard straight from a person, %d are relayed although all others did\n", kept);
+    check(kept > 70 && kept < 130 && many.dependents.count(many.secs()) == 0, "one in four is a roll call, which everybody relays");
+    check(relayed(few, 2) > 390 && few.dependents.count(few.secs()) > 0, "only 2 others relay the roll calls: somebody may depend on us, so all are kept");
+  }
+  {
+    // Repeater 1 sent the first copy.  Repeater 2 heard it, and reaches two that repeater 1 does not.  We reach one of those.
+    Hill h(0);
+    h.meet(0, {{1, 20}});
+    h.meet(1, {{0, 20}, {2, 20}, {3, 20}});
+    h.meet(2, {{1, 20}});
+    mesh::Packet* p = h.packetFrom({0});
+    check(h.maps.getTurn(h.self_id, p, h.secs()) == 2, "one that reaches more goes first: wait for one packet");
+    h.meet(4, {});
+    h.meet(5, {});
+    check(h.maps.getTurn(h.self_id, p, h.secs()) == 0, "once we reach the most: our turn at once");
+    FakeRepeater alone;
+    check(alone.maps.getTurn(alone.self_id, p, alone.secs()) == -1, "no maps yet: random wait, as today");
+  }
 
-  printf(" 0002 direct messages first, thin out group floods\n");
+  printf(" 0002 private messages first, thin out group floods\n");
   {
     FakeRepeater r;
     r.thin_groups = true;
@@ -40,7 +126,7 @@ int main() {
     r.wait(5000);
     r.wait(5000);
     check(r.Parts::radio.sent.size() == 2 && ((r.Parts::radio.sent[0][0] >> PH_TYPE_SHIFT) & PH_TYPE_MASK) == TEXT,
-          "a direct message from far away goes before a group message from nearby");
+          "a private message from far away goes before a group message from nearby");
 
     FakeRepeater busy_with_advert;
     busy_with_advert.thin_groups = true;
@@ -51,25 +137,30 @@ int main() {
     check(busy_with_advert.Parts::radio.sent.size() == 2
           && ((busy_with_advert.Parts::radio.sent[0][0] >> PH_TYPE_SHIFT) & PH_TYPE_MASK) == TEXT, "and before an advert");
 
-    auto relayed_share = [&](int type, int hops, int heard_per_minute, int version = 0) {
-      FakeRepeater n;
+    auto relayed_share = [&](int type, int hops, int heard_per_minute, bool covered = true, int version = 0) {
+      Hill n(3);
+      if (!covered) n.meet(7, {});
       n.thin_groups = n.relay_newer = true;
+      n.relay_wait = 10;
       int relayed = 0;
       for (int i = 0; i < 600; i++) {
         n.wait(60000 / heard_per_minute);
-        int before = n.Parts::radio.sent.size() + n.waiting();
-        n.hear(frame(version, type, FLOOD, hops, Bytes(hops, 0x33), junk(35)));
-        relayed += n.Parts::radio.sent.size() + n.waiting() > before;
+        if (i % 20 == 0) n.keep();
+        Bytes body = junk(35);
+        int before = n.forwarded();
+        n.hear(from(body, type, hops ? std::vector<int>{0, 1} : std::vector<int>{}, version));
+        relayed += n.forwarded() > before;
       }
       return relayed / 600.0;
     };
     check(relayed_share(GROUP, 2, 4) > 0.95, "quiet channel (3% load): group floods relayed");
     double busy = relayed_share(GROUP, 2, 60);
-    printf("        at 40%% load, %.0f%% of group floods are relayed\n", busy * 100);
-    check(busy > 0.3 && busy < 0.6, "busy channel: about half of them relayed");
-    check(relayed_share(TEXT, 2, 60) == 1, "busy channel: every direct message still relayed");
+    printf("        at 40%% load, %.0f%% of group floods that everybody has are relayed\n", busy * 100);
+    check(busy > 0.3 && busy < 0.6, "busy channel: about half of them relayed, without waiting for another copy");
+    check(relayed_share(GROUP, 2, 60, false) == 1, "but every one of them if a neighbour may lack it");
+    check(relayed_share(TEXT, 2, 60) == 1, "busy channel: every private message still relayed");
     check(relayed_share(GROUP, 0, 60) == 1, "busy channel: messages straight from the sender still relayed");
-    check(relayed_share(GROUP, 2, 60, 1) == 1, "a version 2 packet with the same type number is not taken for a group message");
+    check(relayed_share(GROUP, 2, 8, true, 1) == 1, "a version 2 packet with the same type number is not taken for a group message");
   }
 
   printf(" 0003 relay newer versions\n");
@@ -79,6 +170,7 @@ int main() {
     other.back() ^= 0xFF;        // a different packet
     FakeRepeater r;
     r.relay_newer = true;
+    r.leave_out = false;
     r.hear(frame(1, 0, FLOOD, 0x41, {0x10, 0x11}, body));
     check(r.waiting() == 1, "version 2 flood: relayed");
     r.hear(frame(1, 0, FLOOD, 0x42, {0x10, 0x11, 0x20, 0x21}, updated));
@@ -111,6 +203,28 @@ int main() {
     check(v1.waiting() == 2, "version 1 packets are still told apart by their whole payload");
   }
 
+  {
+    FakeRepeater n;
+    n.relay_newer = true;
+    n.relay_wait = 10;
+    int relayed = 0;
+    for (int i = 0; i < 600; i++) {
+      n.wait(1000);
+      int before = n.forwarded();
+      n.hear(frame(1, 0, FLOOD, 0x41, {0x10, 0x11}, junk(50)));
+      relayed += n.forwarded() > before;
+    }
+    printf("        of 600 in 10 minutes, %d are relayed\n", relayed);
+    check(relayed > 100 && relayed < 200, "a flood of unknown packets gets about a tenth of the airtime");
+
+    Hill h(3);
+    h.relay_newer = true;
+    Bytes body = junk(50);
+    h.hear(from(body, 0, {0}, 1));
+    h.hear(from(body, 0, {0, 1}, 1));
+    check(h.waiting() == 0 && h.left_out == 1, "with 0001: also left out if everybody has it");
+  }
+
   printf(" 0004 advert capability bits\n");
   {
     uint8_t app[MAX_ADVERT_DATA_SIZE];
@@ -118,6 +232,28 @@ int main() {
     AdvertDataParser parser(app, builder.encodeTo(app));
     check(parser.isValid() && parser.getFeat1() == ADV_CAPABILITIES && std::string(parser.getName()) == "Hilltop North",
           ADV_CAPABILITIES ? "bits are sent and read back" : "no bits set: advert unchanged");
+  }
+
+  printf(" 0006 tell the home repeater\n");
+  {
+    FakeRandom rng;
+    auto notice = [&](std::vector<int> margins, uint8_t* out) {
+      RepeaterCensus census;
+      for (int i = 0; i < 5 * (int)margins.size() + 10; i++) {
+        mesh::Packet p;
+        int n = i % margins.size();
+        Bytes raw = from(junk(35), PAYLOAD_TYPE_GRP_TXT, {5, n});
+        p.readFrom(raw.data(), raw.size());
+        census.onRecv(&p, margins[n], i);
+      }
+      int early = census.poll(rng, out, 100), len = census.poll(rng, out, 1000), again = census.poll(rng, out, 2000);
+      return early || again ? -1 : len;
+    };
+    uint8_t out[RepeaterCensus::NOTICE_SIZE];
+    check(notice({5, 12}, out) == 7 && out[0] == CTL_TYPE_HOME_REPEATER && out[3] == 12 && out[4] == 2 && out[5] == 0x11 && out[6] == 0x41,
+          "hears 2 repeaters: names the better one, once, some minutes after the start");
+    check(notice({5, 12, 9, 8}, out) == 0, "hears 4 well: needs none");
+    check(notice({5, 1, 0, 2, 12}, out) == 7, "hears 5, but only 2 of them well: names one");
   }
   printf(failures ? " %d FAILED\n" : " all passed\n", failures);
   return failures != 0;

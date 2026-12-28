@@ -25,71 +25,6 @@ def grid(head, rows):
     return "\n".join(["| " + " | ".join(head) + " |", "|---" + "|---:" * (len(head) - 1) + "|", *("| " + " | ".join(r) + " |" for r in rows)])
 
 
-def main_table(t):
-    cells = [t["load", f"{n}/5/{m}"] for n in (8, 25) for m in (0, 1, 2)]
-    base = [cells[0]] * 3 + [cells[3]] * 3
-    lines = [
-        ("Never confirmed to the sender", [pct(c["never_confirmed"]) for c in cells]),
-        ("Confirmed within 30 s", [share(c["confirmed_in_30s"]) for c in cells]),
-        ("People reached by a group message", [share(c["group_reach"]) for c in cells]),
-        ("Airtime of all nodes, against today", [share(c["airtime_per_hour_s"] / b["airtime_per_hour_s"]) for c, b in zip(cells, base)])]
-    return grid(["", "Sparse: today", "Stage 1", "Version 2", "Dense: today", "Stage 1", "Version 2"], [[a, *b] for a, b in lines])
-
-
-PART_NAMES = dict(hopmap="Hop retries with neighbour map", hop="Hop retries only", flowtimer="All congestion changes and timers", flow="All congestion changes",
-                  shed="Direct messages first, thin out group floods", cancel="Cancel needless relays", path="Prefer strong copies", map="Better first routes from the map",
-                  timer="Retry timers", cad="Channel sensing", window="Longer, scaled waits")
-
-
-def parts(t):
-    def row(name, get):
-        a, b = get(8), get(25)
-        return [name, share(a["confirmed_in_30s"]), share(b["confirmed_in_30s"]), pct(a["never_confirmed"]), pct(b["never_confirmed"]),
-                *(share(x["airtime_per_hour_s"] / t["load", f"{n}/5/0"]["airtime_per_hour_s"]) for x, n in ((a, 8), (b, 25)))]
-    rows = sorted((row(name, lambda n, p=p: t["parts", f"{n}/{p}"]) for p, name in PART_NAMES.items()), key=lambda r: -int(r[1][:-1]) - int(r[2][:-1]))
-    return grid(["Added alone", "Confirmed in 30 s, sparse", "Dense", "Never confirmed, sparse", "Dense", "Airtime, sparse", "Dense"],
-                [row("*Today's firmware*", lambda n: t["load", f"{n}/5/0"]), *rows, row("**All of stage 1**", lambda n: t["load", f"{n}/5/1"])])
-
-
-def patches(t):
-    names = [("Today's firmware", "policy", "0"), ("0001 and 0002", "patches", "0001+0002"), ("0001 and 0002, with `set cad on`", "patches", "0001+0002+cad"),
-             ("0001 and 0002 on half of the nodes", "patches", "0001+0002 on half")]
-    rows = []
-    for label, group, key in names:
-        for n, density in ((8, "sparse"), (25, "dense")):
-            r, base = t[group, f"{n}/5/{key}"], t["policy", f"{n}/5/0"]
-            rows.append([f"{label}, {density}", pct(r["never_confirmed"]), share(r["confirmed_in_30s"]), share(r["group_reach"]),
-                         share(r["airtime_per_hour_s"] / base["airtime_per_hour_s"])])
-    return grid(["Busy network", "Never confirmed", "Confirmed in 30 s", "Group reach", "Airtime"], rows)
-
-
-HOME_NAMES = {"today": "Today's firmware", "nothing special": "Cancelling without regard for them", "relays all": "Relays everything if somebody depends on it",
-              "quiet copy": "Quiet copy if somebody depends on it", "quiet copy from all": "Quiet copy from every repeater"}
-
-
-def homes(t):
-    rows = []
-    for key, name in HOME_NAMES.items():
-        a, b = (t["homes", f"{n}/0.15/{key}"] for n in (8, 25))
-        rows.append([name, *(share(x["group_reach_homes"]) for x in (a, b)), *(share(x["group_reach"]) for x in (a, b)), *(pct(x["never_confirmed"]) for x in (a, b))])
-    return grid(["On a busy network", "Group messages that reach them, sparse", "Dense", "That reach people in general, sparse", "Dense", "Direct messages never confirmed, sparse", "Dense"], rows)
-
-
-PROTOTYPE_NAMES = [("*Today's firmware*", "load", "5/0"), ("Hop retries, cancelling, priorities", "prototype", "as built"), ("+ retry timers", "prototype", "+timers"),
-                   ("+ detours from neighbour maps", "prototype", "+timers+detours"),
-                   ("+ dropping stale group relays: **the prototype**", "prototype", "pr2670 waits, alternating"),
-                   ("The prototype with `set cad on`", "prototype", "pr2670 waits, alternating+cad"), ("*All of stage 1*", "load", "5/1")]
-
-
-def prototype(t):
-    rows = []
-    for name, group, key in PROTOTYPE_NAMES:
-        a, b = (t[group, f"{n}/{key}"] for n in (8, 25))
-        rows.append([name, share(a["confirmed_in_30s"]), share(b["confirmed_in_30s"]), pct(a["never_confirmed"]), pct(b["never_confirmed"]),
-                     *(share(x["airtime_per_hour_s"] / t["load", f"{n}/5/0"]["airtime_per_hour_s"]) for x, n in ((a, 8), (b, 25)))])
-    return grid(["Busy network", "Confirmed in 30 s, sparse", "Dense", "Never confirmed, sparse", "Dense", "Airtime, sparse", "Dense"], rows)
-
-
 HUBS_NAMES = {"hubs, quiet": "Hubs, quiet (0.5 group messages a minute)", "hubs, medium": "Hubs, medium (2)", "hubs, busy": "Hubs, busy (5)",
               "hubs, homes": "Hubs, 15% of people below their own repeater", "hubs, bursts": "Hubs, people answering in bursts",
               "even 4": "Even, 4 neighbours", "even 8": "Even, 8 neighbours, busy", "even 25": "Even, 25 neighbours, busy"}
@@ -133,38 +68,12 @@ def window(t):
     return grid(["Wait before relaying", "Group messages reach: hubs, quiet / hubs, busy / even and dense", "Confirmed in 30 s", "Never confirmed", "Group message takes", "Airtime against today"], rows)
 
 
-BEST_NAMES = {"hubs, very quiet": "Hubs, very quiet (0.1 group messages a minute)", "hubs, quiet": "Hubs, quiet (0.5)", "hubs, medium": "**Hubs, medium (2)**", "hubs, busy": "Hubs, busy (5)",
-              "hubs, homes": "15% of people below their own repeater", "hubs, bursts": "People answering in bursts", "75 repeaters": "Half as many repeaters", "300 repeaters": "Twice as many repeaters",
-              "SF8, CR8": "Slower setting, as in Europe", "loud": "1 in 4 repeaters 8 dB louder", "even 4": "Evenly spread, 4 neighbours", "even 8": "Evenly spread, 8 neighbours, busy",
-              "even 25": "Evenly spread, 25 neighbours, busy"}
 CHANGEOVER = {"today": "Nobody has updated", "people only": "Companions only", "25%": "A quarter of all, at random", "25%, hubs first": "A quarter, the best-connected repeaters first",
               "50%": "Half", "75%": "Three quarters", "repeaters only": "All repeaters, no companions", "recommended": "**Everybody**"}
 
 
 def pairs(rows, field, show=share):
     return " → ".join(show(r[field]) for r in rows)
-
-
-def best(t):
-    rows = []
-    for key, name in BEST_NAMES.items():
-        x = [t["best", f"{key}/{kind}"] for kind in ("today", "recommended")]
-        rows.append([name, pairs(x, "group_reach"), pairs(x, "worst_served"), pairs(x, "confirmed_in_30s"), pairs(x, "never_confirmed"), pairs(x, "group_delay_s", lambda v: f"{v:.1f}") + " s",
-                     share(x[1]["airtime_per_hour_s"] / x[0]["airtime_per_hour_s"]), share(x[1]["lose_over_5_points"])])
-    return grid(["Today → recommended", "Group messages reach", "Worst served", "Private: confirmed in 30 s", "Never confirmed", "Group message takes", "Airtime", "Lose over 5 points"], rows)
-
-
-def summary_table(t):
-    rows = []
-    for name, field in (("People reached by a group message", "group_reach"), ("... the worst-served tenth of people", "worst_served"), ("Private messages confirmed in 30 s", "confirmed_in_30s"),
-                        ("Private messages never confirmed", "never_confirmed"), ("Airtime of all nodes, against today", "airtime_per_hour_s")):
-        row = [name]
-        for n in ("quiet", "medium", "busy"):
-            for kind in ("today", "recommended", "native"):
-                v = t["best", f"hubs, {n}/{kind}"][field]
-                row.append(share(v / t["best", f"hubs, {n}/today"][field] if field == "airtime_per_hour_s" else v))
-        rows.append(row)
-    return grid(["", "Quiet: today", "Stage 1", "Version 2", "Medium: today", "Stage 1", "Version 2", "Busy: today", "Stage 1", "Version 2"], rows)
 
 
 def changeover(t):
@@ -175,31 +84,6 @@ def changeover(t):
         rows.append([name, share(r["group_reach"]), share(r["worst_served"]), share(r["confirmed_in_30s"]), share(r["never_confirmed"]), f"{r['group_delay_s']:.1f} s", share(r["airtime_per_hour_s"] / base["airtime_per_hour_s"]),
                      "" if key == "today" else share(r["lose_over_5_points"])])
     return grid(["Who has updated", "Group messages reach", "Worst served", "Private: confirmed in 30 s", "Never confirmed", "Group message takes", "Airtime", "Lose over 5 points"], rows)
-
-
-def density_best(t):
-    rows = []
-    for key, name in (("75 repeaters", "75 repeaters"), ("hubs, medium", "150"), ("300 repeaters", "300")):
-        x = [t["best", f"{key}/{kind}"] for kind in ("today", "recommended")]
-        rows.append([name, *(share(r[f]) for f in ("group_reach", "never_confirmed") for r in x), *(f"{r['airtime_per_hour_s']:,.0f} s" for r in x)])
-    return grid(["Same area, same traffic", "Group messages reach: today", "Stage 1", "Private, never confirmed: today", "Stage 1", "Airtime an hour: today", "Stage 1"], rows)
-
-
-def native(t):
-    rows = []
-    for key, name in (("hubs, quiet", "Hubs, quiet"), ("hubs, medium", "Hubs, medium"), ("hubs, busy", "Hubs, busy"), ("even 8", "Evenly spread, 8 neighbours, busy"), ("even 25", "Evenly spread, 25 neighbours, busy"),
-                      ("vanish", "Hubs, after 15% of repeaters vanish"), ("move", "Hubs, after people move")):
-        x = [t["best", f"{key}/{kind}"] for kind in ("today", "recommended", "native")]
-        rows.append([name, *(" → ".join(share(r[f]) for r in x) for f in ("confirmed_in_30s", "never_confirmed", "group_reach")), " → ".join(share(r["airtime_per_hour_s"] / x[0]["airtime_per_hour_s"]) for r in x[1:])])
-    return grid(["Today → stage 1 → native version 2", "Private: confirmed in 30 s", "Never confirmed", "Group messages reach", "Airtime against today: stage 1 → version 2"], rows)
-
-
-def short_ids(t):
-    rows = []
-    for key, name in (("today", "Today's firmware"), ("recommended", "Stage 1, longer IDs"), ("1-byte IDs", "Stage 1, 1-byte IDs")):
-        r = t["best", f"hubs, medium/{key}"]
-        rows.append([name, share(r["group_reach"]), share(r["confirmed_in_30s"]), share(r["never_confirmed"]), share(r["airtime_per_hour_s"] / t["best", "hubs, medium/today"]["airtime_per_hour_s"])])
-    return grid(["Hubs, medium traffic", "Group messages reach", "Private: confirmed in 30 s", "Never confirmed", "Airtime"], rows)
 
 
 def guard(t):
@@ -223,6 +107,70 @@ def in_turn(t):
     return grid(["Network", "Group messages reach: today / revised / in turn", "Confirmed in 30 s", "Never confirmed", "Group message takes", "Airtime against today: revised / in turn", "People who lose over 5 points: revised / in turn"], rows)
 
 
+MAIN = [("People reached by a group message", "group_reach"), ("... the worst-served tenth of people", "worst_served"), ("Private messages confirmed within 30 s", "confirmed_in_30s"),
+        ("Private messages confirmed in the end", "confirmed"), ("Requests to repeaters answered", "answered"), ("Airtime efficiency (100% = ideal)", "efficiency")]
+
+
+def final(t):
+    kinds = ("today", "stage 1", "native")
+    rows = [[name, *(share(t["final", f"{level}/{kind}"][field]) for level in ("quiet", "medium", "busy") for kind in kinds)] for name, field in MAIN]
+    return grid(["Higher is better", "Quiet: today", "Stage 1", "Version 2", "Medium: today", "Stage 1", "Version 2", "Busy: today", "Stage 1", "Version 2"], rows)
+
+
+COLUMNS = [("Group messages reach", "group_reach"), ("Worst served", "worst_served"), ("Private, confirmed in 30 s", "confirmed_in_30s"), ("Private, confirmed", "confirmed"),
+           ("Requests answered", "answered"), ("Airtime efficiency", "efficiency")]
+
+
+def vary(t):
+    rows = []
+    for level in ("quiet", "medium", "busy"):
+        x = [t["final", f"{level}/{kind}"] for kind in ("today", "stage 1")]
+        rows.append([f"**Hubs, {level} traffic**", *(pairs(x, f) for _, f in COLUMNS), share(x[1]["not_worse"])])
+    for name in summarise.ex.VARIED:
+        if name != "hubs":
+            x = [t["vary", f"{name}/{kind}"] for kind in ("today", "stage 1")]
+            rows.append([name[0].upper() + name[1:], *(pairs(x, f) for _, f in COLUMNS), share(x[1]["not_worse"])])
+    return grid(["Today → stage 1", *(c for c, _ in COLUMNS), "Nobody worse off"], rows)
+
+
+ALONE_NAMES = {"retries": "Hop retries ([#2670](https://github.com/meshcore-dev/MeshCore/pull/2670))", "retries, detours": "Hop retries and detours", "timers": "New retry timers",
+               "turns": "Taking turns, leaving out relays, home repeaters (patches 0001, 0006)", "turns, first": "The same, private first, listening before sending (0001, 0002, 0006)",
+               "turns, first, half": "The same, on half of the nodes", "turns, first, retries": "Everything but the new timers"}
+
+
+def alone(t):
+    def row(name, r):
+        return [name, *(share(r[f]) for _, f in COLUMNS), share(r["not_worse"]) if name[0] != "*" or "Stage" in name else ""]
+    return grid(["Added to today's firmware", *(c for c, _ in COLUMNS), "Nobody worse off"],
+                [row("*Nothing*", t["update", "0%/today"]), *(row(n, t["alone", k]) for k, n in ALONE_NAMES.items()), row("**All of Stage 1**", t["update", "100%"])])
+
+
+UPDATE_NAMES = {"0%/today": "Nobody", "people only": "Companions only", "25%": "A quarter of all, at random", "25%, hubs first": "A quarter, the best-connected repeaters first",
+                "50%": "Half", "75%": "Three quarters", "repeaters only": "All repeaters, no companions", "100%": "**Everybody**"}
+
+
+def update(t):
+    return grid(["Who has updated", *(c for c, _ in COLUMNS), "Nobody worse off"],
+                [[n, *(share(t["update", k][f]) for _, f in COLUMNS), "" if k == "0%/today" else share(t["update", k]["not_worse"])] for k, n in UPDATE_NAMES.items()])
+
+
+def density_final(t):
+    rows = []
+    for key, name in (("half as many repeaters", "75 repeaters"), ("hubs", "150"), ("twice as many repeaters", "300")):
+        rows.append([name, *(pairs([t["vary", f"{key}/{kind}"] for kind in ("today", "stage 1")], f) for _, f in COLUMNS)])
+    return grid(["Today → stage 1", *(c for c, _ in COLUMNS)], rows)
+
+
+def short_ids_final(t):
+    rows = [("Today's firmware", "hubs/today"), ("Stage 1, 1-byte IDs", "hubs/stage 1"), ("Stage 1, 2-byte IDs", "2-byte IDs/stage 1")]
+    return grid(["Hubs, medium traffic", *(c for c, _ in COLUMNS)], [[name, *(share(t["vary", key][f]) for _, f in COLUMNS)] for name, key in rows])
+
+
+def totals(t):
+    n = summarise.totals()
+    return grid(["Simulated so far", ""], [["Runs", f"{n['runs']:,}"], ["Hours of network time", f"{n['hours']:,.0f}"], ["Messages followed from sender to recipients", f"{n['messages'] / 1e6:.1f} million"]])
+
+
 def switching():
     out = subprocess.run([str(summarise.ex.HERE / "switching")], capture_output=True, text=True, check=True).stdout
     (summarise.ex.HERE / "results/switching.csv").write_text(out)
@@ -242,9 +190,10 @@ def switching():
 
 if __name__ == "__main__":
     t = summarise.table()
-    tables = dict(main=main_table(t), parts=parts(t), patches=patches(t), switching=switching(), homes=homes(t), prototype=prototype(t), hubs=hubs(t), airtime=airtime(t), density=airtime(t, DENSITY_NAMES), window=window(t), in_turn=in_turn(t), guard=guard(t), best=best(t), summary=summary_table(t), changeover=changeover(t), density_best=density_best(t), native=native(t), short_ids=short_ids(t))
-    for path in (ROOT / "README.md", ROOT / "docs/stage-1.md", ROOT / "docs/stage-2.md", ROOT / "docs/real-networks.md", ROOT / "docs/operators.md", ROOT / "patches/README.md"):
+    tables = dict(switching=switching(), hubs=hubs(t), airtime=airtime(t), density=airtime(t, DENSITY_NAMES), window=window(t), in_turn=in_turn(t), guard=guard(t), changeover=changeover(t),
+                  final=final(t), vary=vary(t), alone=alone(t), update=update(t), density_final=density_final(t), short_ids_final=short_ids_final(t), totals=totals(t))
+    for path in (ROOT / "README.md", ROOT / "docs/stage-1.md", ROOT / "docs/stage-2.md", ROOT / "docs/real-networks.md", ROOT / "docs/operators.md", ROOT / "patches/README.md", ROOT / "simulator/README.md"):
         text = path.read_text()
-        new = re.sub(r"(<!-- table: (\w+) -->\n).*?(\n<!-- end -->)", lambda m: m[1] + tables[m[2]] + m[3], text, flags=re.S)
+        new = re.sub(r"(<!-- table: (\w+) -->\n)[^<]*(<!-- end -->)", lambda m: m[1] + tables[m[2]] + "\n" + m[3], text)
         path.write_text(new)
         print(path.relative_to(ROOT), "updated" if new != text else "unchanged")
