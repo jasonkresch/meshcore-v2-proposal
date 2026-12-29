@@ -22,14 +22,14 @@ Everything is in this repository: every run in [`results/raw.jsonl.gz`](results/
 <!-- table: totals -->
 | Simulated so far |  |
 |---|---:|
-| Runs | 7,351 |
-| Hours of network time | 21,380 |
+| Runs | 7,544 |
+| Hours of network time | 21,544 |
 | Messages followed from sender to recipients | 5.8 million |
 <!-- end -->
 
 The groups in `experiments.py` that matter for the proposal are `mixed` (each part of the proposal, on three kinds of networks, with 25 to 100% of the repeaters updated), `where` (updated at random, the best-connected ones first or last, or in one area only), `final` (three levels of traffic), `vary` (other networks and habits), `update` (repeaters and people updated together), `alone` (each change by itself) and `change` (after repeaters vanish or people move). The others led up to them.
 
-Four newer groups are described in [Large networks](../docs/large-networks.md): `large` (125 to 1,000 repeaters), `shapes` (other networks of 1,000), `start` (senders that repeat a flood if nobody passes it on) and `lists` (neighbour lists with a limit). `large` and `shapes` use `meshsim_large`, the same program with room for 1,500 nodes. It leaves out signals that are more than 25 dB too weak to be received.
+Four newer groups are described in [Large networks](../docs/large-networks.md): `large` (125 to 1,000 repeaters), `shapes` (other networks of 1,000), `start` (senders that repeat a flood if nobody passes it on) and `lists` (neighbour lists with a limit). [`frontier.py`](frontier.py) compares limits for floods by what gets lost. These use `meshsim_large`, the same program with room for 1,500 nodes. It leaves out signals that are more than 25 dB too weak to be received.
 
 ## What the model covers
 

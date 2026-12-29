@@ -122,7 +122,7 @@ Every group message, advert and first contact uses airtime on all channels that 
 - **Send adverts rarely,** and keep `flood.max.advert` low.
 - **Signs of a network that is too busy:** apps often show that no repeater was heard passing on a message, and your repeater receives packets for more than a quarter of the time.
 
-**What is planned:** repeaters that [limit floods by themselves](large-networks.md#the-automatic-limit), depending on how busy the channel is and how many repeaters are around. Then none of this has to be set by hand. Regions can still be used where people want a fixed border.
+**What is planned:** repeaters that [limit floods by themselves](large-networks.md#the-automatic-limit), depending on how busy the channel is. In a quiet network they change nothing. Then none of this has to be set by hand. Regions can still be used where people want a fixed border.
 
 ## When to change a setting
 

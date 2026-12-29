@@ -134,12 +134,12 @@ REGIONS = dict(radius=15, radius_all=1)                        # nobody's floods
 NEAR_FIRST = dict(near_first=10)                               # private messages and requests look for the other end nearby first
 # The busier the channel, the shorter the distance from which a repeater passes floods on, but never less than 'local'
 BY_DISTANCE = dict(budget=2, budget_from=.05, budget_to=.2, far_from=10)
-# What the proposal recommends. Every repeater measures for how much of the last minute the channel was in use, and works out from that how far
-# floods may have come. At 25 to 40%, that is the distance that has 50 other repeaters in it. Quieter: further, in proportion. Busier: shorter.
-# Private messages may have come 8 times as far, and repeaters' adverts half as far.
-AUTOMATIC = dict(steer=2, steer_power=1, steer_to=.25, steer_full=1.6, reach_count=50, reach_most=100, reach_requests=1, reach_private=8, reach_adverts=.5, near_auto=1)
-# The same without positions: 3 hops at 25 to 40%, and at least 1
-AUTOMATIC_HOPS = dict(steer=1, steer_power=1, steer_to=.25, steer_full=1.6, far_hops=3, reach_most=100, reach_requests=1, reach_private=8, reach_adverts=.5)
+# What the proposal recommends. Every repeater measures for how much of the last minute the channel was in use. The number of repeaters that a flood may
+# have crossed is 1.8 divided by that: 18 at 10%, 3 at 60%, 2 at 90%, and at least 1. Requests may have crossed twice as many, private messages and
+# their answers three times, and repeaters' adverts a quarter. See frontier.py for how this was chosen
+AUTOMATIC = dict(steer=1, steer_power=1, steer_full=1, far_hops=3, steer_to=.6, reach_most=100, reach_adverts=.25, reach_requests=2, reach_private=3)
+# The best rule found that goes by distance. It needs positions in packets
+BY_POSITION = dict(steer=2, steer_power=3, steer_full=1, steer_to=.6, reach_count=50, near_auto=1, reach_most=100, reach_adverts=.25, reach_requests=8, reach_private=8)
 # Whoever starts a flood sends the same packet again if no repeater is heard passing it on, and so do repeaters that got it straight from there
 BETTER_START = dict(first_hop=2, second_hop=1)
 # ... in companions only, while all repeaters have today's firmware
@@ -148,7 +148,8 @@ GROWTH = {"today": dict(mode=TODAY), "1 logic": FOUR_PARTS["1 logic"], "2 maps":
           "companions": COMPANIONS, "1 + first hop": FOUR_PARTS["1 logic"] | BETTER_START, "all + first hop": ALL_PARTS | BETTER_START,
           "today, regions": dict(REGIONS, mode=TODAY), "companions, regions": COMPANIONS | REGIONS, "all + first hop, regions": ALL_PARTS | BETTER_START | REGIONS,
           "all + first hop, by distance": ALL_PARTS | BETTER_START | NEAR_FIRST | BY_DISTANCE,
-          "1 + first hop, automatic": FOUR_PARTS["1 logic"] | BETTER_START | AUTOMATIC_HOPS, "all + first hop, automatic": ALL_PARTS | BETTER_START | AUTOMATIC}
+          "1 + first hop, automatic": FOUR_PARTS["1 logic"] | BETTER_START | AUTOMATIC, "all + first hop, automatic": ALL_PARTS | BETTER_START | AUTOMATIC,
+          "all + first hop, by position": ALL_PARTS | BETTER_START | BY_POSITION}
 REMEDIES = {"at most 8 hops": dict(hop_limit=8), "at most 5 hops": dict(hop_limit=5)}
 
 
@@ -179,7 +180,7 @@ def experiments():
     # The same, but the area stays the same while more and more repeaters and people move in. 'Local' is always the distance that has as many repeaters in it
     for level, all_seeds in (("quiet", (16, 12, 6, 4)), ("medium", (8, 6, 4, 3))):
         for size, seeds in zip((125, 250, 500, 1000), all_seeds):
-            for name in ("today", "all + first hop", "all + first hop, by distance", "1 + first hop, automatic", "all + first hop, automatic"):
+            for name in ("today", "all + first hop", "all + first hop, by distance", "1 + first hop, automatic", "all + first hop, automatic", "all + first hop, by position"):
                 yield "denser", f"{size}/{level}/{name}", seeds, large(size, level) | GROWTH[name] | dict(neighbours=5 * size / 125, local_radius=10 * (125 / size) ** .5, hours=.5)
     # What do the four parts add if floods get a better start?
     for shape, network in SHAPES.items():

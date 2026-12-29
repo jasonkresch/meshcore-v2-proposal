@@ -9,6 +9,7 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 from matplotlib.lines import Line2D
 
+import frontier as losses
 import summarise
 
 OUT = Path(__file__).parent.parent / "docs/figures"
@@ -254,8 +255,8 @@ def recovery(rows):
     save(fig, "recovery")
 
 
-GROWTH = {"today": ("Current firmware", COLOURS["Current firmware"]), "1 + first hop, automatic": ("Part 1, limit by hops", COLOURS["Parts 1 and 2"]),
-          "all + first hop, automatic": ("All parts, limit by distance", COLOURS["All four parts"])}
+GROWTH = {"today": ("Current firmware", COLOURS["Current firmware"]), "1 + first hop, automatic": ("Part 1 with the limit", COLOURS["Parts 1 and 2"]),
+          "all + first hop, automatic": ("All parts with the limit", COLOURS["All four parts"])}
 
 
 def growth(rows):
@@ -282,7 +283,42 @@ def growth(rows):
     save(fig, "growth")
 
 
+def frontier(total):
+    """What gets lost with stricter and looser limits."""
+    def point(rule):
+        r = total["check", rule]
+        late = (r["confirmed"] - r["in_30s"]) / 3
+        return 100 * (1 - (r["nearby"] + r["everybody"]) / 2), 100 * (1 - r["confirmed"] + late + 1 - r["answered"]) / 2
+    fig, ax = plt.subplots(figsize=(7.2, 3.9))
+    blue, green, orange, grey = "#1f6fd1", COLOURS["Parts 1 and 2"], COLOURS["Current firmware"], "#6b6b6b"
+    hops = [f"hops {v}" for v in (.3, .6, .9, 1.2)] + ["proposed", "hops 2.7", "hops 4", "no limit"]
+    far = [f"distance {u}%" for u in (25, 40, 60, 90)] + ["no limit"]
+    for rules, colour, name in ((far, green, "Limit by distance"), (hops, blue, "Limit by hops")):
+        xs, ys = zip(*map(point, rules))
+        ax.plot(xs, ys, color=colour, lw=1.8, marker="o", ms=4.5, mec="white", mew=.9, zorder=3, label=name)
+    marks = {"today": ("Current firmware", orange, (-82, -3)), "no limit": ("No limit", grey, (-6, 9)), "proposed": ("Proposed", blue, (-6, -15)), "draft 12, distance": ("Draft 12, by distance", green, (8, -3)), "part 1, proposed": ("Proposed, part 1 only", blue, (-30, 9)), "part 1, no limit": ("No limit, part 1 only", grey, (8, -3))}
+    for rule, (name, colour, offset) in marks.items():
+        x, y = point(rule)
+        ax.plot([x], [y], "o", color=colour, ms=8, mec="white", mew=1.2, zorder=4)
+        ax.annotate(name, (x, y), xytext=offset, textcoords="offset points", fontsize=7.6, color="#1c1c1c")
+    ax.annotate("Better", (.075, .1), xytext=(.17, .23), xycoords="axes fraction", textcoords="axes fraction", fontsize=8, color=grey, arrowprops=dict(arrowstyle="->", color=grey, lw=1))
+    ax.set_xlabel("Group messages lost", fontsize=8)
+    ax.set_ylabel("Private messages and requests lost", fontsize=8)
+    ax.xaxis.set_major_formatter(lambda v, _: f"{v:.0f}%")
+    ax.yaxis.set_major_formatter(lambda v, _: f"{v:.0f}%")
+    ax.set_xlim(10, None)
+    ax.set_ylim(0, None)
+    ax.grid(color="#e4e4e4", lw=.7)
+    ax.tick_params(labelsize=7.5, length=0)
+    for side in ("top", "right", "left"):
+        ax.spines[side].set_visible(False)
+    ax.legend(frameon=False, fontsize=7.8, loc="upper left")
+    fig.tight_layout()
+    save(fig, "frontier")
+
+
 if __name__ == "__main__":
+    frontier(losses.table()[0])
     rows = summarise.table()
     growth(rows)
     by_traffic(rows)

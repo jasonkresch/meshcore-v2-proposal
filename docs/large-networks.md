@@ -15,52 +15,126 @@ The result is an [automatic limit for floods](#the-automatic-limit) and a [bette
 
 ## The automatic limit
 
-Every repeater measures for how much of the last minute the channel was in use, by listening five times a second. From that it works out its **reach**: how far a flood may have come if the repeater is to pass it on.
+Every repeater measures for how much of the last minute the channel was in use, by listening five times a second. The more it is in use, the fewer repeaters a flood may have crossed if this one is to pass it on. For group messages, the number is **1.8 divided by the channel use**:
 
-| Channel in use | Reach by distance, if the packet says where it started | Reach by hops, if not |
-|---|---|---|
-| 5% | 5 times the distance that has 50 repeaters in it | 15 |
-| 10% | 2.5 times | 7 |
-| 15% | 1.7 times | 5 |
-| 25 to 40% | that distance | 3 |
-| 60% | two thirds of it | 2 |
-| 80% | half of it | 1 |
+| Channel in use | Group messages | Requests and logins | Private messages, receipts, returned routes | Adverts of repeaters |
+|---|---:|---:|---:|---:|
+| 10% | 18 repeaters | 36 | 54 | 4 |
+| 20% | 9 | 18 | 27 | 2 |
+| 30% | 6 | 12 | 18 | 1 |
+| 60% | 3 | 6 | 9 | 0 |
+| 90% | 2 | 4 | 6 | 0 |
 
-- **Adverts of repeaters** have half of this reach. **Group messages and requests** have all of it. **Private messages, receipts and returned routes** have 8 times as much. Packets on a known route are not limited.
-- **The repeaters that hear the sender** always pass a flood on, unless all of their neighbours already have it.
-- **Private messages and requests first look nearby:** the first flood goes no further than the reach that the sender's own radio has worked out, the second one three times as far, and any later one has no limit from the sender. This is only possible by distance.
-- **The distance is counted in repeaters, not in kilometres.** That is why it adjusts itself to the density.
+- **A flood to one person finds a route,** and the messages after it can use that route. If it is dropped, it is sent again. A group message is flooded every time. That is why floods to one person may travel further.
+- **Packets on a known route** are not floods, and are not limited.
+- **The repeaters that hear the sender** always pass a flood on, unless all of their neighbours already have it. So "0" in the table means that only they do.
+- **In a quiet network, nothing changes.** No flood gets as far as the limit.
+- **Nothing new is needed in any packet.** The path says how many repeaters a flood has crossed, and the type of a packet is not encrypted.
+
+The limit is similar to pull request [#1938](https://github.com/meshcore-dev/MeshCore/pull/1938), which lowers the hop limits of group messages and adverts while a repeater is busy.
+
+## How strict should the limit be?
+
+Low channel use is not a goal. Airtime that nobody uses is wasted. A limit is only worth it while more traffic would cause more losses than it prevents. So the rules were compared by **what gets lost**:
+
+- **Group messages.** Half of the value of a message is in the people nearby, and half in all others.
+- **Private messages.** One that is never confirmed counts in full, and one that takes longer than 30 seconds as a third.
+- **Requests** without an answer count as a third of a private message.
+
+How many lost group messages is one lost private message worth? That is an opinion. The comparison was made with 3, 10 and 30, for the traffic of an average person in the simulations. A group message counts as lost if it reaches nobody, and partly if it reaches some.
+
+![Losses with different limits](figures/frontier.png)
+
+45 rules were tried on 26 networks of 8 kinds, from quiet to very busy. The best ones were then compared on 26 new networks of the same kinds, so that the choice isn't just luck. These are the results of the second comparison. All rules include all four parts and a better start, unless the name says otherwise:
+
+<!-- table: frontier -->
+| Limit | Private messages confirmed | ... in 30 s | Requests answered | Group messages reach people nearby | ... everybody | Channel in use | ... at the busiest tenth | Losses if a private message counts 3 | 10 | 30 |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| Today's firmware | 56% | 46% | 51% | 64% | 63% | 37% | 58% | 0.40 | 0.91 | 2.36 |
+| No limit | 92% | 61% | 77% | 81% | 78% | 44% | 69% | 0.19 | 0.41 | 1.02 |
+| **The proposed limit** | 98% | 80% | 85% | 84% | 60% | 32% | 57% | 0.19 | 0.31 | 0.65 |
+| ... requests like group messages | 98% | 80% | 81% | 87% | 66% | 31% | 56% | 0.18 | 0.32 | 0.72 |
+| ... private messages like requests | 97% | 80% | 84% | 85% | 62% | 32% | 57% | 0.19 | 0.32 | 0.70 |
+| ... requests like private messages | 97% | 77% | 85% | 82% | 57% | 34% | 59% | 0.21 | 0.34 | 0.71 |
+| Draft 12, by hops | 100% | 85% | 78% | 84% | 57% | 28% | 51% | 0.21 | 0.35 | 0.76 |
+| Draft 12, by distance | 99% | 85% | 63% | 92% | 45% | 18% | 38% | 0.25 | 0.48 | 1.12 |
+| The best limit by distance | 98% | 76% | 81% | 89% | 72% | 27% | 53% | 0.16 | 0.31 | 0.74 |
+| Part 1 only, no limit | 86% | 59% | 71% | 80% | 76% | 46% | 69% | 0.23 | 0.50 | 1.28 |
+| **Part 1 only, the proposed limit** | 93% | 75% | 78% | 82% | 58% | 34% | 55% | 0.23 | 0.41 | 0.93 |
+| The proposed limit, half of all radios updated | 82% | 64% | 70% | 75% | 66% | 36% | 59% | 0.27 | 0.55 | 1.36 |
+<!-- end -->
+
+- **No limit at all** loses fewer group messages, but about five times as many private messages.
+- **The limits of draft 12 were too strict.** They kept the channel emptier than necessary, and lost group messages and requests for a small gain in private messages.
+- **The proposed limit** has the lowest losses of all limits by hops if a private message counts 10 or 30 times as much as a group message, or nearly so. The optimum is flat: rules that are somewhat stricter or looser are nearly as good. If it counts only 3 times as much, having no limit is just as good.
+- **How much channel use is right?** With the proposed limit, the busiest tenth of the repeaters hear the channel in use for a bit more than half of the time, on average over these networks. Beyond that, collisions cost more than the additional floods are worth.
+
+In networks that are larger and busier still, with 1,000 repeaters:
+
+<!-- table: frontier_large -->
+| Limit | Private messages confirmed | ... in 30 s | Requests answered | Group messages reach people nearby | ... everybody | Channel in use | ... at the busiest tenth | Losses if a private message counts 3 | 10 | 30 |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| Today's firmware | 38% | 26% | 23% | 39% | 32% | 59% | 86% | 0.64 | 1.39 | 3.53 |
+| No limit | 77% | 33% | 36% | 62% | 42% | 62% | 92% | 0.47 | 1.01 | 2.54 |
+| **The proposed limit** | 93% | 66% | 57% | 69% | 18% | 49% | 80% | 0.41 | 0.72 | 1.60 |
+| ... requests like group messages | 97% | 73% | 44% | 75% | 21% | 46% | 77% | 0.41 | 0.76 | 1.77 |
+| ... private messages like requests | 93% | 69% | 53% | 72% | 19% | 47% | 78% | 0.41 | 0.74 | 1.68 |
+| ... requests like private messages | 90% | 59% | 57% | 65% | 14% | 51% | 82% | 0.45 | 0.78 | 1.73 |
+| Draft 12, by hops | 97% | 71% | 37% | 63% | 14% | 46% | 75% | 0.48 | 0.87 | 1.98 |
+| Draft 12, by distance | 99% | 78% | 38% | 86% | 13% | 30% | 58% | 0.41 | 0.77 | 1.81 |
+| The best limit by distance | 96% | 70% | 56% | 73% | 29% | 44% | 76% | 0.37 | 0.67 | 1.53 |
+| Part 1 only, no limit | 65% | 37% | 32% | 58% | 41% | 64% | 92% | 0.51 | 1.10 | 2.79 |
+| **Part 1 only, the proposed limit** | 89% | 70% | 50% | 67% | 17% | 50% | 79% | 0.44 | 0.80 | 1.82 |
+| The proposed limit, half of all radios updated | 72% | 52% | 42% | 56% | 26% | 53% | 82% | 0.50 | 0.99 | 2.38 |
+<!-- end -->
+
+The programs are in [`simulator/frontier.py`](../simulator/frontier.py), and all results in [`frontier.csv`](../simulator/results/frontier.csv).
+
+## Hops or distance?
+
+Draft 12 proposed to limit floods by distance as soon as version 2 is in use. The distance was counted in repeaters: a flood went no further than the nearest 50 of them. That needed 5 more bytes in every flood, with a position.
+
+That comparison was not fair. The limit by distance had been tested together with all four parts, and the one by hops only with part 1. Under equal conditions, and with the best rule of each kind:
+
+- **Distance loses fewer group messages** (19% instead of 28%), because hops are a poor measure of how far away something is. Where hubs cover much ground, more than half of a network of 1,000 repeaters is within 5 hops.
+- **Hops lose fewer private messages and requests** (11% instead of 14%).
+- **So it depends on the opinion.** Distance is better if a lost private message counts as 3 group messages, both are equal at 10, and hops are better at 30.
+- **In networks with 1,000 repeaters in a larger area, distance is clearly better** ([results](#what-helps-in-a-larger-network)). With little traffic, group messages reached 65% of all people instead of 33%, and as many private messages were confirmed. Only fewer requests were answered (74% instead of 85%).
+
+The proposal uses hops as the first step. Both are far better than today, and a limit by hops works in every packet of today, with nothing to agree on. In the simulation, every repeater knew all positions, and how many others are around it, which it would not in practice.
+
+**Distance can be added later without a new field in the packet.** The path starts with the ID of the first repeater, and the advert of that repeater contains its position. A repeater that knows this position could use the distance, and otherwise the hops. With IDs of 1 byte, several repeaters often have the same one, so this needs longer IDs. It has not been simulated.
 
 ## A network that grows gets worse for everybody
 
-**A larger area.** "By hops" is part 1 with a better start and the limit by hops. "By distance" is all four parts with a better start and the limit by distance.
+**A larger area.** Both "part 1" and "all parts" include a better start and the automatic limit.
 
 <!-- table: growth -->
-| Repeaters. Today → by hops → by distance | Group messages reach people nearby | ... everybody | Private messages nearby: confirmed in 30 s | ... confirmed | Private messages far away: confirmed | Requests answered | Channel in use |
+| Repeaters. Today → part 1 → all parts | Group messages reach people nearby | ... everybody | Private messages nearby: confirmed in 30 s | ... confirmed | Private messages far away: confirmed | Requests answered | Channel in use |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| **Little traffic,** 125 | 88% → 94% → 97% | 87% → 92% → 92% | 64% → 92% → 96% | 71% → 99% → 100% | 79% → 100% → 100% | 65% → 93% → 95% | 6% → 8% → 6% |
-| 250 | 81% → 90% → 97% | 80% → 79% → 70% | 54% → 93% → 99% | 61% → 100% → 100% | 63% → 94% → 100% | 61% → 87% → 89% | 13% → 13% → 9% |
-| 500 | 71% → 84% → 94% | 70% → 55% → 42% | 60% → 88% → 99% | 63% → 93% → 100% | 53% → 94% → 100% | 52% → 77% → 73% | 22% → 20% → 10% |
-| 1000 | 56% → 75% → 93% | 53% → 25% → 21% | 52% → 88% → 97% | 59% → 99% → 100% | 50% → 94% → 91% | 47% → 66% → 61% | 34% → 25% → 11% |
-| **Four times as much,** 125 | 75% → 85% → 92% | 75% → 76% → 67% | 61% → 78% → 88% | 67% → 96% → 100% | 58% → 94% → 96% | 58% → 83% → 84% | 21% → 21% → 16% |
-| 250 | 58% → 73% → 86% | 56% → 44% → 34% | 48% → 73% → 82% | 56% → 97% → 100% | 39% → 87% → 84% | 47% → 67% → 62% | 35% → 28% → 19% |
-| 500 | 44% → 60% → 83% | 39% → 19% → 18% | 36% → 73% → 84% | 45% → 95% → 99% | 25% → 90% → 77% | 31% → 47% → 50% | 44% → 33% → 20% |
-| 1000 | 35% → 48% → 77% | 24% → 6% → 7% | 32% → 64% → 76% | 38% → 90% → 99% | 11% → 66% → 61% | 16% → 29% → 38% | 48% → 37% → 23% |
+| **Little traffic,** 125 | 88% → 94% → 97% | 87% → 93% → 96% | 64% → 95% → 98% | 71% → 99% → 100% | 79% → 100% → 100% | 65% → 92% → 98% | 6% → 9% → 7% |
+| 250 | 81% → 92% → 94% | 80% → 83% → 89% | 54% → 93% → 91% | 61% → 99% → 99% | 63% → 95% → 100% | 61% → 88% → 95% | 13% → 15% → 14% |
+| 500 | 71% → 86% → 88% | 70% → 64% → 69% | 60% → 90% → 94% | 63% → 97% → 100% | 53% → 100% → 100% | 52% → 90% → 92% | 22% → 23% → 21% |
+| 1000 | 56% → 77% → 79% | 53% → 32% → 33% | 52% → 86% → 90% | 59% → 95% → 99% | 50% → 58% → 90% | 47% → 79% → 85% | 34% → 29% → 27% |
+| **Four times as much,** 125 | 75% → 86% → 90% | 75% → 80% → 85% | 61% → 79% → 85% | 67% → 96% → 99% | 58% → 92% → 100% | 58% → 88% → 95% | 21% → 24% → 21% |
+| 250 | 58% → 75% → 76% | 56% → 50% → 50% | 48% → 75% → 72% | 56% → 95% → 99% | 39% → 75% → 91% | 47% → 74% → 83% | 35% → 33% → 32% |
+| 500 | 44% → 62% → 63% | 39% → 22% → 21% | 36% → 61% → 64% | 45% → 89% → 95% | 25% → 53% → 73% | 31% → 60% → 66% | 44% → 38% → 36% |
+| 1000 | 35% → 57% → 57% | 24% → 9% → 8% | 32% → 62% → 53% | 38% → 87% → 90% | 11% → 26% → 31% | 16% → 49% → 54% | 48% → 39% → 37% |
 <!-- end -->
 
 **The same area, denser:**
 
 <!-- table: growth_denser -->
-| Repeaters. Today → by hops → by distance | Group messages reach people nearby | ... everybody | Private messages nearby: confirmed in 30 s | ... confirmed | Private messages far away: confirmed | Requests answered | Channel in use |
+| Repeaters. Today → part 1 → all parts | Group messages reach people nearby | ... everybody | Private messages nearby: confirmed in 30 s | ... confirmed | Private messages far away: confirmed | Requests answered | Channel in use |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| **Little traffic,** 125 | 87% → 94% → 97% | 87% → 92% → 91% | 62% → 90% → 93% | 66% → 97% → 100% | 67% → 100% → 100% | 59% → 89% → 93% | 6% → 8% → 6% |
-| 250 | 84% → 94% → 98% | 83% → 85% → 74% | 63% → 84% → 98% | 76% → 98% → 100% | 100% → 100% → 100% | 66% → 85% → 76% | 19% → 20% → 12% |
-| 500 | 68% → 88% → 98% | 68% → 64% → 42% | 79% → 100% → 100% | 79% → 100% → 100% | 43% → 100% → 100% | 63% → 77% → 50% | 47% → 40% → 21% |
-| 1000 | 52% → 79% → 98% | 51% → 33% → 26% | 54% → 86% → 98% | 65% → 98% → 100% | 17% → 100% → 100% | 33% → 47% → 36% | 80% → 64% → 35% |
-| **Four times as much,** 125 | 74% → 82% → 91% | 73% → 73% → 69% | 60% → 81% → 86% | 64% → 94% → 100% | 62% → 100% → 100% | 65% → 79% → 81% | 22% → 22% → 17% |
-| 250 | 59% → 74% → 89% | 57% → 46% → 38% | 62% → 78% → 90% | 68% → 96% → 100% | 38% → 100% → 100% | 45% → 61% → 52% | 47% → 42% → 27% |
-| 500 | 39% → 62% → 89% | 34% → 21% → 21% | 41% → 83% → 87% | 49% → 98% → 99% | 30% → 100% → 90% | 22% → 29% → 32% | 77% → 63% → 41% |
-| 1000 | 30% → 48% → 85% | 23% → 6% → 12% | 26% → 63% → 84% | 33% → 96% → 99% | 8% → 63% → 71% | 7% → 10% → 17% | 92% → 83% → 60% |
+| **Little traffic,** 125 | 87% → 94% → 97% | 87% → 92% → 96% | 62% → 94% → 100% | 66% → 97% → 100% | 67% → 100% → 100% | 59% → 90% → 98% | 6% → 9% → 7% |
+| 250 | 84% → 92% → 95% | 83% → 84% → 91% | 63% → 81% → 96% | 76% → 95% → 100% | 100% → 100% → 100% | 66% → 94% → 97% | 19% → 24% → 20% |
+| 500 | 68% → 89% → 93% | 68% → 73% → 70% | 79% → 90% → 89% | 79% → 100% → 100% | 43% → 100% → 100% | 63% → 78% → 93% | 47% → 43% → 43% |
+| 1000 | 52% → 86% → 89% | 51% → 39% → 40% | 54% → 91% → 94% | 65% → 100% → 100% | 17% → 67% → 100% | 33% → 66% → 75% | 80% → 67% → 67% |
+| **Four times as much,** 125 | 74% → 83% → 88% | 73% → 77% → 82% | 60% → 89% → 91% | 64% → 98% → 100% | 62% → 100% → 100% | 65% → 89% → 98% | 22% → 25% → 22% |
+| 250 | 59% → 74% → 77% | 57% → 49% → 50% | 62% → 80% → 80% | 68% → 96% → 99% | 38% → 100% → 100% | 45% → 73% → 84% | 47% → 47% → 46% |
+| 500 | 39% → 69% → 70% | 34% → 24% → 22% | 41% → 75% → 68% | 49% → 95% → 97% | 30% → 60% → 70% | 22% → 48% → 53% | 77% → 66% → 66% |
+| 1000 | 30% → 66% → 66% | 23% → 11% → 10% | 26% → 72% → 74% | 33% → 96% → 99% | 8% → 44% → 43% | 7% → 23% → 26% | 92% → 81% → 81% |
 <!-- end -->
 
 With today's firmware, eight times as many repeaters mean more than five times as much traffic on the channel around each of them, although nobody sends more. Most of it comes from far away. In a denser area it is worse, because every repeater also hears more of the others. None of the four parts of the proposal changes that by itself.
@@ -99,10 +173,10 @@ Little traffic:
 | All four parts, better start, regions | 96% | 13% | 96% | 100% | 3% | 48% | 9% | 18% |
 | All four parts, better start, at most 8 hops | 88% | 52% | 82% | 99% | 59% | 74% | 29% | 67% |
 | ... at most 5 hops | 89% | 43% | 89% | 97% | 29% | 69% | 21% | 45% |
-| ... shorter distance when busy, but always 10 times the range of a link | 95% | 32% | 98% | 100% | 97% | 67% | 14% | 34% |
-| **Part 1, better start, automatic limit by hops** | 75% | 25% | 88% | 99% | 94% | 66% | 25% | 72% |
-| **All four parts, better start, automatic limit by distance** | 93% | 21% | 97% | 100% | 91% | 61% | 11% | 27% |
-| ... the same, on half of the radios | 74% | 42% | 77% | 85% | 77% | 68% | 27% | 70% |
+| **Part 1, better start, automatic limit** | 77% | 32% | 86% | 95% | 58% | 79% | 29% | 88% |
+| **All four parts, better start, automatic limit** | 79% | 33% | 90% | 99% | 90% | 85% | 27% | 70% |
+| ... the same, on half of the radios | 70% | 47% | 72% | 88% | 67% | 68% | 30% | 85% |
+| All four parts, better start, best limit by distance | 91% | 65% | 88% | 100% | 100% | 74% | 22% | 56% |
 <!-- end -->
 
 Four times as much:
@@ -120,17 +194,18 @@ Four times as much:
 | All four parts, better start, regions | 88% | 12% | 72% | 97% | 3% | 43% | 26% | 40% |
 | All four parts, better start, at most 8 hops | 70% | 20% | 53% | 88% | 18% | 41% | 40% | 68% |
 | ... at most 5 hops | 74% | 17% | 63% | 93% | 14% | 42% | 33% | 49% |
-| ... shorter distance when busy, but always 10 times the range of a link | 82% | 9% | 75% | 97% | 66% | 43% | 26% | 42% |
-| **Part 1, better start, automatic limit by hops** | 48% | 6% | 64% | 90% | 66% | 29% | 37% | 74% |
-| **All four parts, better start, automatic limit by distance** | 77% | 7% | 76% | 99% | 61% | 38% | 23% | 38% |
-| ... the same, on half of the radios | 52% | 12% | 50% | 73% | 43% | 35% | 38% | 72% |
+| **Part 1, better start, automatic limit** | 57% | 9% | 62% | 87% | 26% | 49% | 39% | 83% |
+| **All four parts, better start, automatic limit** | 57% | 8% | 53% | 90% | 31% | 54% | 37% | 73% |
+| ... the same, on half of the radios | 49% | 12% | 48% | 71% | 21% | 42% | 40% | 82% |
+| All four parts, better start, best limit by distance | 65% | 12% | 60% | 94% | 50% | 59% | 36% | 66% |
 <!-- end -->
 
-- **Limiting the distance matters most.** The four parts alone hardly help group messages in such a network.
-- **A better start is next.** It works with companions alone, while all repeaters keep today's firmware. Together with regions, that comes close to the best results here.
-- **Hops are a poor measure of distance.** Hubs cover so much ground that more than half of a network of 1,000 repeaters is within 5 hops of anybody. A limit by hops therefore saves less than one by distance. It has one advantage: a repeater can apply it without knowing any positions.
-- **The price** is that group messages and adverts from far away reach fewer people, and that fewer requests to repeaters further away are answered. In the denser area with 500 repeaters, 50% of all requests were answered with the limit by distance, and 63% today. Requests may need a longer reach than group messages.
+- **A better start** helps group messages most. It works with companions alone, while all repeaters keep today's firmware.
+- **A limit** protects private messages, and the group messages of the people nearby.
+- **Regions** do that too, and they exist today. But people in different regions can't find each other with a flood.
+- **The price** is that group messages and adverts from far away reach fewer people while the channel is busy.
 - **It works best if most repeaters have it,** because the others still pass everything on.
+- **Distance is a better measure than hops in such a network.** See [above](#hops-or-distance).
 
 ## What helps in a denser one
 
@@ -139,29 +214,25 @@ Four times as much:
 |---|---:|---:|---:|---:|---:|---:|---:|
 | Today's firmware, little traffic | 52% | 51% | 54% | 65% | 17% | 33% | 80% |
 | All four parts, better start, no limit | 72% | 66% | 54% | 93% | 100% | 45% | 90% |
-| ... limit by a distance that is always the same | 88% | 59% | 67% | 98% | 100% | 50% | 80% |
-| **Part 1, better start, automatic limit by hops** | 79% | 33% | 86% | 98% | 100% | 47% | 64% |
-| **All four parts, better start, automatic limit by distance** | 98% | 26% | 98% | 100% | 100% | 36% | 35% |
+| **Part 1, better start, automatic limit** | 86% | 39% | 91% | 100% | 67% | 66% | 67% |
+| **All four parts, better start, automatic limit** | 89% | 40% | 94% | 100% | 100% | 75% | 67% |
+| All four parts, better start, best limit by distance | 94% | 49% | 100% | 100% | 100% | 55% | 52% |
 | Today's firmware, four times as much | 30% | 23% | 26% | 33% | 8% | 7% | 92% |
 | All four parts, better start, no limit | 55% | 26% | 27% | 77% | 11% | 6% | 93% |
-| ... limit by a distance that is always the same | 60% | 23% | 34% | 83% | 22% | 11% | 92% |
-| **Part 1, better start, automatic limit by hops** | 48% | 6% | 63% | 96% | 63% | 10% | 83% |
-| **All four parts, better start, automatic limit by distance** | 85% | 12% | 84% | 99% | 71% | 17% | 60% |
+| **Part 1, better start, automatic limit** | 66% | 11% | 72% | 96% | 44% | 23% | 81% |
+| **All four parts, better start, automatic limit** | 66% | 10% | 74% | 99% | 43% | 26% | 81% |
+| All four parts, better start, best limit by distance | 63% | 9% | 71% | 99% | 42% | 31% | 74% |
 <!-- end -->
-
-- **A distance that is always the same is not enough.** In the first version of the rule, the limit never went below 10 times the range of a link. That worked in a larger network. In a denser one, more and more repeaters are within that distance.
-- **What is measured matters too.** That version counted only the packets that a repeater could read. On a crowded channel, most of the time is taken up by collisions, so it saw less than half of the traffic.
-- **Private messages can fill a channel as well.** They need a limit too, although a much higher one.
 
 Other shapes of networks with 1,000 repeaters, with little traffic:
 
 <!-- table: shapes -->
 | 1,000 repeaters. Today → better start → and automatic limit | Group messages reach people nearby | ... everybody | Private messages nearby: confirmed in 30 s | ... confirmed | Private messages far away: confirmed | Requests answered | Channel in use |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| Hubs, 3 neighbours on average | 56% → 73% → 90% | 53% → 65% → 20% | 52% → 59% → 97% | 63% → 91% → 100% | 50% → 90% → 94% | 45% → 79% → 75% | 28% → 33% → 9% |
-| Hubs, 10 | 52% → 74% → 94% | 50% → 70% → 22% | 67% → 76% → 99% | 73% → 97% → 100% | 42% → 79% → 100% | 40% → 69% → 44% | 48% → 57% → 16% |
-| Evenly spread, 5 | 72% → 92% → 97% | 67% → 85% → 31% | 85% → 85% → 98% | 95% → 100% → 100% | 88% → 100% → 100% | 69% → 94% → 91% | 47% → 52% → 13% |
-| Evenly spread, 10 | 69% → 91% → 97% | 66% → 80% → 28% | 78% → 71% → 97% | 94% → 100% → 100% | 82% → 100% → 100% | 67% → 87% → 87% | 65% → 75% → 20% |
+| Hubs, 3 neighbours on average | 56% → 73% → 75% | 53% → 65% → 28% | 52% → 59% → 93% | 63% → 91% → 100% | 50% → 90% → 88% | 45% → 79% → 86% | 28% → 33% → 22% |
+| Hubs, 10 | 52% → 74% → 83% | 50% → 70% → 34% | 67% → 76% → 94% | 73% → 97% → 100% | 42% → 79% → 88% | 40% → 69% → 76% | 48% → 57% → 39% |
+| Evenly spread, 5 | 72% → 92% → 90% | 67% → 85% → 32% | 85% → 85% → 95% | 95% → 100% → 100% | 88% → 100% → 100% | 69% → 94% → 97% | 47% → 52% → 29% |
+| Evenly spread, 10 | 69% → 91% → 94% | 66% → 80% → 35% | 78% → 71% → 99% | 94% → 100% → 100% | 82% → 100% → 91% | 67% → 87% → 97% | 65% → 75% → 44% |
 <!-- end -->
 
 ## The four parts with a better start
@@ -227,12 +298,11 @@ Sending longer lists in two packets gets back a part of it. Listing the most dep
 
 - MeshCore's phone app shows how many repeaters were heard passing on a channel message, and has a button to send it again if there were none.
 - Several forks send a flood again if nobody is heard passing it on, among them [OffbandMesh](https://github.com/OffbandMesh/meshcore-firmware/issues/2247), [EmberMesh](https://github.com/embermesh-rs/embermesh/pull/9) and [Spectra-Cascadia](https://github.com/jade-on-mesh/spectra-cascadia). The last one does so only near the sender. OffbandMesh reports measurements on real radios, where 7 of 9 relayed floods were lost if other traffic had been heard during the wait before sending, and 5 of 25 if not.
-- MeshCore issue [#3278](https://github.com/meshcore-dev/MeshCore/issues/3278) proposes to limit the airtime of floods and to drop those with many hops first. Pull request [#1938](https://github.com/meshcore-dev/MeshCore/pull/1938) lowers the hop limits of group messages and adverts while a repeater is busy. It has been open since March 2026. [#4054](https://github.com/meshcore-dev/MeshCore/issues/4054) proposes floods with a radius.
+- MeshCore issue [#3278](https://github.com/meshcore-dev/MeshCore/issues/3278) proposes to limit the airtime of floods and to drop those with many hops first. Pull request [#1938](https://github.com/meshcore-dev/MeshCore/pull/1938) comes close to the limit proposed here. It has been open since March 2026. [#4054](https://github.com/meshcore-dev/MeshCore/issues/4054) proposes floods with a radius.
 
 ## Limits of these results
 
 - They come from a simulator. None of this was tried on radios.
 - In real networks, an average flood was seen passing 23 to 54 different repeaters, against several hundred here. Observers don't see every relay, but part of the difference is probably real, because of regions, hop limits, and areas with weak links between them. So this is a bad case, not an average network.
 - Real regions have fixed borders. A circle around each sender is better than what they can do.
-- All repeaters are assumed to know their position, and the distance that has 50 others in it. In practice, adverts from the outer ones would not always arrive, because adverts are limited too. A repeater would then have to estimate the distance from the closer ones.
-- The values in the table of the automatic limit were chosen from a few trials on other random networks. They are not tuned.
+- The limit was chosen with this simulator, for this mix of traffic. Real networks may have another optimum. That is why it can be set.

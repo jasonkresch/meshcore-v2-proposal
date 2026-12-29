@@ -2,6 +2,7 @@
 """Fills in the result tables of the Markdown files, between <!-- table: name --> and <!-- end -->."""
 import re
 
+import frontier
 import summarise
 
 ROOT = summarise.ex.HERE.parent
@@ -227,8 +228,8 @@ FLOOD_COLUMNS = [("Group messages reach people nearby", "local_reach"), ("... ev
 LARGE_NAMES = {"today": "Today's firmware", "4 packets": "All four parts", "companions": "Today's repeaters, better start", "1 + first hop": "Part 1, better start", "all + first hop": "All four parts, better start",
                "today, regions": "Today's firmware, regions", "companions, regions": "Today's repeaters, better start, regions", "all + first hop, regions": "All four parts, better start, regions",
                "all + first hop, at most 8 hops": "All four parts, better start, at most 8 hops", "all + first hop, at most 5 hops": "... at most 5 hops",
-               "all + first hop, by distance": "... shorter distance when busy, but always 10 times the range of a link", "1 + first hop, automatic": "**Part 1, better start, automatic limit by hops**",
-               "all + first hop, automatic": "**All four parts, better start, automatic limit by distance**", "all + first hop, automatic, half": "... the same, on half of the radios"}
+               "1 + first hop, automatic": "**Part 1, better start, automatic limit**",
+               "all + first hop, automatic": "**All four parts, better start, automatic limit**", "all + first hop, automatic, half": "... the same, on half of the radios", "all + first hop, by position": "All four parts, better start, best limit by distance"}
 
 
 def growth(t, group):
@@ -237,12 +238,12 @@ def growth(t, group):
         for size in (125, 250, 500, 1000):
             row = [t[group, f"{size}/{level}/{k}"] for k in ("today", "1 + first hop, automatic", "all + first hop, automatic")]
             rows.append([f"**{name},** {size}" if size == 125 else str(size), *(pairs(row, f) for _, f in FLOOD_COLUMNS)])
-    return grid(["Repeaters. Today → by hops → by distance", *(c for c, _ in FLOOD_COLUMNS)], rows)
+    return grid(["Repeaters. Today → part 1 → all parts", *(c for c, _ in FLOOD_COLUMNS)], rows)
 
 
 def denser(t):
-    names = {"today": "Today's firmware", "all + first hop": "All four parts, better start, no limit", "all + first hop, by distance": "... limit by a distance that is always the same", "1 + first hop, automatic": "**Part 1, better start, automatic limit by hops**",
-             "all + first hop, automatic": "**All four parts, better start, automatic limit by distance**"}
+    names = {"today": "Today's firmware", "all + first hop": "All four parts, better start, no limit", "1 + first hop, automatic": "**Part 1, better start, automatic limit**",
+             "all + first hop, automatic": "**All four parts, better start, automatic limit**", "all + first hop, by position": "All four parts, better start, best limit by distance"}
     return grid(["1,000 repeaters where 125 were before", *(c for c, _ in FLOOD_COLUMNS)],
                 [[f"{name}, {what}" if key == "today" else name, *(share(t["denser", f"1000/{level}/{key}"][f]) for _, f in FLOOD_COLUMNS)] for level, what in (("quiet", "little traffic"), ("medium", "four times as much")) for key, name in names.items()])
 
@@ -289,9 +290,21 @@ def shapes(t):
     return grid(["1,000 repeaters. Today → better start → and automatic limit", *(c for c, _ in FLOOD_COLUMNS)], rows)
 
 
+RULES = {"today": "Today's firmware", "no limit": "No limit", "proposed": "**The proposed limit**", "1:1:3": "... requests like group messages", "1:2:2": "... private messages like requests", "1:3:3": "... requests like private messages",
+         "draft 12, hops": "Draft 12, by hops", "draft 12, distance": "Draft 12, by distance", "distance 60%": "The best limit by distance", "part 1, no limit": "Part 1 only, no limit", "part 1, proposed": "**Part 1 only, the proposed limit**",
+         "proposed, on half": "The proposed limit, half of all radios updated"}
+
+
+def losses(total, group):
+    fields = [("Private messages confirmed", "confirmed"), ("... in 30 s", "in_30s"), ("Requests answered", "answered"), ("Group messages reach people nearby", "nearby"), ("... everybody", "everybody"), ("Channel in use", "busy"), ("... at the busiest tenth", "busiest_tenth")]
+    rows = [[name, *(share(total[group, rule][f]) for _, f in fields), *(f"{total[group, rule][f'cost_{k}']:.2f}" for k in (3, 10, 30))] for rule, name in RULES.items() if (group, rule) in total]
+    return grid(["Limit", *(c for c, _ in fields), "Losses if a private message counts 3", "10", "30"], rows)
+
+
 if __name__ == "__main__":
+    total, _ = frontier.table()
     t = summarise.table()
-    tables = dict(growth=growth(t, "large"), growth_denser=growth(t, "denser"), denser=denser(t), large_quiet=large(t, "quiet"), large_medium=large(t, "medium"), by_hops=by_hops(t), start=start(t), lists=lists(t), shapes=shapes(t),
+    tables = dict(frontier=losses(total, "check"), frontier_large=losses(total, "large"), growth=growth(t, "large"), growth_denser=growth(t, "denser"), denser=denser(t), large_quiet=large(t, "quiet"), large_medium=large(t, "medium"), by_hops=by_hops(t), start=start(t), lists=lists(t), shapes=shapes(t),
                   four_parts=four_parts(t), half=four_parts(t, "0.5"), native_floods=native_floods(t), border=border(t), where=where(t), draft10=draft10(t), hubs=hubs(t), airtime=airtime(t), density=airtime(t, DENSITY_NAMES), window=window(t), in_turn=in_turn(t), guard=guard(t), changeover=changeover(t),
                   final=final(t), vary=vary(t), alone=alone(t), update=update(t), density_final=density_final(t), short_ids_final=short_ids_final(t), totals=totals(t))
     for path in (ROOT / "README.md", ROOT / "docs/stage-1.md", ROOT / "docs/stage-2.md", ROOT / "docs/real-networks.md", ROOT / "docs/large-networks.md", ROOT / "docs/operators.md", ROOT / "patches/README.md", ROOT / "simulator/README.md"):

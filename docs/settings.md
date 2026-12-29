@@ -37,9 +37,8 @@ Everything on this page is in the [prototype firmware](https://github.com/jasonk
 | `relay.timing` | `auto` | 🟡 Command | `manual` brings `txdelay` and `rxdelay` back |
 | `cad` (exists) | **`on`**, was `off` | 🟡 Command | Channel sensing. Switched on once at the first start after the update, and then left as the owner sets it |
 | `txdelay`, `rxdelay` (exist) | unchanged | 🟠 App: nice to have | Not used for floods while `relay.timing` is `auto`. An app that shows them should say so |
-| `flood.auto` (*planned*) | `on` | 🟡 Command | [Passes on floods from less far away while the channel is busy](large-networks.md#the-automatic-limit). `off`: as today |
-| `flood.busy` (*planned*) | `25` | 🟡 Command | From this use of the channel, in percent, floods go no further than the nearest repeaters. Lower keeps more of the channel free |
-| `flood.near` (*planned*) | `50` | 🟡 Command | How many repeaters are "the nearest". Without positions, it is 3 hops |
+| `flood.auto` (*planned*) | `on` | 🟡 Command | [Passes on floods that have crossed fewer repeaters while the channel is busy](large-networks.md#the-automatic-limit). `off`: as today |
+| `flood.busy` (*planned*) | `60` | 🟡 Command | At this use of the channel, in percent, a group message may have crossed 3 repeaters. Lower protects private messages more, higher lets group messages travel further |
 | `flood.max`, `flood.max.unscoped`, `flood.max.advert` (exist) | unchanged | 🟡 Command | Stay as upper limits. The automatic limit can only be lower |
 | `antenna.height`, `antenna.gain` | not stated | 🟡 Command, 🟠 App: nice to have | Metres above the ground, and dBi, sent in adverts for maps. **Please enter the height.** A device with GPS that shares its position sends its altitude by itself |
 | `v2.native` | `on` | 🟡 Command | Lets private messages pass this repeater as [native version 2 packets](stage-2.md#when-to-use-native-packets). `off`: they are carried inside version 1 |

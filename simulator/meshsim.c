@@ -255,6 +255,7 @@ static int count, relays;       // all nodes; nodes 0..relays-1 are repeaters
 static double load[MAX_NODES], own_load[MAX_NODES];  // airtime heard, and own airtime, fading over a minute
 static long over_budget;
 static double around[MAX_NODES], reach_now[MAX_NODES], in_use[MAX_NODES];
+static long heard_busy[MAX_NODES];
 static int in_queue[MAX_NODES], watches[MAX_NODES];     // packets waiting; 0 if it surely watches for no answer
 static int in_all_queues;
 static double wake[MAX_NODES];                           // nothing in the queue is due before this
@@ -1711,6 +1712,11 @@ static void print_results(double busy) {
     for (int a = 0; a < relays; a++) for (int b = 0; b < count; b++) if (a != b && distance(a, b) <= local_radius) { if (is_repeater(b)) local_relays++; else local_people++; }
     int far = 0;
     for (int a = 0; a < relays; a++) for (int b = 0; b < relays; b++) if (far_away[a][b] < 255 && far_away[a][b] > far) far = far_away[a][b];
+    int order[MAX_NODES];                 // channel use at the tenth of all repeaters that hear most
+    double most = 0, all_samples = 0;
+    for (int i = 0; i < relays; i++) { int at = i; for (; at > 0 && heard_busy[order[at - 1]] < heard_busy[i]; at--) order[at] = order[at - 1]; order[at] = i; all_samples += heard_busy[i]; }
+    for (int i = 0; i < relays / 10; i++) most += heard_busy[order[i]];
+    printf(",\"busiest_tenth\":%.4f", all_samples ? most / (relays / 10) * busy * relays / all_samples : 0);
     printf(",\"nearby\":[%.1f,%.1f,%d],\"local\":[%ld,%ld,%.2f],\"relays_per_group\":%.1f,\"over_budget\":%ld,\"sent_again\":%ld,\"air_local\":[%.1f,%.1f],\"air_far\":[%.1f,%.1f],\"got_at\":[",
            local_relays / relays, local_people / relays, far, got_local, could_local, local_delay / fmax(got_local, 1), groups ? (double)group_relays / groups : 0, over_budget, sent_again,
            flood_air_local[0], flood_air_local[1], flood_air_far[0], flood_air_far[1]);
@@ -1844,6 +1850,7 @@ int main(int argc, char **argv) {
         int hears = nodes[n].sending;
         for (int k = 0, left = on_air_count; left && !hears; k++) if (on_from[k] >= 0) { left--; hears = snr[on_from[k]][n] >= limit; }
         busy += hears;
+        heard_busy[n] += hears;
       }
       samples += relays;
     }
