@@ -2,7 +2,7 @@
 
 Until draft 11 of the proposal, the simulated networks had 80 to 300 repeaters. Real networks have more than 1,000. This page describes simulations with 125 to 1,000 repeaters, made on 28 December 2026. They ask how far floods travel, what they cost, and how a network can grow without filling its channel.
 
-The result is an [automatic limit for floods](#the-automatic-limit) and a [better start](#floods-dont-fade-with-distance) for them. Section 10 of the proposal describes both. **Neither is in the prototype firmware yet.**
+The result is an [automatic limit for floods](#the-automatic-limit) and a [better start](#floods-dont-fade-with-distance) for them. Section 10 of the proposal describes both. Both are in the [prototype firmware](#in-the-firmware), but they have not been tried on radios.
 
 ## What was simulated
 
@@ -30,8 +30,29 @@ Every repeater measures for how much of the last minute the channel was in use, 
 - **The repeaters that hear the sender** always pass a flood on, unless all of their neighbours already have it. So "0" in the table means that only they do.
 - **In a quiet network, nothing changes.** No flood gets as far as the limit.
 - **Nothing new is needed in any packet.** The path says how many repeaters a flood has crossed, and the type of a packet is not encrypted.
+- **Adverts of people** are treated like group messages. They are sent by hand, so there are few. The simulation has none.
 
 The limit is similar to pull request [#1938](https://github.com/meshcore-dev/MeshCore/pull/1938), which lowers the hop limits of group messages and adverts while a repeater is busy.
+
+### In the firmware
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `flood.auto` | `on` | The limit. `get` also shows the use of the channel, the present limit, and how many floods were not passed on |
+| `flood.busy` | `60` | The use of the channel, in percent, at which a group message may have crossed 3 repeaters |
+| `flood.resend` | `on` | The better start, for all kinds of nodes. `get` also shows how often a flood was sent again |
+
+**Measuring the use of the channel is the part that needs a test on real radios.** In the simulation, every repeater notices every transmission that is strong enough to be read. A real radio can only ask its receiver:
+
+- What it recognises as LoRa counts, even if the packet can't be read in the end, and so do its own transmissions.
+- Signals 12 dB above the noise that it doesn't recognise are packets on top of each other, or not LoRa at all. They count at most as much as those it does recognise. So something that transmits all the time on the same frequency can double the number, but not stop floods altogether.
+- Weak packets that destroy each other are not noticed. Then the number is too low, and floods go further than they should, as they do today.
+- A repeater that sleeps between packets (`powersaving on`) counts only those that it could read. That is too low as well.
+- A radio that takes noise for packets would measure too much. This has to be checked: on a quiet channel, `get flood.auto` should show a use close to 0%.
+
+**The better start** follows the simulated rule: after 1 second plus 6 to 9 times the airtime of the packet, stretched by up to 2.6 on a busy channel. The repeated packet waits behind private messages. Where there is no repeater at all, every flood is sent three times. That costs little airtime, as nobody passes it on, but some battery.
+
+**Tests on a PC** with the real packet code, with old and new nodes together: a group message or private message whose first packet is lost still arrives, nobody shows it twice, the repetition stops as soon as a repeater is heard, and in a row of 12 repeaters each kind of flood gets as far as the table says, at five levels of traffic.
 
 ## How strict should the limit be?
 

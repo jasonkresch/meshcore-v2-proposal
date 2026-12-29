@@ -1,0 +1,387 @@
+diff --git a/docs/cli_commands.md b/docs/cli_commands.md
+index 96c1061..ab87071 100644
+--- a/docs/cli_commands.md
++++ b/docs/cli_commands.md
+@@ -784,6 +784,17 @@ adverts running, set an explicit value in the 60-240 range.
+ 
+ ---
+ 
++#### View or change whether a flood is sent again if it seems to be lost at its start
++**Usage:**
++- `get flood.resend`
++- `set flood.resend <on|off>`
++
++**Default:** `on`
++
++**Note:** After it has started a flood, the node listens. If it hears no repeater passing the packet on, it sends the same packet again after about 5 seconds, at most twice. A repeater that has received a flood directly from its sender does the same, at most once. Repeaters and radios that already have the packet ignore the copy. `get` also tells how often this has happened.
++
++---
++
+ #### View or change the automatic limit for floods
+ **Usage:**
+ - `get flood.auto`
+diff --git a/docs/companion_cli.md b/docs/companion_cli.md
+index 0399dc3..5cbc1c7 100644
+--- a/docs/companion_cli.md
++++ b/docs/companion_cli.md
+@@ -80,6 +80,17 @@ Since version 1.18 meshcore companion radio firmware has a CLI interface, which
+ 
+ ---
+ 
++#### View or change whether a flood is sent again if it seems to be lost at its start
++**Usage:**
++- `get flood.resend`
++- `set flood.resend <on|off>`
++
++**Default:** `on`
++
++**Note:** If this node hears no repeater passing on a message that it has flooded, it sends the same packet again after about 5 seconds, at most twice. Radios that already have the packet ignore the copy. `get` also tells how often this has happened. Where there is no repeater at all, every flood is sent three times.
++
++---
++
+ #### View or change the buzzer state
+ **Usage:**
+ - `get buzzer`
+diff --git a/examples/companion_radio/MyMesh.cpp b/examples/companion_radio/MyMesh.cpp
+index 66fad5c..9e21f9d 100644
+--- a/examples/companion_radio/MyMesh.cpp
++++ b/examples/companion_radio/MyMesh.cpp
+@@ -2119,6 +2119,19 @@ bool MyMesh::handleCommand(const char* command, uint32_t sender_timestamp, char*
+     return true;
+   }
+ 
++#ifdef FLOOD_RESEND
++  if (strcmp(command, "get flood.resend") == 0) {
++    sprintf(reply, "> %s, %lu sent again", _prefs.flood_resend_off ? "off" : "on", (unsigned long)getNumResentFlood());
++    return true;
++  }
++  if (strcmp(command, "set flood.resend on") == 0 || strcmp(command, "set flood.resend off") == 0) {
++    _prefs.flood_resend_off = command[18] == 'f';
++    savePrefs();
++    strcpy(reply, "OK");
++    return true;
++  }
++#endif
++
+ #ifdef PIN_BUZZER
+   if (strcmp(command, "get buzzer") == 0) {
+     sprintf(reply, "> %s", _prefs.buzzer_quiet ? "off" : "on");
+diff --git a/examples/companion_radio/MyMesh.h b/examples/companion_radio/MyMesh.h
+index 28694b8..68e95a6 100644
+--- a/examples/companion_radio/MyMesh.h
++++ b/examples/companion_radio/MyMesh.h
+@@ -112,6 +112,9 @@ protected:
+   float getAirtimeBudgetFactor() const override;
+   int getInterferenceThreshold() const override;
+   bool getCADEnabled() const override;
++#ifdef FLOOD_RESEND
++  bool isResendingFloods() const override { return !_prefs.flood_resend_off; }
++#endif
+   int getAGCResetInterval() const override {
+     return ((int)_prefs.agc_reset_interval) * 4000;   // milliseconds
+   }
+diff --git a/examples/simple_repeater/MyMesh.h b/examples/simple_repeater/MyMesh.h
+index 768f4c8..169972f 100644
+--- a/examples/simple_repeater/MyMesh.h
++++ b/examples/simple_repeater/MyMesh.h
+@@ -226,6 +226,10 @@ public:
+   void formatStatsReply(char *reply) override;
+   void formatRadioStatsReply(char *reply) override;
+   void formatPacketStatsReply(char *reply) override;
++#ifdef FLOOD_RESEND
++  void formatFloodResendReply(char *reply) override { sprintf(reply, ", %lu sent again", (unsigned long)getNumResentFlood()); }
++  bool isResendingFloods() const override { return !_prefs.flood_resend_off; }
++#endif
+ #ifdef AUTO_FLOOD_LIMIT
+   uint32_t n_over_limit = 0;       // floods not passed on, as they had come too far
+   void formatFloodAutoReply(char *reply) override { StatsFormatHelper::formatFloodLimit(reply, getChannelUse(), _prefs.flood_busy, n_over_limit); }
+diff --git a/examples/simple_room_server/MyMesh.h b/examples/simple_room_server/MyMesh.h
+index 6738e7a..7bc03f7 100644
+--- a/examples/simple_room_server/MyMesh.h
++++ b/examples/simple_room_server/MyMesh.h
+@@ -223,6 +223,10 @@ public:
+   void formatStatsReply(char *reply) override;
+   void formatRadioStatsReply(char *reply) override;
+   void formatPacketStatsReply(char *reply) override;
++#ifdef FLOOD_RESEND
++  void formatFloodResendReply(char *reply) override { sprintf(reply, ", %lu sent again", (unsigned long)getNumResentFlood()); }
++  bool isResendingFloods() const override { return !_prefs.flood_resend_off; }
++#endif
+ #ifdef AUTO_FLOOD_LIMIT
+   uint32_t n_over_limit = 0;       // floods not passed on, as they had come too far
+   void formatFloodAutoReply(char *reply) override { StatsFormatHelper::formatFloodLimit(reply, getChannelUse(), _prefs.flood_busy, n_over_limit); }
+diff --git a/examples/simple_sensor/SensorMesh.h b/examples/simple_sensor/SensorMesh.h
+index 667ea61..80fe58b 100644
+--- a/examples/simple_sensor/SensorMesh.h
++++ b/examples/simple_sensor/SensorMesh.h
+@@ -73,6 +73,9 @@ public:
+   void formatStatsReply(char *reply) override;
+   void formatRadioStatsReply(char *reply) override;
+   void formatPacketStatsReply(char *reply) override;
++#ifdef FLOOD_RESEND
++  void formatFloodResendReply(char *reply) override { sprintf(reply, ", %lu sent again", (unsigned long)getNumResentFlood()); }
++#endif
+   mesh::LocalIdentity& getSelfId() override { return self_id; }
+   void saveIdentity(const mesh::LocalIdentity& new_id) override;
+   void clearStats() override { }
+@@ -127,6 +130,9 @@ protected:
+   int getInterferenceThreshold() const override;
+   bool getCADEnabled() const override;
+   int getAGCResetInterval() const override;
++#ifdef FLOOD_RESEND
++  bool isResendingFloods() const override { return !_prefs.flood_resend_off; }
++#endif
+   mesh::DispatcherAction onRecvPacket(mesh::Packet* pkt) override;
+   void onAnonDataRecv(mesh::Packet* packet, const uint8_t* secret, const mesh::Identity& sender, uint8_t* data, size_t len) override;
+   int searchPeersByHash(const uint8_t* hash) override;
+diff --git a/src/Dispatcher.cpp b/src/Dispatcher.cpp
+index c798387..5fe2fb2 100644
+--- a/src/Dispatcher.cpp
++++ b/src/Dispatcher.cpp
+@@ -1,4 +1,5 @@
+ #include "Dispatcher.h"
++#include <helpers/RoutingPolicy.h>
+ 
+ #if MESH_PACKET_LOGGING
+   #include <Arduino.h>
+@@ -141,6 +142,9 @@ void Dispatcher::loop() {
+       } else {
+         n_sent_direct++;
+       }
++    #ifdef FLOOD_RESEND
++      if (!resendFlood(outbound))
++    #endif
+       releasePacket(outbound);  // return to pool
+       outbound = NULL;
+     } else if (millisHasNowPassed(outbound_expiry)) {
+@@ -217,6 +221,34 @@ bool Dispatcher::tryParsePacket(Packet* pkt, const uint8_t* raw, int len) {
+   return true;  // success
+ }
+ 
++#ifdef FLOOD_RESEND
++#ifndef FLOOD_RESEND_MIN_FREE
++  #define FLOOD_RESEND_MIN_FREE   6     // with fewer free packets than that, room for what comes in is more important
++#endif
++
++bool Dispatcher::resendFlood(Packet* packet) {
++  if (!packet->isRouteFlood()) return false;
++  if (packet->_times_repeated > 0) n_resent_flood++;
++  uint32_t wait = packet->_passed_on || _mgr->getFreeCount() <= FLOOD_RESEND_MIN_FREE ? 0 : getFloodResendDelay(packet);
++  if (wait == 0) return false;
++  packet->_times_repeated++;
++  _mgr->queueOutbound(packet, isAwaitedFlood(packet) ? 1 : 3, futureMillis((int)wait));
++  return true;
++}
++
++// A repeater has sent this flood.  If it is also one of ours, it has got through, and need not be sent once more.
++void Dispatcher::noteFloodPassedOn(const Packet* copy) {
++  for (int i = 0; i < _mgr->getOutboundTotal(); i++) {
++    Packet* q = _mgr->getOutboundByIdx(i);
++    if (!q->isRouteFlood() || (q->header | PH_ROUTE_MASK) != (copy->header | PH_ROUTE_MASK)
++      || q->payload_len != copy->payload_len || memcmp(q->payload, copy->payload, q->payload_len) != 0) continue;
++    q->_passed_on = true;
++    if (q->_times_repeated > 0) releasePacket(_mgr->removeOutboundByIdx(i));
++    return;
++  }
++}
++#endif
++
+ void Dispatcher::checkRecv() {
+   Packet* pkt;
+   float score;
+@@ -269,6 +301,9 @@ void Dispatcher::checkRecv() {
+ 
+     if (pkt->isRouteFlood()) {
+       n_recv_flood++;
++    #ifdef FLOOD_RESEND
++      if (pkt->getPathHashCount() > 0) noteFloodPassedOn(pkt);     // now, and not after the delay below
++    #endif
+ 
+       int _delay = calcRxDelay(score, air_time);
+       if (_delay < 50) {
+diff --git a/src/Dispatcher.h b/src/Dispatcher.h
+index 0f1de40..1d0459e 100644
+--- a/src/Dispatcher.h
++++ b/src/Dispatcher.h
+@@ -182,6 +182,12 @@ protected:
+   virtual void logTxFail(Packet* packet, int len) { }
+   virtual const char* getLogDateTime() { return ""; }
+ 
++  /**
++   * \brief  A flood has been sent, and no repeater has been heard passing it on so far.
++   * \returns  how long to listen (millis) before sending it once more, or 0 to leave it at that
++   */
++  virtual uint32_t getFloodResendDelay(const Packet* packet) { return 0; }
++
+   virtual float getAirtimeBudgetFactor() const;
+   virtual int calcRxDelay(float score, uint32_t air_time) const;
+   virtual uint32_t getCADFailRetryDelay() const;
+@@ -206,6 +212,7 @@ public:
+   uint32_t getNumSentDirect() const { return n_sent_direct; }
+   uint32_t getNumRecvFlood() const { return n_recv_flood; }
+   uint32_t getNumRecvDirect() const { return n_recv_direct; }
++  uint32_t getNumResentFlood() const { return n_resent_flood; }
+   float getChannelUse() const;    // share of about the last minute in which the channel was in use, by anybody, 0..1
+   void resetStats() {
+     n_sent_flood = n_sent_direct = n_recv_flood = n_recv_direct = 0;
+@@ -222,6 +229,9 @@ private:
+   void checkRecv();
+   void checkSend();
+   void senseChannel();
++  uint32_t n_resent_flood = 0;
++  bool resendFlood(Packet* packet);
++  void noteFloodPassedOn(const Packet* copy);
+ };
+ 
+ }
+diff --git a/src/Mesh.cpp b/src/Mesh.cpp
+index 7af1d96..6a862fd 100644
+--- a/src/Mesh.cpp
++++ b/src/Mesh.cpp
+@@ -26,6 +26,17 @@ uint8_t Mesh::getExtraAckTransmitCount() const {
+   return 0;
+ }
+ 
++#ifdef FLOOD_RESEND
++// Later on, a flood travels in many copies, but its first packets can be lost, and then nobody else will ever know.  So whoever starts
++// it listens for a repeater passing it on, and the repeaters that have heard it from there do the same.
++uint32_t Mesh::getFloodResendDelay(const Packet* packet) {
++  int hops = packet->getPathHashCount();        // we are the last of them, unless this packet is our own
++  if (!isResendingFloods() || packet->_times_repeated >= (hops == 0 ? 2 : hops == 1 ? 1 : 0)) return 0;
++  uint32_t airtime = _radio->getEstAirtimeFor(packet->getRawLength());
++  return (1000 + 6*airtime + _rng->nextInt(0, 3*airtime + 1)) * (1 + 2*getChannelUse());       // on a busy channel, others wait longer too
++}
++#endif
++
+ uint32_t Mesh::getCADFailRetryDelay() const {
+   return _rng->nextInt(1, 4)*120;
+ }
+diff --git a/src/Mesh.h b/src/Mesh.h
+index 22bb5c6..ae77b60 100644
+--- a/src/Mesh.h
++++ b/src/Mesh.h
+@@ -94,6 +94,14 @@ protected:
+   */
+   virtual void onPeerDataRecv(Packet* packet, uint8_t type, int sender_idx, const uint8_t* secret, uint8_t* data, size_t len) { }
+ 
++#ifdef FLOOD_RESEND
++  uint32_t getFloodResendDelay(const Packet* packet) override;
++  /**
++   * \returns  true to send a flood once more if it seems to be lost right at its start
++   */
++  virtual bool isResendingFloods() const { return true; }
++#endif
++
+   /**
+    * \brief  A TRACE packet has been received. (and has reached the end of its given path)
+    *         NOTE: this may have been initiated by another node.
+diff --git a/src/Packet.h b/src/Packet.h
+index c19d9e9..c7a2be8 100644
+--- a/src/Packet.h
++++ b/src/Packet.h
+@@ -109,6 +109,10 @@ public:
+    * \param  len  the packet length (as returned by writeTo())
+    */
+   bool readFrom(const uint8_t src[], uint8_t len);
++
++  // runtime-only, for a flood that this node has sent
++  uint8_t _times_repeated = 0;
++  bool _passed_on = false;       // a repeater has been heard sending it
+ };
+ 
+ }
+diff --git a/src/helpers/CommonCLI.cpp b/src/helpers/CommonCLI.cpp
+index 6a65ce8..71c0191 100644
+--- a/src/helpers/CommonCLI.cpp
++++ b/src/helpers/CommonCLI.cpp
+@@ -571,6 +571,12 @@ void CommonCLI::handleSetCmd(uint32_t sender_timestamp, char* command, char* rep
+     } else {
+       strcpy(reply, "Error, max 64");
+     }
++#ifdef FLOOD_RESEND
++  } else if (strcmp(config, "flood.resend on") == 0 || strcmp(config, "flood.resend off") == 0) {
++    _prefs->flood_resend_off = config[14] == 'f';
++    savePrefs();
++    strcpy(reply, "OK");
++#endif
+ #ifdef AUTO_FLOOD_LIMIT
+   } else if (strcmp(config, "flood.auto on") == 0 || strcmp(config, "flood.auto off") == 0) {
+     _prefs->flood_auto_off = config[12] == 'f';
+@@ -755,6 +761,11 @@ void CommonCLI::handleGetCmd(uint32_t sender_timestamp, char* command, char* rep
+     sprintf(reply, "> %d", (uint32_t)_prefs->flood_max_unscoped);
+   } else if (memcmp(config, "flood.max", 9) == 0) {
+     sprintf(reply, "> %d", (uint32_t)_prefs->flood_max);
++#ifdef FLOOD_RESEND
++  } else if (strcmp(config, "flood.resend") == 0) {
++    sprintf(reply, "> %s", _prefs->flood_resend_off ? "off" : "on");
++    _callbacks->formatFloodResendReply(reply + strlen(reply));
++#endif
+ #ifdef AUTO_FLOOD_LIMIT
+   } else if (strcmp(config, "flood.auto") == 0) {
+     sprintf(reply, "> %s", _prefs->flood_auto_off ? "off" : "on");
+diff --git a/src/helpers/CommonCLI.h b/src/helpers/CommonCLI.h
+index 3efdd24..814af4d 100644
+--- a/src/helpers/CommonCLI.h
++++ b/src/helpers/CommonCLI.h
+@@ -33,6 +33,7 @@ public:
+   float freq = 0;
+   int8_t tx_power_dbm = 0;
+   uint8_t disable_fwd = 0;
++  uint8_t flood_resend_off = 0;      // for FLOOD_RESEND (boolean)
+   uint8_t flood_auto_off = 0;        // for AUTO_FLOOD_LIMIT (boolean)
+   uint8_t flood_busy = 60;           // ... at this use of the channel (percent), a group message may have crossed 3 repeaters
+   uint8_t advert_interval = 0;       // minutes / 2
+@@ -221,6 +222,7 @@ private:
+     NodePrefs* _parent;
+   protected:
+     void structure() override {
++      def("f_res_off", _parent->flood_resend_off);
+       def("f_auto_off", _parent->flood_auto_off);
+       def("f_busy", _parent->flood_busy);
+       def("disable", _parent->disable_fwd);
+@@ -306,6 +308,7 @@ public:
+   virtual void formatStatsReply(char *reply) = 0;
+   virtual void formatRadioStatsReply(char *reply) = 0;
+   virtual void formatPacketStatsReply(char *reply) = 0;
++  virtual void formatFloodResendReply(char *reply) { }     // appends how often a flood was sent again
+   virtual void formatFloodAutoReply(char *reply) { }       // appends what has come of 'flood.auto'
+   virtual mesh::LocalIdentity& getSelfId() = 0;
+   virtual void saveIdentity(const mesh::LocalIdentity& new_id) = 0;
+diff --git a/src/helpers/CompanionNodePrefs.h b/src/helpers/CompanionNodePrefs.h
+index 9150ccc..fc5983e 100644
+--- a/src/helpers/CompanionNodePrefs.h
++++ b/src/helpers/CompanionNodePrefs.h
+@@ -35,6 +35,7 @@ public:
+   uint8_t  advert_loc_policy = 0;
+   uint8_t  buzzer_quiet = 0;
+   uint8_t  vibe_quiet = 0;
++  uint8_t  flood_resend_off = 0;   // for FLOOD_RESEND (boolean)
+   uint8_t  gps_enabled = 0;      // GPS enabled flag (0=disabled, 1=enabled)
+   uint32_t gps_interval = 0;     // GPS read interval in seconds
+   uint32_t gps_period = 0;       // periodic acquisition interval in seconds
+@@ -226,6 +227,7 @@ private:
+       def("defs_key", (void *) _parent->default_scope_key, sizeof(_parent->default_scope_key));
+       def("pin", _parent->ble_pin);
+       def("ble_name", _parent->ble_name, sizeof(_parent->ble_name));
++      def("f_res_off", _parent->flood_resend_off);
+       def("buzz_q", _parent->buzzer_quiet);
+       def("vibe_q", _parent->vibe_quiet);
+       def("auto_add", _parent->autoadd_config);    // bitmask for auto-add contacts config
+diff --git a/src/helpers/StaticPoolPacketManager.cpp b/src/helpers/StaticPoolPacketManager.cpp
+index 8a8eefe..dfe61eb 100644
+--- a/src/helpers/StaticPoolPacketManager.cpp
++++ b/src/helpers/StaticPoolPacketManager.cpp
+@@ -76,7 +76,12 @@ StaticPoolPacketManager::StaticPoolPacketManager(int pool_size): unused(pool_siz
+ }
+ 
+ mesh::Packet* StaticPoolPacketManager::allocNew() {
+-  return unused.removeByIdx(0);  // just get first one (returns NULL if empty)
++  mesh::Packet* packet = unused.removeByIdx(0);  // just get first one (returns NULL if empty)
++  if (packet) {
++    packet->_times_repeated = 0;
++    packet->_passed_on = false;
++  }
++  return packet;
+ }
+ 
+ void StaticPoolPacketManager::free(mesh::Packet* packet) {

@@ -1,0 +1,386 @@
+diff --git a/docs/cli_commands.md b/docs/cli_commands.md
+index a60c5ee..96c1061 100644
+--- a/docs/cli_commands.md
++++ b/docs/cli_commands.md
+@@ -784,6 +784,22 @@ adverts running, set an explicit value in the 60-240 range.
+ 
+ ---
+ 
++#### View or change the automatic limit for floods
++**Usage:**
++- `get flood.auto`
++- `set flood.auto <on|off>`
++- `get flood.busy`
++- `set flood.busy <percent>`
++
++**Parameters:**
++- `percent`: the use of the channel (10-100) at which a group message may have crossed 3 repeaters. A lower value protects private messages more, a higher one lets group messages travel further
++
++**Default:** `on`, `60`
++
++**Note:** The repeater measures for how much of the last minute the channel was in use. The busier it is, the fewer repeaters a flood may have crossed if it is to be passed on: with the default, a group message 18 at 10%, 9 at 20%, 6 at 30% and 3 at 60%. Requests and logins may have crossed twice as many, private messages, receipts and returned paths three times as many, and adverts of repeaters, room servers and sensors a quarter. A flood heard directly from its sender is always passed on. `flood.max`, `flood.max.unscoped` and `flood.max.advert` still apply. `get flood.auto` also tells the present use of the channel, the present limit for group messages, and how many floods were not passed on.
++
++---
++
+ ### ACL
+ 
+ #### Add, update or remove permissions for a companion
+diff --git a/examples/simple_repeater/MyMesh.cpp b/examples/simple_repeater/MyMesh.cpp
+index 409f85c..145059f 100644
+--- a/examples/simple_repeater/MyMesh.cpp
++++ b/examples/simple_repeater/MyMesh.cpp
+@@ -589,6 +589,12 @@ bool MyMesh::allowPacketForward(const mesh::Packet *packet) {
+       return false;
+     }
+   }
++#ifdef AUTO_FLOOD_LIMIT
++  if (packet->isRouteFlood() && !_prefs.flood_auto_off && mesh::isTooFarForLoad(packet, getChannelUse(), _prefs.flood_busy)) {
++    n_over_limit++;
++    return false;
++  }
++#endif
+   return true;
+ }
+ 
+diff --git a/examples/simple_repeater/MyMesh.h b/examples/simple_repeater/MyMesh.h
+index 8094909..768f4c8 100644
+--- a/examples/simple_repeater/MyMesh.h
++++ b/examples/simple_repeater/MyMesh.h
+@@ -226,6 +226,10 @@ public:
+   void formatStatsReply(char *reply) override;
+   void formatRadioStatsReply(char *reply) override;
+   void formatPacketStatsReply(char *reply) override;
++#ifdef AUTO_FLOOD_LIMIT
++  uint32_t n_over_limit = 0;       // floods not passed on, as they had come too far
++  void formatFloodAutoReply(char *reply) override { StatsFormatHelper::formatFloodLimit(reply, getChannelUse(), _prefs.flood_busy, n_over_limit); }
++#endif
+   void startRegionsLoad() override;
+   bool saveRegions() override;
+   void onDefaultRegionChanged(const RegionEntry* r) override;
+diff --git a/examples/simple_room_server/MyMesh.cpp b/examples/simple_room_server/MyMesh.cpp
+index 73dda88..8111a2c 100644
+--- a/examples/simple_room_server/MyMesh.cpp
++++ b/examples/simple_room_server/MyMesh.cpp
+@@ -311,6 +311,12 @@ bool MyMesh::allowPacketForward(const mesh::Packet *packet) {
+       && mesh::isFloodHopLimitExceeded(packet, _prefs.flood_max, _prefs.flood_max_unscoped, _prefs.flood_max_advert)) {
+     return false;
+   }
++#ifdef AUTO_FLOOD_LIMIT
++  if (packet->isRouteFlood() && !_prefs.flood_auto_off && mesh::isTooFarForLoad(packet, getChannelUse(), _prefs.flood_busy)) {
++    n_over_limit++;
++    return false;
++  }
++#endif
+   return true;
+ }
+ 
+diff --git a/examples/simple_room_server/MyMesh.h b/examples/simple_room_server/MyMesh.h
+index 50fddfa..6738e7a 100644
+--- a/examples/simple_room_server/MyMesh.h
++++ b/examples/simple_room_server/MyMesh.h
+@@ -223,6 +223,10 @@ public:
+   void formatStatsReply(char *reply) override;
+   void formatRadioStatsReply(char *reply) override;
+   void formatPacketStatsReply(char *reply) override;
++#ifdef AUTO_FLOOD_LIMIT
++  uint32_t n_over_limit = 0;       // floods not passed on, as they had come too far
++  void formatFloodAutoReply(char *reply) override { StatsFormatHelper::formatFloodLimit(reply, getChannelUse(), _prefs.flood_busy, n_over_limit); }
++#endif
+   void startRegionsLoad() override;
+   bool saveRegions() override;
+   void onDefaultRegionChanged(const RegionEntry* r) override;
+diff --git a/src/Dispatcher.cpp b/src/Dispatcher.cpp
+index 0185f6c..c798387 100644
+--- a/src/Dispatcher.cpp
++++ b/src/Dispatcher.cpp
+@@ -64,6 +64,31 @@ uint32_t Dispatcher::getCADFailMaxDuration() const {
+   return 4000;   // 4 seconds
+ }
+ 
++#ifndef CHANNEL_SENSE_INTERVAL
++  #define CHANNEL_SENSE_INTERVAL   200    // millis
++#endif
++
++// Listens five times a second.  Counting packets is not enough: on a busy channel, many of them destroy each other.
++void Dispatcher::senseChannel() {
++  unsigned long now = _ms->getMillis();
++  uint32_t elapsed = now - last_sensed;
++  if (elapsed < CHANNEL_SENSE_INTERVAL) return;
++  last_sensed = now;
++  uint8_t found = outbound ? CHANNEL_PACKET : _radio->senseChannel();
++  // After a long gap, this device was asleep.  What it has found now says little about that time.
++  float fresh = 1.0f - expf(-(float)(elapsed > 5*CHANNEL_SENSE_INTERVAL ? CHANNEL_SENSE_INTERVAL : elapsed) / 60000.0f), keep = expf(-(float)elapsed / 60000.0f);
++  use_packets = use_packets * keep + (found == CHANNEL_PACKET ? fresh : 0);
++  use_signals = use_signals * keep + (found == CHANNEL_SIGNAL ? fresh : 0);
++  use_heard *= keep;
++}
++
++// Signals that are not recognised as LoRa count only as much as those that are.  So on a channel with constant interference, floods do
++// not stay here for that reason alone.
++float Dispatcher::getChannelUse() const {
++  float use = use_packets + (use_signals < use_packets ? use_signals : use_packets);
++  return use_heard > use ? use_heard : use;
++}
++
+ void Dispatcher::loop() {
+   if (millisHasNowPassed(next_floor_calib_time)) {
+     _radio->triggerNoiseFloorCalibrate(getInterferenceThreshold());
+@@ -71,6 +96,9 @@ void Dispatcher::loop() {
+     next_floor_calib_time = futureMillis(NOISE_FLOOR_CALIB_INTERVAL);
+   }
+   _radio->loop();
++#if defined(AUTO_FLOOD_LIMIT) || defined(FLOOD_RESEND)
++  senseChannel();
++#endif
+ 
+   // check for radio 'stuck' in mode other than Rx
+   bool is_recv = _radio->isInRecvMode();
+@@ -208,6 +236,7 @@ void Dispatcher::checkRecv() {
+           score = _radio->packetScore(_radio->getLastSNR(), len);
+           air_time = _radio->getEstAirtimeFor(len);
+           rx_air_time += air_time;
++          use_heard += air_time / 60000.0f;
+         } else {
+           _mgr->free(pkt);  // put back into pool
+           pkt = NULL;
+diff --git a/src/Dispatcher.h b/src/Dispatcher.h
+index dadef87..0f1de40 100644
+--- a/src/Dispatcher.h
++++ b/src/Dispatcher.h
+@@ -16,6 +16,11 @@ public:
+   virtual unsigned long getMillis() = 0;
+ };
+ 
++// What a radio finds when it listens to the channel, see Radio::senseChannel()
++#define CHANNEL_QUIET     0
++#define CHANNEL_PACKET    1    // it is receiving something, even if that cannot be decoded in the end
++#define CHANNEL_SIGNAL    2    // only power: packets on top of each other, or something that is not LoRa
++
+ /**
+  * \brief  Abstraction of this device's packet radio.
+ */
+@@ -76,6 +81,12 @@ public:
+   */
+   virtual bool isReceiving() { return false; }
+ 
++  /**
++   * \brief  Listens to the channel without disturbing the reception, so without CAD.
++   * \returns  one of CHANNEL_*.  A radio that cannot do this says CHANNEL_QUIET, and then only the packets heard are counted
++  */
++  virtual uint8_t senseChannel() { return CHANNEL_QUIET; }
++
+   virtual float getLastRSSI() const { return 0; }
+   virtual float getLastSNR() const { return 0; }
+ };
+@@ -121,6 +132,8 @@ class Dispatcher {
+   Packet* outbound;  // current outbound packet
+   unsigned long outbound_expiry, outbound_start, total_air_time, rx_air_time;
+   unsigned long next_tx_time;
++  float use_packets, use_signals, use_heard;     // see getChannelUse()
++  unsigned long last_sensed;
+   unsigned long cad_busy_start;
+   unsigned long radio_nonrx_start;
+   unsigned long next_floor_calib_time, next_agc_reset_time;
+@@ -147,6 +160,8 @@ protected:
+     outbound = NULL;
+     total_air_time = rx_air_time = 0;
+     next_tx_time = ms.getMillis();
++    use_packets = use_signals = use_heard = 0;
++    last_sensed = 0;
+     cad_busy_start = 0;
+     next_floor_calib_time = next_agc_reset_time = 0;
+     _err_flags = 0;
+@@ -191,6 +206,7 @@ public:
+   uint32_t getNumSentDirect() const { return n_sent_direct; }
+   uint32_t getNumRecvFlood() const { return n_recv_flood; }
+   uint32_t getNumRecvDirect() const { return n_recv_direct; }
++  float getChannelUse() const;    // share of about the last minute in which the channel was in use, by anybody, 0..1
+   void resetStats() {
+     n_sent_flood = n_sent_direct = n_recv_flood = n_recv_direct = 0;
+     _err_flags = 0;
+@@ -205,6 +221,7 @@ public:
+ private:
+   void checkRecv();
+   void checkSend();
++  void senseChannel();
+ };
+ 
+ }
+diff --git a/src/helpers/CommonCLI.cpp b/src/helpers/CommonCLI.cpp
+index 436dc5c..6a65ce8 100644
+--- a/src/helpers/CommonCLI.cpp
++++ b/src/helpers/CommonCLI.cpp
+@@ -571,6 +571,21 @@ void CommonCLI::handleSetCmd(uint32_t sender_timestamp, char* command, char* rep
+     } else {
+       strcpy(reply, "Error, max 64");
+     }
++#ifdef AUTO_FLOOD_LIMIT
++  } else if (strcmp(config, "flood.auto on") == 0 || strcmp(config, "flood.auto off") == 0) {
++    _prefs->flood_auto_off = config[12] == 'f';
++    savePrefs();
++    strcpy(reply, "OK");
++  } else if (memcmp(config, "flood.busy ", 11) == 0) {
++    int percent = atoi(&config[11]);
++    if (percent >= 10 && percent <= 100) {
++      _prefs->flood_busy = percent;
++      savePrefs();
++      strcpy(reply, "OK");
++    } else {
++      strcpy(reply, "Error, must be 10-100 (percent)");
++    }
++#endif
+   } else if (memcmp(config, "owner.info ", 11) == 0) {
+     config += 11;
+     char *dp = _prefs->owner_info;
+@@ -740,6 +755,13 @@ void CommonCLI::handleGetCmd(uint32_t sender_timestamp, char* command, char* rep
+     sprintf(reply, "> %d", (uint32_t)_prefs->flood_max_unscoped);
+   } else if (memcmp(config, "flood.max", 9) == 0) {
+     sprintf(reply, "> %d", (uint32_t)_prefs->flood_max);
++#ifdef AUTO_FLOOD_LIMIT
++  } else if (strcmp(config, "flood.auto") == 0) {
++    sprintf(reply, "> %s", _prefs->flood_auto_off ? "off" : "on");
++    _callbacks->formatFloodAutoReply(reply + strlen(reply));
++  } else if (strcmp(config, "flood.busy") == 0) {
++    sprintf(reply, "> %d", (uint32_t)_prefs->flood_busy);
++#endif
+   } else if (memcmp(config, "owner.info", 10) == 0) {
+     auto start = reply;
+     *reply++ = '>';
+diff --git a/src/helpers/CommonCLI.h b/src/helpers/CommonCLI.h
+index d05b12a..3efdd24 100644
+--- a/src/helpers/CommonCLI.h
++++ b/src/helpers/CommonCLI.h
+@@ -33,6 +33,8 @@ public:
+   float freq = 0;
+   int8_t tx_power_dbm = 0;
+   uint8_t disable_fwd = 0;
++  uint8_t flood_auto_off = 0;        // for AUTO_FLOOD_LIMIT (boolean)
++  uint8_t flood_busy = 60;           // ... at this use of the channel (percent), a group message may have crossed 3 repeaters
+   uint8_t advert_interval = 0;       // minutes / 2
+   uint8_t flood_advert_interval = 0; // hours
+   float rx_delay_base = 0;
+@@ -219,6 +221,8 @@ private:
+     NodePrefs* _parent;
+   protected:
+     void structure() override {
++      def("f_auto_off", _parent->flood_auto_off);
++      def("f_busy", _parent->flood_busy);
+       def("disable", _parent->disable_fwd);
+       def("f_max", _parent->flood_max);
+       def("f_max_uns", _parent->flood_max_unscoped);
+@@ -302,6 +306,7 @@ public:
+   virtual void formatStatsReply(char *reply) = 0;
+   virtual void formatRadioStatsReply(char *reply) = 0;
+   virtual void formatPacketStatsReply(char *reply) = 0;
++  virtual void formatFloodAutoReply(char *reply) { }       // appends what has come of 'flood.auto'
+   virtual mesh::LocalIdentity& getSelfId() = 0;
+   virtual void saveIdentity(const mesh::LocalIdentity& new_id) = 0;
+   virtual void clearStats() = 0;
+diff --git a/src/helpers/RoutingPolicy.h b/src/helpers/RoutingPolicy.h
+index 225e5cd..98f9b4e 100644
+--- a/src/helpers/RoutingPolicy.h
++++ b/src/helpers/RoutingPolicy.h
+@@ -22,6 +22,44 @@ inline bool isFloodHopLimitExceeded(const Packet* packet, uint8_t flood_max,
+   return false;
+ }
+ 
++/**
++ * \returns  true if somebody is waiting for this flood: a direct message, request, receipt or route.
++ *           Group messages, adverts and anything unknown can wait.
++ */
++inline bool isAwaitedFlood(const Packet* packet) {
++  uint8_t type = packet->getPayloadType();
++  return packet->getPayloadVer() == PAYLOAD_VER_1 && type != PAYLOAD_TYPE_ADVERT && type != PAYLOAD_TYPE_GRP_TXT && type != PAYLOAD_TYPE_GRP_DATA;
++}
++
++/**
++ * \brief  The automatic limit for floods: the busier the channel, the fewer repeaters a flood may have crossed.
++ * \param  use           share of the last minute in which the channel was in use, 0..1
++ * \param  busy_percent  the use at which a group message may have crossed 3 repeaters
++ * \returns  the number for group messages
++ */
++inline float floodReach(float use, uint8_t busy_percent) {
++  float reach = use > 0 ? 3 * (busy_percent / 100.0f) / use : 64;
++  return reach < 1 ? 1 : reach > 64 ? 64 : reach;
++}
++
++/**
++ * \returns  true if this flood has come from so far away that it should not be passed on
++ */
++inline bool isTooFarForLoad(const Packet* packet, float use, uint8_t busy_percent) {
++  uint8_t hops = packet->getPathHashCount();
++  if (busy_percent == 0 || hops == 0) return false;     // nobody else may have heard the sender
++  float reach = floodReach(use, busy_percent);
++  if (isAwaitedFlood(packet)) {      // once it has arrived, others can take the same route.  If it does not, it is sent again
++    bool request = packet->getPayloadType() == PAYLOAD_TYPE_REQ || packet->getPayloadType() == PAYLOAD_TYPE_ANON_REQ;
++    reach *= request ? 2 : 3;
++  } else if (packet->getPayloadType() == PAYLOAD_TYPE_ADVERT && packet->getPayloadVer() == PAYLOAD_VER_1) {
++    const int at = PUB_KEY_SIZE + 4 + SIGNATURE_SIZE;
++    bool person = packet->payload_len > at && (packet->payload[at] & 0x0F) == 1;     // ADV_TYPE_CHAT.  They are sent by hand
++    if (!person) reach /= 4;
++  }
++  return hops > reach;
++}
++
+ /**
+  * \brief  How a server routes a reply back to the requesting client.
+  */
+diff --git a/src/helpers/StatsFormatHelper.h b/src/helpers/StatsFormatHelper.h
+index bf61913..36c4cba 100644
+--- a/src/helpers/StatsFormatHelper.h
++++ b/src/helpers/StatsFormatHelper.h
+@@ -1,6 +1,7 @@
+ #pragma once
+ 
+ #include "Mesh.h"
++#include <helpers/RoutingPolicy.h>
+ 
+ class StatsFormatHelper {
+ public:
+@@ -52,4 +53,12 @@ public:
+       driver.getPacketsRecvErrors()
+     );
+   }
++
++#ifdef AUTO_FLOOD_LIMIT
++  // What the automatic limit for floods is doing.  It is also worked out while it is switched off.
++  static void formatFloodLimit(char* reply, float use, uint8_t busy_percent, uint32_t n_over_limit) {
++    sprintf(reply, ", channel in use %d%%, group messages up to %d repeaters, %lu floods not passed on",
++      (int)(use * 100 + 0.5f), (int)mesh::floodReach(use, busy_percent), (unsigned long)n_over_limit);
++  }
++#endif
+ };
+diff --git a/src/helpers/radiolib/RadioLibWrappers.cpp b/src/helpers/radiolib/RadioLibWrappers.cpp
+index 0faeeba..695b320 100644
+--- a/src/helpers/radiolib/RadioLibWrappers.cpp
++++ b/src/helpers/radiolib/RadioLibWrappers.cpp
+@@ -216,6 +216,16 @@ bool RadioLibWrapper::isChannelActive() {
+   return false;
+ }
+ 
++#ifndef CHANNEL_SIGNAL_MARGIN
++  #define CHANNEL_SIGNAL_MARGIN  12   // dB above the noise floor
++#endif
++
++uint8_t RadioLibWrapper::senseChannel() {
++  if (!isInRecvMode()) return CHANNEL_QUIET;
++  if (isReceivingPacket()) return CHANNEL_PACKET;
++  return _noise_floor != 0 && getCurrentRSSI() > _noise_floor + CHANNEL_SIGNAL_MARGIN ? CHANNEL_SIGNAL : CHANNEL_QUIET;
++}
++
+ float RadioLibWrapper::getLastRSSI() const {
+   return _radio->getRSSI();
+ }
+diff --git a/src/helpers/radiolib/RadioLibWrappers.h b/src/helpers/radiolib/RadioLibWrappers.h
+index 02ce834..0b15b81 100644
+--- a/src/helpers/radiolib/RadioLibWrappers.h
++++ b/src/helpers/radiolib/RadioLibWrappers.h
+@@ -51,6 +51,8 @@ public:
+     return isChannelActive();
+   }
+ 
++  uint8_t senseChannel() override;
++
+   virtual void setParams(float freq, float bw, uint8_t sf, uint8_t cr) = 0;
+   uint32_t getRngSeed();
+   void setTxPower(int8_t dbm);

@@ -80,7 +80,7 @@ A flood uses airtime everywhere it goes. If all floods go everywhere, each chann
 
 ![Eight charts: channel use, group messages and private messages with 125 to 1,000 repeaters, in a larger area and in a denser one](docs/figures/growth.png)
 
-The proposal therefore adds two things, which are **not in the prototype yet**:
+The proposal therefore adds two things. Both belong to part 1 and are in the prototype:
 
 - **An automatic limit for floods.** The busier the channel, the fewer repeaters a flood may have crossed if the next one is to pass it on. Private messages may travel three times as far as group messages. In a quiet network, nothing changes: unused airtime would be wasted. The limit was chosen by [what gets lost](docs/large-networks.md#how-strict-should-the-limit-be), not by how much airtime it saves.
 - **A better start.** Whoever starts a flood sends the same packet again if no repeater is heard passing it on. Several forks of MeshCore already do this.
@@ -106,6 +106,8 @@ Everything in this table is in the [prototype](https://github.com/jasonkresch/Me
 |---|---|---|
 | 1 | Hop retries | by Florian Sager, with one addition ([#2670](https://github.com/meshcore-dev/MeshCore/pull/2670)) |
 | 1 | Private messages first, listening before sending | [patch 0002](patches) |
+| 1 | Automatic limit for floods | [patch 0008](patches) |
+| 1 | Better start for floods | [patch 0009](patches) |
 | 2 | Neighbour maps, relay order, leaving out relays | [patch 0001](patches) |
 | 2 | Home repeaters | [patches 0001 and 0006](patches) |
 | 2 | Detours, timeouts | prototype |
@@ -120,11 +122,10 @@ Everything in this table is in the [prototype](https://github.com/jasonkresch/Me
 
 | Item | Why it is missing | Needed before |
 |---|---|---|
-| Test on real radios | Only a PC and a compiler were available so far | anything is submitted |
+| Test on real radios, also of how well they [measure the use of the channel](docs/large-networks.md#in-the-firmware) | Only a PC and a compiler were available so far | anything is submitted |
 | Run in a simulator that executes real firmware | Not done yet | part 2 |
 | People with older firmware who rarely transmit and depend on one updated repeater | Found in the last review of old releases. A solution is [described](docs/stage-1.md#home-repeaters) | part 2 |
 | Review of the cryptography, and an independent implementation | Has to be done by a specialist who did not write it | part 3 is released |
-| Automatic limit and better start for floods | Designed after the last simulations, [not in the prototype yet](docs/large-networks.md#the-automatic-limit) | networks grow much larger. |
 | Agreement on the marker byte, the advert fields, the two control messages and the last version number | Decision of the MeshCore maintainers | parts 2 to 4 |
 | Builds of version 2 for boards other than the RAK4631 | Lack of time and of boards for testing | part 3 is released |
 
@@ -144,9 +145,9 @@ Everything in this table is in the [prototype](https://github.com/jasonkresch/Me
 
 | Folder | Contents | State |
 |---|---|---|
-| [`proposal/`](proposal) | The full proposal as a PDF for sharing, and its source | Draft 13 |
+| [`proposal/`](proposal) | The full proposal as a PDF for sharing, and its source | Draft 14 |
 | [`docs/`](docs) | [Parts 1 and 2](docs/stage-1.md), [parts 3 and 4](docs/stage-2.md), the [guide for repeater owners](docs/operators.md), the [register of settings](docs/settings.md), the version 2 specification, and [review notes on its cryptography](docs/crypto-review.md) | Draft |
-| [`patches/`](patches) | Seven small patches for MeshCore's `dev` branch, and the whole prototype as one | Tested on a PC, and built for two boards. Not yet run on radios |
+| [`patches/`](patches) | Nine small patches for MeshCore's `dev` branch, and the whole prototype as one | Tested on a PC, and built for two boards. Not yet run on radios |
 | [`reference/`](reference) | Version 2 in Python and C++, with test vectors, and counters, key renewal, neighbour maps and the rules that decide between version 1 and 2 | Tested on a PC. Not reviewed |
 | [`tests/`](tests) | Tests that run MeshCore's own packet code, including all 37 repeater releases | Passing |
 | [`simulator/`](simulator) | The network model, every experiment, and [all results](simulator/results) | Not yet compared with a real mesh |

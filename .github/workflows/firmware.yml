@@ -23,13 +23,13 @@ jobs:
           for p in ../patches/*.patch; do git apply "$p"; done
       - working-directory: MeshCore
         env:
-          PLATFORMIO_BUILD_FLAGS: -D ADAPTIVE_RELAY -D NEIGHBOUR_MAPS -D CHANNEL_SENSING -D PRIVATE_FIRST -D ADVERT_ANTENNA -D RELAY_NEWER_VERSIONS -D TELL_HOME_REPEATER -D ADV_CAPABILITIES=0x0011
+          PLATFORMIO_BUILD_FLAGS: -D ADAPTIVE_RELAY -D NEIGHBOUR_MAPS -D CHANNEL_SENSING -D PRIVATE_FIRST -D ADVERT_ANTENNA -D RELAY_NEWER_VERSIONS -D TELL_HOME_REPEATER -D FLOOD_RESEND -D AUTO_FLOOD_LIMIT -D ADV_CAPABILITIES=0x0011
         run: pio run -e ${{ matrix.env }}
       # These functions exist only if the build options above took effect. They are virtual, so the linker keeps them.
       - name: The patched code is in the firmware
         working-directory: MeshCore
         run: |
-          names="_ZNK4mesh10Dispatcher14getChannelLoadEv"
+          names="_ZNK4mesh10Dispatcher14getChannelLoadEv _ZN4mesh4Mesh19getFloodResendDelayEPKNS_6PacketE _ZN15RadioLibWrapper12senseChannelEv"
           case "${{ matrix.env }}" in
             *_repeater) names="$names _ZN6MyMesh13isRelayNeededEPKN4mesh6PacketE _ZNK6MyMesh21isThinningGroupFloodsEv _ZNK6MyMesh23isRelayingNewerVersionsEv";;
             *) names="_ZN14RepeaterCensus6onRecvEPKN4mesh6PacketEi";;

@@ -1,6 +1,6 @@
 <!doctype html><html lang="en"><head><meta charset="utf-8"><title>MeshCore: routing improvements and version 2</title><link rel="stylesheet" href="style.css"></head><body>
 <h1>MeshCore: routing improvements and version 2</h1>
-<p class="sub">Proposal for discussion, draft 13, 28 December 2026. This is a community proposal. It is not an official MeshCore document. The analysis, code and text were produced with an AI model (Claude, by Anthropic). Source code and data: <a href="https://github.com/jasonkresch/meshcore-v2-proposal">github.com/jasonkresch/meshcore-v2-proposal</a>.</p>
+<p class="sub">Proposal for discussion, draft 14, 29 December 2026. This is a community proposal. It is not an official MeshCore document. The analysis, code and text were produced with an AI model (Claude, by Anthropic). Source code and data: <a href="https://github.com/jasonkresch/meshcore-v2-proposal">github.com/jasonkresch/meshcore-v2-proposal</a>.</p>
 <div class="summary"><p class="head">Abstract</p>
 <p>This document proposes four sets of changes to MeshCore, called parts. They are separated by one question: who has to update before a change works, and what happens to nodes that do not update?</p>
 <ul><li><b>Part 1, better logic,</b> changes the decisions of a single node. Nothing that is sent over the air changes.</li>
@@ -8,7 +8,7 @@
 <li><b>Part 3, version 2 messages,</b> replaces the encryption between two people who have both updated. Existing repeaters forward these messages. Version 1 has no room for these functions.</li>
 <li><b>Part 4, version 2 packets,</b> lets repeaters add information to a packet on its way, which allows better routes. Existing repeaters drop such packets, so version 1 remains the fallback. This part is optional.</li></ul>
 <p>In simulations of networks with hubs, the share of private messages that were confirmed to the sender increased from {{mx('hubs','today','confirmed')}} to {{mx('hubs','1/2 maps','confirmed')}} with parts 1 and 2, and to {{mx('hubs','1/4 packets','confirmed')}} with all four. Prototype firmware exists for the RAK4631. It has been tested on a PC. It has not been tested on radios.</p>
-<p>None of the four parts limits how far a flood travels, so the channel fills up as a network grows. Section 10 proposes a limit that adjusts itself to the traffic. It is not in the prototype yet.</p></div>
+<p>None of the four parts limits how far a flood travels, so the channel fills up as a network grows. Section 10 proposes a limit that adjusts itself to the traffic, and a better start for floods. Both are in the prototype.</p></div>
 <p class="lead">The results are based on {{runs()}} simulation runs, which cover {{hours()}} hours of network operation and {{millions()}} million messages. Section 11 describes the model and its limits.</p>
 
 <h2>1. Introduction</h2>
@@ -84,11 +84,11 @@
 <tr><td><b>Private messages first</b></td><td>If several packets are waiting, private messages, requests and receipts are sent before group messages and adverts.</td><td>None found</td></tr>
 <tr><td><b>Channel sensing</b></td><td>A node listens for other transmissions before it transmits. The function exists and is now on by default.</td><td><code>set cad on</code></td></tr>
 </tbody></table>
-<p>Section 10 proposes two more changes that belong to this part: a better start for floods, and a limit that adjusts itself to the traffic. They are not in the prototype and not in the results of this section.</p>
+<p>Section 10 proposes two more changes that belong to this part: a better start for floods, and a limit that adjusts itself to the traffic. They are in the prototype, but not in the results of this section.</p>
 <h3>3.3. Benefit</h3>
 <p>{{part1_text()}}</p>
 <h3>3.4. Cost</h3>
-<p>Hop retries are about 890 lines of code, written by Florian Sager for #2670. The other two changes are about 40 lines. A retry uses airtime, but only when a packet seems to have been lost.</p>
+<p>Hop retries are about 890 lines of code, written by Florian Sager for #2670. The other two changes are about 40 lines, and those of section 10 are about 280. A retry uses airtime, but only when a packet seems to have been lost.</p>
 <h3>3.5. Compatibility</h3>
 <p>No packet changes. The packet code of all 37 repeater releases since March 2025 was compiled and tested. All of them ignore a packet that is repeated.</p>
 <h3>3.6. If this part is left out</h3>
@@ -223,7 +223,7 @@
 {{benefit_rows()}}
 <tr><td><b>Other benefits</b></td><td>Private messages are not delayed by group messages</td><td>Detours. Data for maps and coverage planning</td><td>Forged, repeated and guessed messages are detected. Older messages stay secret if a key is stolen</td><td>Faster recovery after a failure or a move</td></tr>
 <tr><td><b>Airtime</b></td><td>Retries only after a loss</td><td>Less in total. Maps use {{map_share()}}</td><td>About 6 bytes more per message</td><td>Longer IDs. Some floods end at existing repeaters</td></tr>
-<tr><td><b>New code</b></td><td>About 930 lines, 890 of them by the author of #2670</td><td>About {{lines2()}} lines</td><td>About {{lines3()}} lines</td><td>About {{lines4()}} lines, and 60 for section 7.6</td></tr>
+<tr><td><b>New code</b></td><td>About 930 lines, 890 of them by the author of #2670. About 280 more for section 10</td><td>About {{lines2()}} lines</td><td>About {{lines3()}} lines</td><td>About {{lines4()}} lines, and 60 for section 7.6</td></tr>
 <tr><td><b>Who must update</b></td><td>The node itself</td><td>Neighbouring repeaters</td><td>Both people</td><td>All repeaters on the way</td></tr>
 <tr><td><b>Main risk</b></td><td>Low. Hop retries have been tested on radios by their author</td><td>A relay that somebody needs is left out (section 11.6)</td><td>An error in the cryptography. It needs a review</td><td>Two packet formats have to be maintained</td></tr>
 <tr><td><b>Recommendation</b></td><td>Accept, after a radio test</td><td>Accept, after a radio test in a network with existing repeaters</td><td>Accept the design in principle. Release it after the review</td><td>Decide later. Accept section 7.6 now</td></tr>
@@ -258,7 +258,7 @@
 <p>Many owners do not change settings, and existing apps cannot display new ones. For this reason, a repeater measures the values that depend on its location, such as the number of its neighbours, and does not ask the owner for them. The remaining settings have a default value that is suitable for most owners. Each of them can be changed with a text command, so that no new app is needed.</p>
 <table><thead><tr><th style="width:23%">Category</th><th>Contents</th></tr></thead><tbody>
 <tr><td><b>Automatic</b></td><td>Hop retries, detours, relay order, home repeaters, bridges, timeouts, version 2 for each contact, key renewal, native or carried</td></tr>
-<tr><td><b>Text command</b></td><td>Repeaters: <code>relay.cancel</code> (auto, off), <code>maps</code> (on, off), <code>relay.timing</code> (auto, manual), <code>antenna.height</code>, <code>antenna.gain</code>, <code>v2.native</code> (on, off), <code>cad</code> (now on by default).<br>Companions: <code>v2</code> and <code>v2.native</code> (on, off), <code>v2.flood</code> (auto, v1, v2), <code>home.repeater</code> (auto, off), <code>cad</code> (now on by default).<br>Channels: a name that begins with <code>v2:</code> or <code>v2s:</code></td></tr>
+<tr><td><b>Text command</b></td><td>Repeaters: <code>relay.cancel</code> (auto, off), <code>maps</code> (on, off), <code>relay.timing</code> (auto, manual), <code>antenna.height</code>, <code>antenna.gain</code>, <code>v2.native</code> (on, off), <code>flood.auto</code> (on, off), <code>flood.busy</code> (10 to 100), <code>flood.resend</code> (on, off), <code>cad</code> (now on by default).<br>Companions: <code>v2</code> and <code>v2.native</code> (on, off), <code>v2.flood</code> (auto, v1, v2), <code>home.repeater</code> (auto, off), <code>flood.resend</code> (on, off), <code>cad</code> (now on by default).<br>Channels: a name that begins with <code>v2:</code> or <code>v2s:</code></td></tr>
 <tr><td><b>App support useful</b></td><td>An option for version 2 channels instead of the name prefix. An indication that a message was sent with version 2. A warning if a contact has started again with new keys or has returned to older firmware (until then, the radio shows this as a message in the chat). Heights and links on maps. A choice between version 1 and version 2 for the flood of a message</td></tr>
 <tr><td><b>App support required</b></td><td>None</td></tr>
 </tbody></table>
@@ -289,23 +289,25 @@
 <tr><td>90%</td><td>2</td><td>4</td><td>6</td></tr>
 </tbody></table>
 <ul><li><b>A flood to one person finds a route.</b> The messages after it can use this route. If such a flood is dropped, it is sent again. A group message is flooded every time. Therefore floods to one person may travel further. This includes logins, receipts and returned routes.</li>
-<li><b>Adverts of repeaters</b> may have crossed a quarter of the number for group messages.</li>
+<li><b>Adverts of repeaters,</b> room servers and sensors may have crossed a quarter of the number for group messages. Adverts of people, who send them by hand, are treated like group messages.</li>
 <li><b>Packets on a known route</b> are not floods and have no limit.</li>
 <li><b>The first repeaters,</b> which receive a flood directly from its sender, always relay it, unless all their neighbours already have it.</li></ul>
 <p>In a quiet network, no flood reaches the limit. The more people and repeaters there are, the busier the channel becomes, and the shorter the way of each flood. Nobody has to adjust anything.</p>
+<p><b>Measuring the channel use.</b> A repeater listens five times per second. It counts its own transmissions and everything that its radio recognises as a LoRa packet, including packets that collide and cannot be read. It is not enough to count the packets that were received, because on a busy channel many are destroyed. Signals that are 12 dB above the noise, but are not recognised as LoRa, count at most as much as those that are. Constant interference from another source therefore cannot stop the relaying of floods. If the measured value is too low, floods travel further than intended, as they do today.</p>
 <p>The limit needs no new field in any packet. The number of repeaters that a packet has crossed is part of its path, and the type of a version 1 packet is not encrypted. In version 2, a repeater can see whether a message is for one person or for a group. It is similar to the limit in <a href="https://github.com/meshcore-dev/MeshCore/pull/1938">#1938</a>, which also depends on the load, but applies only to group messages and adverts.</p>
 <h3>10.5. Settings</h3>
-<p>The names of the new settings are suggestions. Most owners do not have to change them.</p>
+<p>The names of the new settings are suggestions. Most owners do not have to change them. <code>get flood.auto</code> also shows the measured channel use, the present limit, and the number of floods that were not relayed.</p>
 <table><thead><tr><th style="width:25%">Setting</th><th style="width:17%">Default</th><th>Meaning</th></tr></thead><tbody>
 <tr><td><code>flood.auto</code> (new)</td><td>on</td><td>Switches the limit on or off. Off is the behaviour of today</td></tr>
 <tr><td><code>flood.busy</code> (new)</td><td>60%</td><td>The channel use at which a group message may have crossed 3 repeaters. A lower value protects private messages more, a higher one lets group messages travel further</td></tr>
+<tr><td><code>flood.resend</code> (new)</td><td>on</td><td>Better start for floods, see section 10.6. Also for companions, room servers and sensors</td></tr>
 <tr><td><code>flood.max</code>, <code>flood.max.unscoped</code>, <code>flood.max.advert</code> (exist)</td><td>64, 64, 8</td><td>Remain as upper limits. The automatic limit can only be lower</td></tr>
 <tr><td>Regions (exist)</td><td>none</td><td>Remain useful where people want a fixed border</td></tr>
 </tbody></table>
 <p>Networks that already have too much traffic do not have to wait for new firmware. If all repeaters support a region, and people select it as the default in their apps, most floods stay inside it. {{growth_regions()}} Operators can also set <code>flood.max.unscoped</code> to a small number, for floods from people who have not selected a region.</p>
 <h3>10.6. Better start for floods</h3>
 <p>{{growth_start()}}</p>
-<p>A node that starts a flood should therefore listen for a repeater to relay it. If it hears none, it sends the same packet again after about 5 seconds, at most twice. The repeaters that receive the flood directly from it do the same, at most once. Repeaters that already have the packet ignore the second copy, and nobody sees the message twice. This is a change of logic only and belongs to part 1. It helps with updated companions alone. Several forks of MeshCore already do this, for example <a href="https://github.com/OffbandMesh/meshcore-firmware/issues/2247">OffbandMesh</a>.</p>
+<p>A node that starts a flood should therefore listen for a repeater to relay it. If it hears none, it sends the same packet again after about 5 seconds, at most twice. The repeaters that receive the flood directly from it do the same, at most once. If the channel is busy, they wait up to 2.6 times as long. Repeaters that already have the packet ignore the second copy, and nobody sees the message twice. Where there is no repeater at all, every flood is sent three times. This is a change of logic only and belongs to part 1. It helps with updated companions alone. Several forks of MeshCore already do this, for example <a href="https://github.com/OffbandMesh/meshcore-firmware/issues/2247">OffbandMesh</a>.</p>
 <p>The better start and the limit should be introduced together. Without a limit, more floods succeed and the channel becomes fuller.</p>
 <h3>10.7. Results</h3>
 <p>{{growth_results()}}</p>
@@ -315,7 +317,7 @@
 <li><b>There is still an upper limit for each place.</b> {{growth_extreme()}} After that, only more channels, faster radio settings or lower transmit power help.</li>
 <li><b>Every updated repeater helps, but the limit works best if most have been updated,</b> because existing repeaters relay everything. {{growth_half()}}</li>
 <li><b>Not decided:</b> which loss counts how much, whether the distance should be used in very large networks, and how the limit should treat floods inside a region. The first question is for the people who use the network.</li>
-<li><b>Not tested:</b> the limit is not in the prototype firmware. It was chosen with simulations only.</li></ul>
+<li><b>Not tested on radios:</b> the limit was chosen with simulations, in which every repeater measured the channel use correctly. The prototype was tested on a PC. Real radios may take noise for packets, or miss weak packets that collide.</li></ul>
 
 <h2>11. Simulation</h2>
 <h3>11.1. Method</h3>
@@ -362,10 +364,9 @@
 <h2>12. Remaining work</h2>
 <h3>12.1. Required</h3>
 <table><thead><tr><th style="width:30%">Item</th><th>Why it is missing</th><th style="width:25%">Needed before</th></tr></thead><tbody>
-<tr><td><b>Test on real radios</b></td><td>So far, only a PC and a compiler were available. The author will test on RAK4631 devices, together with existing firmware and on a separate frequency</td><td>Any part is submitted</td></tr>
+<tr><td><b>Test on real radios</b></td><td>So far, only a PC and a compiler were available. The author will test on RAK4631 devices, together with existing firmware and on a separate frequency. This includes how well a radio measures the channel use (section 10.4)</td><td>Any part is submitted</td></tr>
 <tr><td><b>Run in a simulator that executes real firmware</b></td><td>Not done yet. It would check the model, and the prototype on more nodes than can be tested by hand</td><td>Part 2</td></tr>
 <tr><td><b>People with older firmware who rarely transmit</b></td><td>Found in the last review of old releases. Possible solution: the repeater stores in flash memory who depends on it, keeps this for 4 weeks, and begins to leave out relays only after it has listened for 2 weeks in total</td><td>Part 2</td></tr>
-<tr><td><b>Limit and better start for floods</b> (section 10)</td><td>Found in the last simulations, which were the first ones with 1,000 repeaters. The rules are designed but not in the prototype</td><td>Networks grow much larger</td></tr>
 <tr><td><b>Review of the cryptography</b></td><td>It has to be done by a specialist who did not write it. An independent implementation should also reproduce the test vectors</td><td>Part 3 is released</td></tr>
 <tr><td><b>Agreement on reservations</b></td><td>The marker byte, the capability bits, the antenna field, the two control messages and the last version number have to be agreed with the maintainers</td><td>Parts 2 to 4</td></tr>
 <tr><td><b>Builds for other boards</b></td><td>Lack of time and of boards for testing. Version 2 has been built for the RAK4631 only. The separate patches also build for the Heltec V3</td><td>Part 3 is released</td></tr>
@@ -384,7 +385,7 @@
 </tbody></table>
 <h3>12.3. Suggested order</h3>
 <ol><li>Merge the forwarding of unknown versions (section 7.6), and agree on the reservations.</li>
-<li>Test and merge part 1. Hop retries are already proposed in #2670. The better start and the limit (section 10) are separate small changes and can follow as soon as they are tested.</li>
+<li>Test and merge part 1. Hop retries are already proposed in #2670. The better start and the limit (section 10) are separate small patches and can follow as soon as they are tested.</li>
 <li>Test and merge part 2, in a network that contains existing repeaters.</li>
 <li>Review the cryptography. This can take place at the same time as steps 2 and 3.</li>
 <li>Release part 3.</li>

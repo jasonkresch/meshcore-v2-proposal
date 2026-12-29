@@ -303,7 +303,7 @@ def sends_today():
 
 
 def test_lines():
-    return "3,600"
+    return "3,800"
 
 
 FORK, PROPOSAL = "https://github.com/jasonkresch/MeshCore", "https://github.com/jasonkresch/meshcore-v2-proposal"
@@ -319,11 +319,13 @@ def patch(name, text):
 
 
 def code_table():
-    """Lines of code were counted in src/ and examples/, on 28 December 2026."""
+    """Lines of code were counted in src/ and examples/, on 29 December 2026."""
     ours = "New"
     rows = [
         (1, "Hop retries", "890", "Florian Sager, one addition", '<a href="https://github.com/meshcore-dev/MeshCore/pull/2670/files">#2670</a>'),
         (1, "Private messages first, channel sensing", "40", ours, patch("0002", "patch 0002")),
+        (1, "Limit for floods that depends on the channel use", "150", ours, diff("src/helpers/RoutingPolicy.h", "diff") + ", " + patch("0008", "patch 0008")),
+        (1, "Better start for floods", "130", ours, diff("src/Dispatcher.cpp", "diff") + ", " + patch("0009", "patch 0009")),
         (2, "Neighbour maps, relay order, leaving out relays, detours", "780", ours, diff("src/helpers/NeighbourMaps.cpp", "diff") + ", " + patch("0001", "patch 0001")),
         (2, "Home repeaters", "360", ours, diff("src/helpers/Dependents.cpp", "diff") + ", " + patch("0006", "patch 0006")),
         (2, "Timeouts and attempts", "150", ours, diff("src/helpers/BaseChatMesh.cpp", "diff")),
@@ -451,7 +453,7 @@ def main():
     page_file = HERE / "filled.html"
     page_file.write_text(html)
     footer = ('<div style="font-family:Liberation Sans,Arial;font-size:8px;color:#777;width:100%;padding:0 .85in;display:flex;justify-content:space-between">'
-              "<span>MeshCore: routing improvements and version 2 · Draft 13 · Independent community proposal</span>"
+              "<span>MeshCore: routing improvements and version 2 · Draft 14 · Independent community proposal</span>"
               '<span><span class="pageNumber"></span> / <span class="totalPages"></span></span></div>')
     from playwright.sync_api import sync_playwright
     chrome = os.environ.get("CHROME") or shutil.which("google-chrome") or shutil.which("chromium")

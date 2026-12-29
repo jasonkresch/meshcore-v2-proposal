@@ -4,7 +4,7 @@
 
 Everything here changes when a node transmits, how often, or which route it writes into a packet. Apart from two small packets that only go to direct neighbours, the packets stay as they are, so old and new nodes can work side by side from the first upgrade.
 
-- **Part 1, better logic,** needs nothing from other nodes: [hop retries](#hop-retries) without detours, and [private messages first, with channel sensing](#priorities-when-it-is-busy).
+- **Part 1, better logic,** needs nothing from other nodes: [hop retries](#hop-retries) without detours, and [private messages first, with channel sensing](#priorities-when-it-is-busy). The [limit for floods and the better start](large-networks.md#the-automatic-limit) belong here too. They came later, so the tables on this page are without them.
 - **Part 2, new messages next to version 1,** needs the [neighbour maps](#neighbour-map) and the notice to a [home repeater](#home-repeaters): detours, [turns](#taking-turns), [leaving out relays](#leaving-out-needless-relays), and the [timers](#retry-timers), because a companion sees from the maps whether the repeaters around it are new.
 
 This is the design that the proposal recommends, and the one in the [prototype firmware](https://github.com/jasonkresch/MeshCore/tree/v2-prototype). **It has two goals: more messages get through on average, and nobody is noticeably worse off than today.** The second one ruled out several ideas that looked good on average. [Networks shaped like real ones](real-networks.md) tells how it came about.

@@ -287,6 +287,107 @@ int main() {
     check(notice({5, 12, 9, 8}, out) == 0, "hears 4 well: needs none");
     check(notice({5, 1, 0, 2, 12}, out) == 7, "hears 5, but only 2 of them well: names one");
   }
+
+#ifdef AUTO_FLOOD_LIMIT
+  printf(" 0008 limit for floods, by the use of the channel\n");
+  {
+    auto measure = [](FakeRepeater& n, int packets, int signals) {
+      n.Parts::radio.packets = packets; n.Parts::radio.signals = signals;
+      for (int i = 0; i < 2000; i++) { n.Parts::millis.now += 200; n.loop(); }
+      return (int)(n.getChannelUse() * 100 + .5f);
+    };
+    auto reach = [](FakeRepeater& n, int type, int sender = ADV_TYPE_REPEATER) {      // the most repeaters that a flood of this type may have crossed
+      int most = -1;
+      for (int hops = 0; hops <= 40; hops++) {
+        for (int i = 0; i < 2000; i++) { n.Parts::millis.now += 200; n.loop(); }      // forget the last packet
+        Bytes body = junk(130);
+        body[100] = 0x80 | sender;
+        Bytes ids;       // of 1 byte, so that 40 fit
+        for (int i = 0; i < hops; i++) ids.push_back(0x10 + i % 7);
+        int before = n.over_limit;
+        n.hear(with_path(body, type, ids));
+        while (n.waiting()) n.wait(500);
+        if (n.over_limit == before) most = hops;
+      }
+      return most;
+    };
+    const int REQUEST = PAYLOAD_TYPE_REQ, ADVERT = PAYLOAD_TYPE_ADVERT;
+    struct { int use, group, request, message, advert; } expected[] = {{0, 40, 40, 40, 16}, {29, 6, 12, 18, 1}, {58, 3, 6, 9, 0}, {86, 2, 4, 6, 0}};
+    for (auto& e : expected) {
+      FakeRepeater n;
+      n.flood_busy = 60;
+      n.relay_wait = 0;
+      int use = measure(n, e.use, 0);
+      check(abs(use - e.use) <= 2, "the use of the channel is measured");
+      auto same = [&](int type, int sender, int want) {
+        int got = reach(n, type, sender);
+        if (got != want) printf("        %d%%, type %d: %d\n", e.use, type, got);
+        return got == want;
+      };
+      check(same(GROUP, 0, e.group) && same(REQUEST, 0, e.request) && same(TEXT, 0, e.message) && same(ADVERT, ADV_TYPE_REPEATER, e.advert) && same(ADVERT, ADV_TYPE_CHAT, e.group),
+            "group messages, requests, private messages, adverts of repeaters and of people go as far as they should");
+    }
+    FakeRepeater n;
+    check(measure(n, 5, 95) == 10, "constant interference counts only as much as the packets");
+    FakeRepeater m;
+    check(abs(measure(m, 40, 30) - 70) <= 2, "packets on top of each other count in full");
+    FakeRepeater off;
+    measure(off, 90, 0);
+    check(reach(off, GROUP) == 40, "switched off: no limit");
+  }
+#endif
+
+#ifdef FLOOD_RESEND
+  printf(" 0009 send a flood again if nobody passes it on\n");
+  {
+    auto start = [](FakeRepeater& n, const Bytes& body) {
+      n.resend_floods = true;
+      mesh::Packet* p = n.obtainNewPacket();
+      p->header = PAYLOAD_TYPE_GRP_TXT << PH_TYPE_SHIFT;
+      memcpy(p->payload, body.data(), p->payload_len = body.size());
+      n.sendFlood(p);
+      n.wait(1); n.wait(1);
+      return (int)n.Parts::radio.sent.size();
+    };
+    Bytes body = junk(35);
+    FakeRepeater a;
+    int sent = start(a, body);
+    a.wait(3000);
+    check(sent == 1 && a.Parts::radio.sent.size() == 1 && a.waiting() == 1, "listens for a few seconds first");
+    for (int i = 0; i < 60; i++) a.wait(1000);
+    auto& all = a.Parts::radio.sent;
+    check(all.size() == 3 && all[1] == all[0] && all[2] == all[0] && a.waiting() == 0 && a.getNumResentFlood() == 2, "then sends the same packet, at most twice more");
+
+    FakeRepeater b;
+    start(b, body);
+    b.hear(from(body, GROUP, {}));
+    check(b.waiting() == 1, "its own packet from somewhere else, without a repeater in the path, does not count");
+    b.hear(from(junk(35), GROUP, {3})); b.hear(from(body, TEXT, {3}));
+    for (int i = 0; i < 60 && b.waiting() > 1; i++) b.wait(10);
+    b.hear(from(body, GROUP, {3}));
+    for (int i = 0; i < 60; i++) b.wait(1000);
+    int copies = 0;
+    for (auto& f : b.Parts::radio.sent) copies += f == b.Parts::radio.sent[0];
+    check(copies == 1, "stops as soon as a repeater is heard passing it on");
+
+    for (int hops : {0, 1}) {
+      FakeRepeater r;
+      r.resend_floods = true;
+      std::vector<int> path(hops, 2);
+      r.hear(from(junk(35), GROUP, path));
+      for (int i = 0; i < 60; i++) r.wait(1000);
+      check((int)r.Parts::radio.sent.size() == 2 - hops, hops ? "the repeaters after it do not" : "the repeaters that heard the sender do it once");
+    }
+    FakeRepeater c;
+    c.resend_floods = true;
+    c.leave_out = false;
+    c.hear(from(body, GROUP, {}));
+    c.hear(from(body, GROUP, {4}));
+    for (int i = 0; i < 60; i++) c.wait(1000);
+    check(c.Parts::radio.sent.size() == 1, "nor if another one was quicker");
+  }
+#endif
+
   printf(failures ? " %d FAILED\n" : " all passed\n", failures);
   return failures != 0;
 }

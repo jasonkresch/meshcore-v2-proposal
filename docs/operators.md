@@ -122,7 +122,7 @@ Every group message, advert and first contact uses airtime on all channels that 
 - **Send adverts rarely,** and keep `flood.max.advert` low.
 - **Signs of a network that is too busy:** apps often show that no repeater was heard passing on a message, and your repeater receives packets for more than a quarter of the time.
 
-**What is planned:** repeaters that [limit floods by themselves](large-networks.md#the-automatic-limit), depending on how busy the channel is. In a quiet network they change nothing. Then none of this has to be set by hand. Regions can still be used where people want a fixed border.
+**With the new firmware,** repeaters [limit floods by themselves](large-networks.md#the-automatic-limit), depending on how busy the channel is. In a quiet network this changes nothing, and nothing has to be set by hand. It works best if most repeaters have it. Regions can still be used where people want a fixed border. `get flood.auto` shows how busy the channel is at your repeater.
 
 ## When to change a setting
 
@@ -136,6 +136,8 @@ The commands can be sent through the app's remote management or over USB. All se
 | Emergency or event networks in which no relay should be left out | `set relay.cancel off` |
 | You are testing and do not want to wait 15 hours | `set relay.cancel now` |
 | Your repeater should not tell its neighbours which repeaters it hears | `set maps off`. It then relays everything, and cannot be used for detours |
+| Group messages should travel further, even if more private messages get lost | `set flood.busy 80`, or `set flood.auto off` for no limit |
+| Private messages matter most | `set flood.busy 40` |
 | You want to set `txdelay` and `rxdelay` yourself | `set relay.timing manual` |
 | Your repeater should not pass on native version 2 packets | `set v2.native off`. Private messages then pass it inside version 1 packets |
 
@@ -148,6 +150,8 @@ A **bridge** needs no setting. It receives every packet, even if the relay on th
 | `get maps` | each neighbour, how well you hear it and how well it hears you |
 | `get relay.cancel` | the setting, how many people depend on your repeater, how many relays were left out, and how long it still relays everything after a start |
 | `get detours` | how many packets were sent around a repeater that did not respond |
+| `get flood.auto` | how much of the last minute the channel was in use, how many repeaters a group message may have crossed at present, and how many floods were not passed on |
+| `get flood.resend` | how often a flood was sent once more because no other repeater was heard passing it on |
 | `get v2.native` | how many of the repeaters that yours has heard are [ready for native version 2](stage-2.md#when-to-use-native-packets) |
 | `get antenna` | the height and gain that your adverts state |
 

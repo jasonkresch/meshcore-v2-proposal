@@ -37,12 +37,13 @@ Everything on this page is in the [prototype firmware](https://github.com/jasonk
 | `relay.timing` | `auto` | 🟡 Command | `manual` brings `txdelay` and `rxdelay` back |
 | `cad` (exists) | **`on`**, was `off` | 🟡 Command | Channel sensing. Switched on once at the first start after the update, and then left as the owner sets it |
 | `txdelay`, `rxdelay` (exist) | unchanged | 🟠 App: nice to have | Not used for floods while `relay.timing` is `auto`. An app that shows them should say so |
-| `flood.auto` (*planned*) | `on` | 🟡 Command | [Passes on floods that have crossed fewer repeaters while the channel is busy](large-networks.md#the-automatic-limit). `off`: as today |
-| `flood.busy` (*planned*) | `60` | 🟡 Command | At this use of the channel, in percent, a group message may have crossed 3 repeaters. Lower protects private messages more, higher lets group messages travel further |
+| `flood.auto` | `on` | 🟡 Command | [Passes on floods that have crossed fewer repeaters while the channel is busy](large-networks.md#the-automatic-limit). `off`: as today |
+| `flood.busy` | `60` | 🟡 Command | At this use of the channel, in percent, a group message may have crossed 3 repeaters. Lower protects private messages more, higher lets group messages travel further |
+| `flood.resend` | `on` | 🟡 Command | [Better start](large-networks.md#what-was-simulated): sends a flood once more if it came straight from its sender and no other repeater is heard passing it on |
 | `flood.max`, `flood.max.unscoped`, `flood.max.advert` (exist) | unchanged | 🟡 Command | Stay as upper limits. The automatic limit can only be lower |
 | `antenna.height`, `antenna.gain` | not stated | 🟡 Command, 🟠 App: nice to have | Metres above the ground, and dBi, sent in adverts for maps. **Please enter the height.** A device with GPS that shares its position sends its altitude by itself |
 | `v2.native` | `on` | 🟡 Command | Lets private messages pass this repeater as [native version 2 packets](stage-2.md#when-to-use-native-packets). `off`: they are carried inside version 1 |
-| `get maps`, `get detours`, `get relay.cancel`, `get v2.native` | | 🟠 App: nice to have | Text for now. Good material for a screen that shows links, dependents and which repeaters are ready |
+| `get maps`, `get detours`, `get relay.cancel`, `get flood.auto`, `get v2.native` | | 🟠 App: nice to have | Text for now. Good material for a screen that shows links, dependents, how busy the channel is, and which repeaters are ready |
 
 ## Companions
 
@@ -50,7 +51,7 @@ Everything on this page is in the [prototype firmware](https://github.com/jasonk
 |---|---|---|---|
 | Retry timers and attempts | by the repeaters around | 🟢 Automatic | New timers where at least half of the repeaters are new, else today's. The app gets the time to wait from the firmware, as today |
 | Version 2 for private messages | per contact | 🟢 Automatic | As soon as both have it. No way back to version 1 without a signed advert |
-| Better start for floods (*planned*) | on | 🟢 Automatic | [Sends the same packet again](large-networks.md#what-was-simulated) if no repeater is heard passing it on, at most twice |
+| `flood.resend` | `on` | 🟡 Command | Better start for floods: [sends the same packet again](large-networks.md#what-was-simulated) if no repeater is heard passing it on, at most twice. Where there are no repeaters, `off` saves battery |
 | Key renewal | per contact | 🟢 Automatic | [Fresh keys](v2-spec.md#7-key-renewal) soon after first contact, then every 30 days or 1,000 messages |
 | Native version 2, only for private messages | learnt for each contact | 🟢 Automatic | [By the receipts](stage-2.md#when-to-use-native-packets). Without one, the next attempt is carried inside version 1 |
 | `path.hash.mode` (exists) | unchanged, 1 byte | 🟡 Command | Length of the IDs in paths. Also applies to version 2 messages inside version 1. Firmware 1.13 and older [drops longer ones](operators.md#length-of-ids-in-paths) |
@@ -62,14 +63,14 @@ Everything on this page is in the [prototype firmware](https://github.com/jasonk
 | `home.repeater` | `auto` | 🟡 Command, 🟠 App: nice to have | Tells the best repeater that you depend on it. `off` for those who don't want to transmit unasked, about twice a day |
 | `cad` | **`on`**, was `off` | 🟡 Command | Channel sensing |
 
-Room servers and sensors have hop retries, channel sensing and the home repeater, all automatic. Logins, requests and telemetry still use version 1 (*planned*).
+Room servers and sensors have hop retries, channel sensing, the better start and the home repeater, all automatic. A room server that relays also has the limit for floods. Logins, requests and telemetry still use version 1 (*planned*).
 
 ## What the apps would have to add
 
 | What | Label | Until then |
 |---|---|---|
 | **A switch "secure" and "signed" when creating a channel,** instead of a name that begins with `v2:` or `v2s:` | 🟠 App: nice to have | Type the prefix. Members with older firmware see nothing of such a channel, so the app should also show who is ready |
-| **Choose how far a message goes,** for example only to the surroundings | 🟠 App: nice to have | Repeaters limit it by themselves when the channel is busy (*planned*). Regions exist already |
+| **Choose how far a message goes,** for example only to the surroundings | 🟠 App: nice to have | Repeaters limit it by themselves when the channel is busy. Regions exist already |
 | **Show that a message was secure,** for example with a lock | 🟠 App: nice to have | Companions with a screen show `[v2]` |
 | **Notices about a contact:** its radio has started over with new keys, or has gone back to older firmware | 🟠 App: nice to have, but important for security | They appear in the chat with that contact, as a message that begins with "[Notice from your own radio]" |
 | **"Heard by N repeaters"**: explain that fewer is normal now | 🟠 App: nice to have | May look like worse reception |

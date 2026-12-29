@@ -54,7 +54,7 @@ if [[ $what == patches || $what == all ]]; then
   export_tree "$base" patched
   for p in "$here"/../patches/*.patch; do (cd "$build/patched" && patch -s -p1 < "$p"); done
   echo "== all patches on $base"
-  flags=(-DPATCHED -DADAPTIVE_RELAY -DNEIGHBOUR_MAPS -DCHANNEL_SENSING -DPRIVATE_FIRST -DRELAY_NEWER_VERSIONS -DTELL_HOME_REPEATER)
+  flags=(-DPATCHED -DADAPTIVE_RELAY -DNEIGHBOUR_MAPS -DCHANNEL_SENSING -DPRIVATE_FIRST -DRELAY_NEWER_VERSIONS -DTELL_HOME_REPEATER -DFLOOD_RESEND -DAUTO_FLOOD_LIMIT)
   extra="$build/patched/src/helpers/NeighbourMaps.cpp $build/patched/src/helpers/Dependents.cpp"
   compile patched patches_test.cpp "${flags[@]}" -DADV_CAPABILITIES=0x0031
   "$build/run" || status=1

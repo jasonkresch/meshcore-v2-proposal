@@ -215,7 +215,7 @@ Group messages always travel in a version 1 "group data" packet, and private mes
 - It costs 1 byte more than a native packet with IDs of the same length.
 - The largest version 1 payload leaves room for 166 bytes of plaintext. That is enough for the 160 characters that MeshCore apps allow, with the time.
 - Types 4, 6 and 7 never travel this way.
-- Repeaters that thin out group traffic ([patch 0002](../patches)) should look at the inner type, so that private messages are not treated as group messages.
+- Repeaters that treat group traffic differently ([patches 0001, 0002 and 0008](../patches)) should look at the inner type, so that private messages are not treated as group messages. The prototype does.
 
 ## 10. Groups
 

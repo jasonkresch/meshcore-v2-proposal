@@ -11,6 +11,7 @@
 #ifdef PATCHED
 #include <helpers/Dependents.h>
 #include <helpers/NeighbourMaps.h>
+#include <helpers/RoutingPolicy.h>
 #endif
 
 #include <cstdio>
@@ -60,6 +61,13 @@ struct FakeRadio : mesh::Radio {
   void onSendFinished() override {}
   bool isInRecvMode() const { return true; }
   float getLastSNR() const override { return snr; }
+#ifdef PATCHED
+  int packets = 0, signals = 0, sensed = 0;         // percent of the time that others use the channel
+  uint8_t senseChannel() override {
+    int at = sensed++ * 37 % 100;
+    return at < packets ? CHANNEL_PACKET : at < packets + signals ? CHANNEL_SIGNAL : CHANNEL_QUIET;
+  }
+#endif
 };
 struct FakeMillis : mesh::MillisecondClock {
   unsigned long now = 100000;
@@ -95,7 +103,16 @@ struct FakeRepeater : Parts, mesh::Mesh {
     self_id.pub_key[0] = id0;
     self_id.pub_key[1] = id1;
   }
+#ifdef PATCHED
+  int flood_busy = 0, over_limit = 0;
+  bool allowPacketForward(const mesh::Packet* p) override {
+    if (!p->isRouteFlood() || !mesh::isTooFarForLoad(p, getChannelUse(), flood_busy)) return true;
+    over_limit++;
+    return false;
+  }
+#else
   bool allowPacketForward(const mesh::Packet*) override { return true; }
+#endif
   uint32_t getRetransmitDelay(const mesh::Packet*) override { return relay_wait; }
   uint32_t getDirectRetransmitDelay(const mesh::Packet*) override { return 1000; }
   void onAdvertRecv(mesh::Packet*, const mesh::Identity&, uint32_t, const uint8_t* data, size_t len) override {
@@ -132,6 +149,10 @@ struct FakeRepeater : Parts, mesh::Mesh {
   uint32_t getSecondWait(const mesh::Packet*) override { return mayLeaveOut() ? 1000 : 0; }
   bool isThinningGroupFloods() const override { return thin_groups; }
   bool isRelayingNewerVersions() const override { return relay_newer; }
+#ifdef FLOOD_RESEND
+  bool resend_floods = false;
+  bool isResendingFloods() const override { return resend_floods; }
+#endif
 #endif
 
   // Hands the repeater one received packet. Relays wait in its queue until the clock moves on, see wait().
