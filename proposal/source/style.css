@@ -28,3 +28,8 @@ code{font-family:'DejaVu Sans Mono',monospace;font-size:.86em}
 .facts{display:grid;grid-template-columns:1fr 1fr 1fr;gap:14pt;margin:0 0 4pt;font-size:9.2pt;line-height:1.38;color:#333;break-inside:avoid} .facts b{color:#1c1c1c;font-weight:600}
 .lead{margin:0 0 6pt;font-size:10.4pt;line-height:1.45}
 .small img{width:66%}
+
+.meta{width:auto;font-size:9.6pt;margin:4pt 0 12pt;line-height:1.4} .meta td{border:none;padding:1.2pt 12pt 1.2pt 0} .meta td:first-child{color:#555;font-weight:600;white-space:nowrap}
+.newpage{break-before:page}
+.toc{margin:2pt 0 0} .toc p{margin:0;font-size:9.6pt;line-height:1.4} .toc a{display:flex;color:#1c1c1c} .toc .dots{flex:1;border-bottom:1px dotted #b5b5b5;margin:0 5pt 4pt}
+.toc .pg{font-variant-numeric:tabular-nums;min-width:14pt;text-align:right} .toc-h2{font-weight:600;margin-top:3.5pt!important} .toc-h3{padding-left:20pt;color:#333}
