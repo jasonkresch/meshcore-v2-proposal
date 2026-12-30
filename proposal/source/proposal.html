@@ -3,7 +3,7 @@
 <table class="meta"><tbody>
 <tr><td>Author</td><td>Jason Resch (<a href="https://github.com/jasonkresch">@jasonkresch</a>)</td></tr>
 <tr><td>Status</td><td>Draft for discussion. This is a community proposal, not an official MeshCore document.</td></tr>
-<tr><td>Version</td><td>Draft 16, December 30, 2026</td></tr>
+<tr><td>Version</td><td>Draft 17, December 30, 2026</td></tr>
 <tr><td>Code and data</td><td><a href="https://github.com/jasonkresch/meshcore-v2-proposal">github.com/jasonkresch/meshcore-v2-proposal</a></td></tr>
 <tr><td>Prototype firmware</td><td><a href="https://github.com/jasonkresch/MeshCore/tree/v2-prototype">github.com/jasonkresch/MeshCore</a>, branch <code>v2-prototype</code></td></tr>
 <tr><td>Use of AI</td><td>The analysis, the simulator, the prototype firmware and the text of this proposal were produced with Claude, an AI model made by Anthropic, under the author's direction.</td></tr>
@@ -234,7 +234,7 @@
 <h2 id="part3">Part 3: version 2 messages</h2>
 <h3 id="part3-functions">Functions</h3>
 <table><thead><tr><th style="width:21%">Function</th><th>Description</th></tr></thead><tbody>
-<tr><td><b>Encryption</b></td><td>AES-SIV with an 8-byte tag. The tag also covers the version, the type, both addresses and the counter. If a counter is ever used twice by mistake, an observer learns only whether the two messages were identical. The construction differs from the standard in two details. The <a href="https://github.com/jasonkresch/meshcore-v2-proposal/blob/main/docs/crypto-review.md">review notes</a> describe these details and all known weaknesses. The ChaCha20-Poly1305 design proposed in #1677 could be used instead, without changes to the rest of this proposal.</td></tr>
+<tr><td><b>Encryption</b></td><td>HMAC-SHA-256 and AES in counter mode. An 8-byte HMAC tag covers the version, the type, both addresses, the counter and the text, and the encryption starts from this tag. If a counter is ever used twice by mistake, an observer learns only whether the two messages were identical. Each part is a NIST-approved function that MeshCore already uses. Only the order of the inputs is new. The <a href="https://github.com/jasonkresch/meshcore-v2-proposal/blob/main/docs/crypto-review.md">review notes</a> describe the construction and all known weaknesses. The ChaCha20-Poly1305 design proposed in #1677 could be used instead, without changes to the rest of this proposal.</td></tr>
 <tr><td><b>Keys</b></td><td>Separate keys for each direction and each purpose are derived with HKDF.</td></tr>
 <tr><td><b>Key renewal</b></td><td>Two radios exchange new keys after their first contact, and then again every 30 days or every 1,000 messages. The keys are sent inside ordinary messages. If a key is stolen later, it can't decrypt messages from before the last renewal. If a message with a new key isn't confirmed, the next attempt uses the previous key. Only the keys for messages change: the identity of a radio, its public key, stays the same, so apps keep recognizing the contact.</td></tr>
 <tr><td><b>Replay protection</b></td><td>Each message has a 4-byte counter that is based on the time and never goes down. The recipient stores the highest counter it has seen from each contact.</td></tr>
@@ -242,17 +242,17 @@
 <tr><td><b>Receipts</b></td><td>A receipt contains the counter of the message and a 4-byte tag that can only be made with the shared key. It reveals nothing about the text.</td></tr>
 <tr><td><b>Groups</b></td><td>Each message has a 2-byte channel ID, a 2-byte sender ID, and a counter for each sender. An optional 64-byte signature proves who sent the message. The recipient checks it against the public keys of its contacts.</td></tr>
 </tbody></table>
-<p><b>AES-SIV or ChaCha20-Poly1305.</b> Either cipher would work. The table below compares them.</p>
-<table class="keep"><thead><tr><th style="width:22%"></th><th>AES-SIV, as proposed here</th><th>ChaCha20-Poly1305, as proposed in #1677</th></tr></thead><tbody>
-<tr><td><b>Standards</b></td><td>AES is a NIST standard (FIPS 197), and so are CMAC and CTR mode, which SIV is built from. SIV itself is described in RFC 5297, an informational RFC, and it isn't a NIST mode</td><td>RFC 8439. It isn't approved for FIPS 140-3</td></tr>
+<p><b>HMAC and AES, or ChaCha20-Poly1305.</b> Either would work. The table below compares them.</p>
+<table class="keep"><thead><tr><th style="width:22%"></th><th>HMAC-SHA-256 and AES counter mode, as proposed here</th><th>ChaCha20-Poly1305, as proposed in #1677</th></tr></thead><tbody>
+<tr><td><b>Standards</b></td><td>Each part is NIST-approved: AES (FIPS 197), counter mode (SP 800-38A), HMAC-SHA-256, and an HMAC cut to 8 bytes (SP 800-107). They are combined by the SIV method of Rogaway and Shrimpton, which is not a NIST mode</td><td>RFC 8439. It isn't approved for FIPS 140-3</td></tr>
 <tr><td><b>If a counter is used twice by mistake</b></td><td>An observer learns only whether the two messages were identical</td><td>An observer can learn about the text of both messages, and can forge messages</td></tr>
 <tr><td><b>Tag</b></td><td>8 bytes</td><td>16 bytes in the standard. A shorter tag is possible, but not standard</td></tr>
 <tr><td><b>Speed in software</b></td><td>Two passes over each message</td><td>One pass, so faster</td></tr>
-<tr><td><b>Timing</b></td><td>Software AES needs care, so that its timing doesn't reveal the key</td><td>Its timing doesn't depend on the key</td></tr>
-<tr><td><b>Hardware support</b></td><td>The nRF52840 and the ESP32-S3 can accelerate AES</td><td>The nRF52840 can accelerate it, the ESP32-S3 can't</td></tr>
-<tr><td><b>Code</b></td><td>MeshCore already uses AES</td><td>The crypto library that MeshCore uses contains it, but MeshCore doesn't use it yet</td></tr>
+<tr><td><b>Timing</b></td><td>Software AES needs care, so that its timing doesn't reveal the key. The timing of HMAC-SHA-256 doesn't depend on the key</td><td>Its timing doesn't depend on the key</td></tr>
+<tr><td><b>Hardware support</b></td><td>On nRF52840 boards, MeshCore already runs AES and HMAC-SHA-256 on the CryptoCell. ESP32 chips have AES and SHA-256 hardware</td><td>The nRF52840 can accelerate it, ESP32 chips can't</td></tr>
+<tr><td><b>Code</b></td><td>MeshCore already uses AES and HMAC-SHA-256 for version 1. No cryptographic function is written out in this proposal</td><td>The crypto library that MeshCore uses contains it, but MeshCore doesn't use it yet</td></tr>
 </tbody></table>
-<p>MeshCore doesn't use hardware acceleration for either cipher today. This proposal uses AES-SIV mainly because a repeated counter does little harm. A counter can repeat if the same key is restored on a second device, or if writing to flash memory fails. With ChaCha20-Poly1305, these mistakes would expose messages.</p>
+<p>This proposal prefers the HMAC and AES construction mainly because a repeated counter does little harm. A counter can repeat if the same key is restored on a second device, or if writing to flash memory fails. With ChaCha20-Poly1305, these mistakes would expose messages. Draft 16 and earlier used AES-SIV as in RFC 5297, which is built on CMAC. The library that MeshCore uses has no CMAC and no SIV, so these had to be written out for this proposal. HMAC-SHA-256 gives the same protection with functions that MeshCore already has.</p>
 <h3 id="wrapped">How older repeaters forward version 2 messages</h3>
 <p>A version 2 message is sent inside a version 1 “group data” packet. This proposal calls such a message <b>wrapped</b>. One value of the first byte of these packets is reserved as a marker. A repeater with older firmware doesn't look at the contents. It handles the packet like a group packet for a channel that it doesn't know: it reads the outer route, adds or removes its own ID, and sends the packet on. No repeater needs a key, and nothing is encrypted twice.</p>
 <p>This was tested with the packet code of all 37 repeater releases since March 2025 (v1.0.0 to v1.19.0). Each release received every kind of packet that the prototype sends, {{packets()}} packets in total.</p>

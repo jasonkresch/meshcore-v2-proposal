@@ -2,20 +2,39 @@
 import os
 import unittest
 
-from cryptography.hazmat.primitives.ciphers.aead import AESSIV
+from cryptography.hazmat.primitives import hashes
+from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
+from cryptography.hazmat.primitives.hmac import HMAC
 
 import mcv2 as m
 
 SHARED, ALICE, BOB = os.urandom(32), os.urandom(32), os.urandom(32)
+
+
+def _xor(a: bytes, b: bytes) -> bytes:
+    return bytes(x ^ y for x, y in zip(a, b))
+
 KEYS = m.message_keys(SHARED, ALICE, BOB)
 
 
 class Sealing(unittest.TestCase):
-    def test_tag_matches_the_standard_siv_construction(self):
-        for size in range(0, 60):
-            text, associated = os.urandom(size + 1), os.urandom(9)
-            standard = AESSIV(KEYS.mac + KEYS.enc).encrypt(text, [associated])
-            self.assertEqual(m.s2v(KEYS.mac, associated, text), standard[:16])
+    def test_frame_is_hmac_then_counter_mode_as_specified(self):
+        """Rebuilt from the library's HMAC and single AES blocks, independently of mcv2's own helpers."""
+        for size in range(1, 60):
+            text, counter = os.urandom(size), 1000 + size
+            sealed = m.seal(KEYS, m.MESSAGE, BOB[:2], ALICE[:2], counter, text)
+            head = BOB[:2] + ALICE[:2] + counter.to_bytes(4, "little")
+            h = HMAC(KEYS.mac, hashes.SHA256())
+            h.update(bytes([m.VERSION_BITS | m.MESSAGE << 2]) + head + text)
+            tag = h.finalize()[:8]
+            aes = Cipher(algorithms.AES(KEYS.enc), modes.ECB()).encryptor()
+            stream = b"".join(aes.update(tag + head[4:8] + ALICE[:2] + n.to_bytes(2, "big")) for n in range(4))
+            self.assertEqual(sealed, head + bytes(x ^ y for x, y in zip(text, stream)) + tag)
+
+    def test_receipt_is_truncated_hmac(self):
+        h = HMAC(KEYS.third, hashes.SHA256())
+        h.update((77).to_bytes(4, "little"))
+        self.assertEqual(m.receipt(KEYS, 77), (77).to_bytes(4, "little") + h.finalize()[:4])
 
     def test_every_changed_bit_is_noticed(self):
         sealed = m.seal(KEYS, m.MESSAGE, BOB[:2], ALICE[:2], 5, b"\x00meet at the bridge")
@@ -41,7 +60,7 @@ class Sealing(unittest.TestCase):
     def test_reused_counter_reveals_only_equal_messages(self):
         a, b, c = (m.seal(KEYS, m.MESSAGE, BOB[:2], ALICE[:2], 9, t) for t in (b"\x00same text", b"\x00same text", b"\x00same tex!"))
         self.assertEqual(a, b)
-        keystream_a, keystream_c = m._xor(a[8:-8], b"\x00same text"), m._xor(c[8:-8], b"\x00same tex!")
+        keystream_a, keystream_c = _xor(a[8:-8], b"\x00same text"), _xor(c[8:-8], b"\x00same tex!")
         self.assertNotEqual(keystream_a, keystream_c)
 
     def test_a_repeat_looks_like_a_new_packet(self):

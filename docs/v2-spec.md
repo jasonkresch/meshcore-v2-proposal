@@ -1,4 +1,4 @@
-# Version 2 specification (draft 8)
+# Version 2 specification (draft 9)
 
 **This is a draft for discussion. No cryptographer has reviewed it. Please don't use it to protect real messages.**
 
@@ -6,7 +6,7 @@ This document describes the packets, keys and rules of version 2. There are two 
 
 "Must" marks a rule that other nodes depend on. Values marked *proposed* need agreement from the MeshCore maintainers.
 
-All of it except requests, logins and telemetry also exists as [firmware for testing](https://github.com/jasonkresch/MeshCore/tree/v2-prototype), which passes the same vectors. Writing it changed this draft in several places. The larger ones: counters follow the clock ([section 6](#6-counters)), key renewal is specified in full ([section 7](#7-key-renewal)), the hop field and the reports along a route have exact formats ([section 2](#2-packet-layout)), and groups have a section of their own ([section 10](#10-groups)).
+All of it except requests, logins and telemetry also exists as [firmware for testing](https://github.com/jasonkresch/MeshCore/tree/v2-prototype), which passes the same vectors. Writing it changed this draft in several places. The larger ones: counters follow the clock ([section 6](#6-counters)), key renewal is specified in full ([section 7](#7-key-renewal)), the hop field and the reports along a route have exact formats ([section 2](#2-packet-layout)), and groups have a section of their own ([section 10](#10-groups)). Draft 9 makes the tag an HMAC-SHA256 instead of CMAC-based S2V, so that every cryptographic function comes from a standard library ([section 4](#4-encryption)).
 
 ## 1. Rules for every version after 1
 
@@ -112,29 +112,29 @@ After a [key renewal](#7-key-renewal), the result of that takes the place of `sh
 
 ## 4. Encryption
 
-The construction is SIV mode ([RFC 5297](https://www.rfc-editor.org/rfc/rfc5297)) with AES-128 and the tag cut to 8 bytes.
+The tag is an HMAC over everything that must not change, and the encryption starts from the tag:
 
 ```
 associated = header with its route bits set to 0 (1) | to (2) | from (2) | counter (4)
-tag        = first 8 bytes of S2V(integrity key, associated, plaintext)
+tag        = first 8 bytes of HMAC-SHA256(integrity key, associated | plaintext)
 start      = tag (8) | counter (4) | from (2) | block number, big-endian from 0 (2)
-ciphertext = plaintext XOR AES-CTR(encryption key, start)
+ciphertext = plaintext XOR AES-128-CTR(encryption key, start)
 ```
 
-For a group, the channel hint takes the place of "to". A local flood uses the header of a message.
+For a group, the channel hint takes the place of "to". A local flood uses the header of a message. The associated part always has 9 bytes, so the input to the HMAC can only be split one way.
 
-To open a packet, decrypt, compute the tag again, and compare all 8 bytes in constant time. If they differ, discard everything.
+To open a packet, decrypt, compute the tag again, and compare all 8 bytes in constant time. If they differ, discard everything, including the decrypted text.
 
-SIV was chosen because it forgives mistakes. If a counter is ever used twice, an observer learns only whether the two messages were identical. With the more common choices, ChaCha20-Poly1305 and AES-GCM, the same mistake can reveal text or allow forgeries, and radios that lose power at random moments do make this kind of mistake. SIV also needs nothing but AES encryption, which most of these chips have in hardware.
+**Why this construction.** It is the SIV method of [Rogaway and Shrimpton](https://eprint.iacr.org/2006/221): a pseudorandom function of the header and the text gives the starting value of an ordinary counter-mode encryption. It forgives mistakes. If a counter is ever used twice, an observer learns only whether the two messages were identical. With the more common choices, ChaCha20-Poly1305 and AES-GCM, the same mistake can reveal text or allow forgeries, and radios that lose power at random moments do make this kind of mistake.
 
-The short tag and the way the counter mode starts are not as in RFC 5297. The [review notes](crypto-review.md) explain why, compare the alternatives, and list the known weaknesses.
+**Standard parts.** Every function is a NIST-approved one that MeshCore already uses: AES-128 ([FIPS 197](https://csrc.nist.gov/pubs/fips/197/final)), counter mode ([SP 800-38A](https://csrc.nist.gov/pubs/sp/800/38/a/final)), HMAC-SHA256, and a tag cut to 64 bits, which [SP 800-107](https://csrc.nist.gov/pubs/sp/800/107/r1/final) allows. The combination itself is not a NIST mode. What is our own is only the order of the inputs and the layout of the starting value. The [review notes](crypto-review.md) explain the choices, compare the alternatives, and list the known weaknesses.
 
 The ChaCha20-Poly1305 design in [#1677](https://github.com/meshcore-dev/MeshCore/pull/1677) could take the place of this section without changing the rest of the plan.
 
 ## 5. Receipts
 
 ```
-receipt = counter (4) | first 4 bytes of AES-CMAC(receipt key of the message's direction, counter)
+receipt = counter (4) | first 4 bytes of HMAC-SHA256(receipt key of the message's direction, counter)
 ```
 
 A receipt says nothing about the text, and only somebody with the key can make one. The sender keeps the counters of all its attempts at a message and accepts a receipt for any of them.

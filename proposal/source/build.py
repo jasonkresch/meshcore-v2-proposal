@@ -595,7 +595,7 @@ def typography(html):
 
 
 FOOTER = ('<div style="font-family:Liberation Sans,Arial;font-size:8px;color:#777;width:100%;padding:0 .85in;display:flex;justify-content:space-between">'
-          "<span>MeshCore: routing improvements and version 2 · Draft 16 · Community proposal</span>"
+          "<span>MeshCore: routing improvements and version 2 · Draft 17 · Community proposal</span>"
           '<span><span class="pageNumber"></span> / <span class="totalPages"></span></span></div>')
 
 

@@ -936,7 +936,7 @@ index 8fe8c0eb..05b348e3 100644
    return _mgr->getOutboundTotal() > 0 || dirty_contacts_expiry != 0;
  }
 diff --git a/examples/companion_radio/MyMesh.h b/examples/companion_radio/MyMesh.h
-index 3da71d41..c927b7c3 100644
+index 3da71d41..d91ff6c8 100644
 --- a/examples/companion_radio/MyMesh.h
 +++ b/examples/companion_radio/MyMesh.h
 @@ -11,7 +11,7 @@
@@ -944,7 +944,7 @@ index 3da71d41..c927b7c3 100644
  
  #ifndef FIRMWARE_VERSION
 -#define FIRMWARE_VERSION "v1.19.0"
-+#define FIRMWARE_VERSION "v1.19.0-v2test7"
++#define FIRMWARE_VERSION "v1.19.0-v2test8"
  #endif
  
  #if defined(NRF52_PLATFORM) || defined(STM32_PLATFORM)
@@ -1328,7 +1328,7 @@ index 797a975a..aa90035a 100644
      set_radio_at = 0;                                     // clear timer
      radio_driver.setParams(pending_freq, pending_bw, pending_sf, pending_cr);
 diff --git a/examples/simple_repeater/MyMesh.h b/examples/simple_repeater/MyMesh.h
-index dcb50ad6..b9e14e06 100644
+index dcb50ad6..2e80603e 100644
 --- a/examples/simple_repeater/MyMesh.h
 +++ b/examples/simple_repeater/MyMesh.h
 @@ -24,6 +24,15 @@
@@ -1352,7 +1352,7 @@ index dcb50ad6..b9e14e06 100644
  
  #ifndef FIRMWARE_VERSION
 -  #define FIRMWARE_VERSION   "v1.19.0"
-+  #define FIRMWARE_VERSION   "v1.19.0-v2test7"
++  #define FIRMWARE_VERSION   "v1.19.0-v2test8"
  #endif
  
  #define PACKET_LOG_FILE  "/packet_log"
@@ -5362,19 +5362,20 @@ index 00000000..89a058ba
 +}  // namespace mcv2
 diff --git a/src/helpers/v2/V2Frame.h b/src/helpers/v2/V2Frame.h
 new file mode 100644
-index 00000000..db267fe2
+index 00000000..4841d40b
 --- /dev/null
 +++ b/src/helpers/v2/V2Frame.h
-@@ -0,0 +1,204 @@
+@@ -0,0 +1,155 @@
 +// MeshCore version 2: keys, sealing and receipts.
 +// Specification: https://github.com/jasonkresch/meshcore-v2-proposal/blob/main/docs/v2-spec.md
 +// Review notes:  https://github.com/jasonkresch/meshcore-v2-proposal/blob/main/docs/crypto-review.md
 +//
 +// DRAFT.  Not reviewed by anybody but its author.  For study, not for protecting real messages.
 +//
-+// AES, CTR mode, SHA-256, HKDF, field arithmetic, constant-time comparison and wiping come from the Crypto library that MeshCore already links.  Only
-+// CMAC (RFC 4493) and S2V (RFC 5297) are written out here, because that library has neither.  V2SelfTest.h checks all of them against
-+// published vectors, on the device.  Allocates nothing on the heap.
++// AES, CTR mode, SHA-256, HMAC, HKDF, constant-time comparison and wiping all come from the Crypto library that MeshCore already links.
++// The tag is HMAC-SHA256 cut to 8 bytes, and AES-CTR starts from it: the SIV method of Rogaway and Shrimpton, built from standard parts.
++// Only the order of the inputs is ours.  V2SelfTest.h checks the parts against published vectors, on the device.  Allocates nothing on
++// the heap.
 +//
 +// Sending:    messageKeys() once per contact and direction, then seal(), then a native frame or wrapCarrier().
 +// Receiving:  unwrapCarrier() if it came inside version 1, then open(), then ReplayWindow in V2Replay.h, then receipt().
@@ -5383,7 +5384,6 @@ index 00000000..db267fe2
 +#include <AES.h>
 +#include <CTR.h>
 +#include <Crypto.h>
-+#include <GF128.h>
 +#include <HKDF.h>
 +#include <SHA256.h>
 +#include <stddef.h>
@@ -5411,61 +5411,14 @@ index 00000000..db267fe2
 +
 +namespace detail {
 +
-+// The doubling that CMAC and S2V need.  It is the one of EAX, which is built on CMAC too.
-+inline void doubleBlock(uint8_t b[16]) {
-+  uint32_t words[4];
-+  memcpy(words, b, 16);
-+  GF128::dblEAX(words);
-+  memcpy(b, words, 16);
-+}
-+
-+inline void xorInto(uint8_t* dest, const uint8_t* src, size_t len) { while (len--) *dest++ ^= *src++; }
-+
-+// AES-CMAC (RFC 4493) of 'data', with 'tail_mask' XORed into its last 16 bytes when given (len must then be 16 or more).
-+// S2V needs that XOR, and doing it here saves a second copy of the message.
-+inline void cmac(AES128& aes, uint8_t out[16], const uint8_t* data, size_t len, const uint8_t* tail_mask = NULL) {
-+  uint8_t subkey[16] = {0}, last[16] = {0};
-+  aes.encryptBlock(subkey, subkey);
-+  doubleBlock(subkey);
-+
-+  size_t blocks = len == 0 ? 1 : (len + 15) / 16;
-+  memset(out, 0, 16);
-+  for (size_t b = 0; b < blocks; b++) {
-+    size_t at = 16 * b, n = len - at < 16 ? len - at : 16;
-+    memset(last, 0, 16);
-+    memcpy(last, data + at, n);
-+    if (tail_mask) {
-+      for (size_t i = 0; i < n; i++) if (at + i >= len - 16) last[i] ^= tail_mask[at + i - (len - 16)];
-+    }
-+    if (b == blocks - 1) {
-+      if (n < 16) { last[n] ^= 0x80; doubleBlock(subkey); }
-+      xorInto(last, subkey, 16);
-+    }
-+    xorInto(out, last, 16);
-+    aes.encryptBlock(out, out);
-+  }
-+  clean(subkey, sizeof(subkey));
-+  clean(last, sizeof(last));
-+}
-+
-+// S2V of RFC 5297, for one associated string and the plaintext
-+inline void s2v(const uint8_t key[16], uint8_t out[16], const uint8_t* assoc, size_t assoc_len, const uint8_t* text, size_t len) {
-+  AES128 aes;
-+  aes.setKey(key, 16);
-+  uint8_t d[16], zero[16] = {0}, a[16];
-+  cmac(aes, d, zero, 16);
-+  doubleBlock(d);
-+  cmac(aes, a, assoc, assoc_len);
-+  xorInto(d, a, 16);
-+  if (len >= 16) {
-+    cmac(aes, out, text, len, d);
-+  } else {
-+    doubleBlock(d);
-+    xorInto(d, text, len);
-+    d[len] ^= 0x80;
-+    cmac(aes, out, d, 16);
-+  }
-+  clean(d, sizeof(d));
++// HMAC-SHA256 (RFC 2104) of 'first' followed by 'second', cut to 'out_len' bytes
++inline void hmac(const uint8_t key[16], const uint8_t* first, size_t first_len, const uint8_t* second, size_t second_len, uint8_t* out,
++                 size_t out_len) {
++  SHA256 sha;
++  sha.resetHMAC(key, 16);
++  sha.update(first, first_len);
++  if (second_len > 0) sha.update(second, second_len);
++  sha.finalizeHMAC(key, 16, out, out_len);
 +}
 +
 +// AES-CTR.  The first block is tag, counter, sender, and a block number that starts at 0.  The tag alone nearly always differs between
@@ -5481,10 +5434,12 @@ index 00000000..db267fe2
 +  cipher.encrypt(out, in, len);
 +}
 +
-+inline void tagFor(const Keys& keys, uint8_t kind, const uint8_t* head, const uint8_t* text, size_t len, uint8_t tag[16]) {
++// The tag: HMAC over the header byte, to, from, counter and the text.  The part before the text always has 9 bytes, so the input can
++// only be split one way.
++inline void tagFor(const Keys& keys, uint8_t kind, const uint8_t* head, const uint8_t* text, size_t len, uint8_t tag[TAG_SIZE]) {
 +  uint8_t assoc[1 + HEAD_SIZE] = {(uint8_t)(VERSION_BITS | kind << 2)};
 +  memcpy(&assoc[1], head, HEAD_SIZE);
-+  s2v(keys.mac, tag, assoc, sizeof(assoc), text, len);
++  hmac(keys.mac, assoc, sizeof(assoc), text, len, tag, TAG_SIZE);
 +}
 +
 +inline void deriveKeys(Keys& out, const uint8_t salt[32], const uint8_t* secret, size_t secret_len, const uint8_t* info, size_t info_len) {
@@ -5533,7 +5488,7 @@ index 00000000..db267fe2
 +  memcpy(dest, to, 2);
 +  memcpy(&dest[2], from, 2);
 +  for (int i = 0; i < 4; i++) dest[4 + i] = counter >> 8*i;
-+  uint8_t tag[16];
++  uint8_t tag[TAG_SIZE];
 +  detail::tagFor(keys, kind, dest, text, len, tag);
 +  detail::ctr(keys.enc, tag, dest, &dest[HEAD_SIZE], text, len);
 +  memcpy(&dest[HEAD_SIZE + len], tag, TAG_SIZE);
@@ -5541,12 +5496,12 @@ index 00000000..db267fe2
 +}
 +
 +// Returns the length of the text, or 0 if the frame was forged, damaged or meant for other keys. 'text' needs room for MAX_TEXT
-+// bytes. SIV has to decrypt before it can check, so nothing may look at 'text' unless this returns more than 0.
++// bytes.  The tag covers the text, so this has to decrypt before it can check: nothing may look at 'text' unless this returns more than 0.
 +inline int open(const Keys& keys, Kind kind, const uint8_t* sealed, size_t sealed_len, uint32_t& counter, uint8_t* text) {
 +  if (sealed_len <= (size_t)OVERHEAD || sealed_len > (size_t)(OVERHEAD + MAX_TEXT)) return 0;
 +  size_t len = sealed_len - OVERHEAD;
 +  const uint8_t* sent_tag = &sealed[HEAD_SIZE + len];
-+  uint8_t tag[16];
++  uint8_t tag[TAG_SIZE];
 +  detail::ctr(keys.enc, sent_tag, sealed, text, &sealed[HEAD_SIZE], len);
 +  detail::tagFor(keys, kind, sealed, text, len, tag);
 +  if (!secure_compare(tag, sent_tag, TAG_SIZE)) {     // takes the same time whatever differs
@@ -5561,12 +5516,8 @@ index 00000000..db267fe2
 +// 'keys' are those the message was sent with, so sender and recipient can both compute this. The sender keeps the counters of
 +// all its attempts at a message, and takes a receipt for any of them.
 +inline void receipt(const Keys& keys, uint32_t counter, uint8_t dest[RECEIPT_SIZE]) {
-+  AES128 aes;
-+  aes.setKey(keys.third, 16);
-+  uint8_t mac[16];
 +  for (int i = 0; i < 4; i++) dest[i] = counter >> 8*i;
-+  detail::cmac(aes, mac, dest, 4);
-+  memcpy(&dest[4], mac, 4);
++  detail::hmac(keys.third, dest, 4, NULL, 0, &dest[4], 4);
 +}
 +
 +}  // namespace mcv2
@@ -6111,10 +6062,10 @@ index 00000000..0a1f14d1
 +}  // namespace mcv2
 diff --git a/src/helpers/v2/V2SelfTest.h b/src/helpers/v2/V2SelfTest.h
 new file mode 100644
-index 00000000..ca3c113f
+index 00000000..36112e9c
 --- /dev/null
 +++ b/src/helpers/v2/V2SelfTest.h
-@@ -0,0 +1,102 @@
+@@ -0,0 +1,106 @@
 +// Checks the cryptography of version 2 on the device itself, with the compiler, library and AES hardware that it will really use.
 +// Runs once at start.  If anything is wrong, version 2 stays off.  The vectors are published ones, except for the last.
 +// test/v2_crypto runs many more on a PC.
@@ -6125,44 +6076,48 @@ index 00000000..ca3c113f
 +namespace mcv2 {
 +
 +namespace detail {
-+// RFC 4493, section 4, examples 1 to 3
-+inline __attribute__((noinline)) bool testCmac() {
-+  static const uint8_t key[16] = {0x2b, 0x7e, 0x15, 0x16, 0x28, 0xae, 0xd2, 0xa6, 0xab, 0xf7, 0x15, 0x88, 0x09, 0xcf, 0x4f, 0x3c};
-+  static const uint8_t msg[40] = {0x6b, 0xc1, 0xbe, 0xe2, 0x2e, 0x40, 0x9f, 0x96, 0xe9, 0x3d, 0x7e, 0x11, 0x73, 0x93, 0x17, 0x2a,
-+                                  0xae, 0x2d, 0x8a, 0x57, 0x1e, 0x03, 0xac, 0x9c, 0x9e, 0xb7, 0x6f, 0xac, 0x45, 0xaf, 0x8e, 0x51,
-+                                  0x30, 0xc8, 0x1c, 0x46, 0xa3, 0x5c, 0xe4, 0x11};
-+  static const uint8_t tag[3][16] = {
-+    {0xbb, 0x1d, 0x69, 0x29, 0xe9, 0x59, 0x37, 0x28, 0x7f, 0xa3, 0x7d, 0x12, 0x9b, 0x75, 0x67, 0x46},
-+    {0x07, 0x0a, 0x16, 0xb4, 0x6b, 0x4d, 0x41, 0x44, 0xf7, 0x9b, 0xdd, 0x9d, 0xd0, 0x4a, 0x28, 0x7c},
-+    {0xdf, 0xa6, 0x67, 0x47, 0xde, 0x9a, 0xe6, 0x30, 0x30, 0xca, 0x32, 0x61, 0x14, 0x97, 0xc8, 0x27}};
-+  static const uint8_t len[3] = {0, 16, 40};
-+  AES128 aes;
-+  aes.setKey(key, 16);
++// RFC 4231, test cases 1, 2 and 5 (the last one cut to 16 bytes, as the tags here are cut to 8 and 4)
++inline __attribute__((noinline)) bool testHmac() {
++  static const uint8_t expected[3][32] = {
++    {0xb0, 0x34, 0x4c, 0x61, 0xd8, 0xdb, 0x38, 0x53, 0x5c, 0xa8, 0xaf, 0xce, 0xaf, 0x0b, 0xf1, 0x2b,
++     0x88, 0x1d, 0xc2, 0x00, 0xc9, 0x83, 0x3d, 0xa7, 0x26, 0xe9, 0x37, 0x6c, 0x2e, 0x32, 0xcf, 0xf7},
++    {0x5b, 0xdc, 0xc1, 0x46, 0xbf, 0x60, 0x75, 0x4e, 0x6a, 0x04, 0x24, 0x26, 0x08, 0x95, 0x75, 0xc7,
++     0x5a, 0x00, 0x3f, 0x08, 0x9d, 0x27, 0x39, 0x83, 0x9d, 0xec, 0x58, 0xb9, 0x64, 0xec, 0x38, 0x43},
++    {0xa3, 0xb6, 0x16, 0x74, 0x73, 0x10, 0x0e, 0xe0, 0x6e, 0x0c, 0x79, 0x6c, 0x29, 0x55, 0x55, 0x2b}};
++  static const char* const data[3] = {"Hi There", "what do ya want for nothing?", "Test With Truncation"};
++  static const uint8_t out_len[3] = {32, 32, 16};
++  uint8_t key[20], out[32];
 +  for (int i = 0; i < 3; i++) {
-+    uint8_t out[16];
-+    cmac(aes, out, msg, len[i]);
-+    if (memcmp(out, tag[i], 16) != 0) return false;
++    size_t key_len = i == 1 ? 4 : 20;
++    if (i == 1) memcpy(key, "Jefe", 4);
++    else memset(key, i == 0 ? 0x0b : 0x0c, sizeof(key));
++    SHA256 sha;
++    sha.resetHMAC(key, key_len);
++    sha.update(data[i], strlen(data[i]));
++    sha.finalizeHMAC(key, key_len, out, out_len[i]);
++    if (memcmp(out, expected[i], out_len[i]) != 0) return false;
 +  }
 +  return true;
 +}
 +
-+// RFC 5297, appendix A.1: S2V gives the first 16 bytes of the output.  The rest is AES-CTR, starting from them with 2 bits cleared.
-+inline __attribute__((noinline)) bool testSiv() {
-+  uint8_t mac[16], enc[16], assoc[24], out[16], text[14];
-+  static const uint8_t plain[14] = {0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88, 0x99, 0xaa, 0xbb, 0xcc, 0xdd, 0xee};
-+  static const uint8_t expected[30] = {0x85, 0x63, 0x2d, 0x07, 0xc6, 0xe8, 0xf3, 0x7f, 0x95, 0x0a, 0xcd, 0x32, 0x0a, 0x2e, 0xcc, 0x93,
-+                                       0x40, 0xc0, 0x2b, 0x96, 0x90, 0xc4, 0xdc, 0x04, 0xda, 0xef, 0x7f, 0x6a, 0xfe, 0x5c};
-+  for (int i = 0; i < 16; i++) { mac[i] = 0xff - i; enc[i] = 0xf0 + i; }
-+  for (int i = 0; i < 24; i++) assoc[i] = 0x10 + i;
-+  s2v(mac, out, assoc, sizeof(assoc), plain, sizeof(plain));
-+  if (memcmp(out, expected, 16) != 0) return false;
-+  out[8] &= 0x7f;
-+  out[12] &= 0x7f;
++// NIST SP 800-38A, appendix F.5.1: AES-128 in counter mode, four blocks
++inline __attribute__((noinline)) bool testCtr() {
++  static const uint8_t key[16] = {0x2b, 0x7e, 0x15, 0x16, 0x28, 0xae, 0xd2, 0xa6, 0xab, 0xf7, 0x15, 0x88, 0x09, 0xcf, 0x4f, 0x3c};
++  static const uint8_t plain[64] = {0x6b, 0xc1, 0xbe, 0xe2, 0x2e, 0x40, 0x9f, 0x96, 0xe9, 0x3d, 0x7e, 0x11, 0x73, 0x93, 0x17, 0x2a,
++                                    0xae, 0x2d, 0x8a, 0x57, 0x1e, 0x03, 0xac, 0x9c, 0x9e, 0xb7, 0x6f, 0xac, 0x45, 0xaf, 0x8e, 0x51,
++                                    0x30, 0xc8, 0x1c, 0x46, 0xa3, 0x5c, 0xe4, 0x11, 0xe5, 0xfb, 0xc1, 0x19, 0x1a, 0x0a, 0x52, 0xef,
++                                    0xf6, 0x9f, 0x24, 0x45, 0xdf, 0x4f, 0x9b, 0x17, 0xad, 0x2b, 0x41, 0x7b, 0xe6, 0x6c, 0x37, 0x10};
++  static const uint8_t expected[64] = {0x87, 0x4d, 0x61, 0x91, 0xb6, 0x20, 0xe3, 0x26, 0x1b, 0xef, 0x68, 0x64, 0x99, 0x0d, 0xb6, 0xce,
++                                       0x98, 0x06, 0xf6, 0x6b, 0x79, 0x70, 0xfd, 0xff, 0x86, 0x17, 0x18, 0x7b, 0xb9, 0xff, 0xfd, 0xff,
++                                       0x5a, 0xe4, 0xdf, 0x3e, 0xdb, 0xd5, 0xd3, 0x5e, 0x5b, 0x4f, 0x09, 0x02, 0x0d, 0xb0, 0x3e, 0xab,
++                                       0x1e, 0x03, 0x1d, 0xda, 0x2f, 0xbe, 0x03, 0xd1, 0x79, 0x21, 0x70, 0xa0, 0xf3, 0x00, 0x9c, 0xee};
++  uint8_t start[16], out[64];
++  for (int i = 0; i < 16; i++) start[i] = 0xf0 + i;
 +  CTR<AES128> cipher;
-+  cipher.setKey(enc, 16);
-+  cipher.setIV(out, 16);
-+  cipher.encrypt(text, plain, sizeof(plain));
-+  return memcmp(text, &expected[16], sizeof(text)) == 0;
++  cipher.setKey(key, 16);
++  cipher.setIV(start, 16);
++  cipher.encrypt(out, plain, sizeof(plain));
++  return memcmp(out, expected, sizeof(out)) == 0;
 +}
 +
 +// RFC 5869, appendix A.1
@@ -6197,8 +6152,8 @@ index 00000000..ca3c113f
 +
 +// Everything together, against the Python version in the proposal: secret 00..1f, sender 20..3f, recipient 40..5f, counter 7, "hello"
 +inline __attribute__((noinline)) bool testSealed() {
-+  static const uint8_t expected[OVERHEAD + 6] = {0x40, 0x41, 0x20, 0x21, 0x07, 0x00, 0x00, 0x00, 0x5a, 0x8a, 0x85, 0x10, 0x82, 0x79,
-+                                                 0xfa, 0x0f, 0xf9, 0x7d, 0x6b, 0x46, 0xcb, 0x87};
++  static const uint8_t expected[OVERHEAD + 6] = {0x40, 0x41, 0x20, 0x21, 0x07, 0x00, 0x00, 0x00, 0xf6, 0xce, 0x02, 0xd7, 0x9e, 0xdf,
++                                                 0x09, 0x21, 0x02, 0xde, 0x6d, 0x51, 0x2d, 0x28};
 +  uint8_t secret[32], a[32], b[32], sealed[OVERHEAD + 6], text[6];
 +  uint32_t counter;
 +  for (int i = 0; i < 32; i++) { secret[i] = i; a[i] = 0x20 + i; b[i] = 0x40 + i; }
@@ -6214,7 +6169,7 @@ index 00000000..ca3c113f
 +}
 +}  // namespace detail
 +
-+inline bool selfTest() { return detail::testCmac() && detail::testSiv() && detail::testHkdf() && detail::testRenewal() && detail::testSealed(); }
++inline bool selfTest() { return detail::testHmac() && detail::testCtr() && detail::testHkdf() && detail::testRenewal() && detail::testSealed(); }
 +
 +}  // namespace mcv2
 diff --git a/src/helpers/v2/V2State.h b/src/helpers/v2/V2State.h

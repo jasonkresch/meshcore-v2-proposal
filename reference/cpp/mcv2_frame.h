@@ -2,6 +2,7 @@
 //
 // DRAFT. Not reviewed by a cryptographer. For study, not for protecting real messages.
 // Uses the AES128 and SHA256 classes of the Crypto library that MeshCore already links. Allocates nothing on the heap.
+// Encryption: the tag is HMAC-SHA256 cut to 8 bytes, and AES-CTR starts from it (the SIV method of Rogaway and Shrimpton).
 //
 // Sending:    messageKeys() once per contact and direction, then seal(), then a native frame or wrapCarrier().
 // Receiving:  unwrapCarrier() if it came inside version 1, then open(), then ReplayWindow in mcv2_replay.h, then receipt().
@@ -74,58 +75,13 @@ inline void hkdf32(uint8_t out[32], const uint8_t salt[32], const uint8_t secret
 // In firmware, use the library's clean(), which no compiler leaves out
 inline void wipe(void* dest, size_t len) { volatile uint8_t* p = (volatile uint8_t*)dest; while (len--) *p++ = 0; }
 
-// Multiplication by x in GF(2^128), as CMAC and S2V need it
-inline void doubleBlock(uint8_t b[16]) {
-  uint8_t carry = b[0] >> 7;
-  for (int i = 0; i < 15; i++) b[i] = b[i] << 1 | b[i + 1] >> 7;
-  b[15] = b[15] << 1 ^ carry * 0x87;
-}
-
-inline void xorInto(uint8_t* dest, const uint8_t* src, size_t len) { while (len--) *dest++ ^= *src++; }
-
-// AES-CMAC (RFC 4493) of 'data', with 'tail_mask' XORed into its last 16 bytes when given (len must then be 16 or more).
-// S2V needs that XOR, and doing it here saves a second copy of the message.
-inline void cmac(const AES128& aes, uint8_t out[16], const uint8_t* data, size_t len, const uint8_t* tail_mask = NULL) {
-  uint8_t subkey[16] = {0}, last[16] = {0};
-  AES128& cipher = const_cast<AES128&>(aes);    // the Crypto library's encryptBlock() is not const
-  cipher.encryptBlock(subkey, subkey);
-  doubleBlock(subkey);
-
-  size_t blocks = len == 0 ? 1 : (len + 15) / 16;
-  memset(out, 0, 16);
-  for (size_t b = 0; b < blocks; b++) {
-    size_t at = 16 * b, n = len - at < 16 ? len - at : 16;
-    memset(last, 0, 16);
-    memcpy(last, data + at, n);
-    if (tail_mask) {
-      for (size_t i = 0; i < n; i++) if (at + i >= len - 16) last[i] ^= tail_mask[at + i - (len - 16)];
-    }
-    if (b == blocks - 1) {
-      if (n < 16) { last[n] ^= 0x80; doubleBlock(subkey); }
-      xorInto(last, subkey, 16);
-    }
-    xorInto(out, last, 16);
-    cipher.encryptBlock(out, out);
-  }
-}
-
-// S2V of RFC 5297, for one associated string and the plaintext
-inline void s2v(const uint8_t key[16], uint8_t out[16], const uint8_t* assoc, size_t assoc_len, const uint8_t* text, size_t len) {
-  AES128 aes;
-  aes.setKey(key, 16);
-  uint8_t d[16], zero[16] = {0}, a[16];
-  cmac(aes, d, zero, 16);
-  doubleBlock(d);
-  cmac(aes, a, assoc, assoc_len);
-  xorInto(d, a, 16);
-  if (len >= 16) {
-    cmac(aes, out, text, len, d);
-  } else {
-    doubleBlock(d);
-    xorInto(d, text, len);
-    d[len] ^= 0x80;
-    cmac(aes, out, d, 16);
-  }
+// HMAC-SHA256 (RFC 2104) of 'first' followed by 'second', cut to 'out_len' bytes
+inline void hmac(const uint8_t key[16], const uint8_t* first, size_t first_len, const uint8_t* second, size_t second_len, uint8_t* out, size_t out_len) {
+  SHA256 sha;
+  sha.resetHMAC(key, 16);
+  sha.update(first, first_len);
+  if (second_len > 0) sha.update(second, second_len);
+  sha.finalizeHMAC(key, 16, out, out_len);
 }
 
 inline void ctr(const uint8_t key[16], const uint8_t tag[TAG_SIZE], const uint8_t* head, uint8_t* out, const uint8_t* in, size_t len) {
@@ -145,10 +101,12 @@ inline void ctr(const uint8_t key[16], const uint8_t tag[TAG_SIZE], const uint8_
   }
 }
 
-inline void tagFor(const Keys& keys, uint8_t kind, const uint8_t* head, const uint8_t* text, size_t len, uint8_t tag[16]) {
+// The tag: HMAC over the header byte, to, from, counter and the text. The part before the text always has 9 bytes, so the input can
+// only be split one way.
+inline void tagFor(const Keys& keys, uint8_t kind, const uint8_t* head, const uint8_t* text, size_t len, uint8_t tag[TAG_SIZE]) {
   uint8_t assoc[1 + HEAD_SIZE] = {(uint8_t)(VERSION_BITS | kind << 2)};
   memcpy(&assoc[1], head, HEAD_SIZE);
-  s2v(keys.mac, tag, assoc, sizeof(assoc), text, len);
+  hmac(keys.mac, assoc, sizeof(assoc), text, len, tag, TAG_SIZE);
 }
 
 inline bool sameBytes(const uint8_t* a, const uint8_t* b, size_t len) {   // takes the same time whatever differs
@@ -188,7 +146,7 @@ inline int seal(const Keys& keys, Kind kind, const uint8_t to[2], const uint8_t 
   memcpy(dest, to, 2);
   memcpy(&dest[2], from, 2);
   for (int i = 0; i < 4; i++) dest[4 + i] = counter >> 8*i;
-  uint8_t tag[16];
+  uint8_t tag[TAG_SIZE];
   detail::tagFor(keys, kind, dest, text, len, tag);
   detail::ctr(keys.enc, tag, dest, &dest[HEAD_SIZE], text, len);
   memcpy(&dest[HEAD_SIZE + len], tag, TAG_SIZE);
@@ -196,12 +154,12 @@ inline int seal(const Keys& keys, Kind kind, const uint8_t to[2], const uint8_t 
 }
 
 // Returns the length of the text, or 0 if the frame was forged, damaged or meant for other keys. 'text' needs room for MAX_TEXT
-// bytes. SIV has to decrypt before it can check, so nothing may look at 'text' unless this returns more than 0.
+// bytes. The tag covers the text, so this has to decrypt before it can check: nothing may look at 'text' unless this returns more than 0.
 inline int open(const Keys& keys, Kind kind, const uint8_t* sealed, size_t sealed_len, uint32_t& counter, uint8_t* text) {
   if (sealed_len <= (size_t)OVERHEAD || sealed_len > (size_t)(OVERHEAD + MAX_TEXT)) return 0;
   size_t len = sealed_len - OVERHEAD;
   const uint8_t* sent_tag = &sealed[HEAD_SIZE + len];
-  uint8_t tag[16];
+  uint8_t tag[TAG_SIZE];
   detail::ctr(keys.enc, sent_tag, sealed, text, &sealed[HEAD_SIZE], len);
   detail::tagFor(keys, kind, sealed, text, len, tag);
   if (!detail::sameBytes(tag, sent_tag, TAG_SIZE)) {
@@ -216,12 +174,8 @@ inline int open(const Keys& keys, Kind kind, const uint8_t* sealed, size_t seale
 // 'keys' are those the message was sent with, so sender and recipient can both compute this. The sender keeps the counters of
 // all its attempts at a message, and takes a receipt for any of them.
 inline void receipt(const Keys& keys, uint32_t counter, uint8_t dest[RECEIPT_SIZE]) {
-  AES128 aes;
-  aes.setKey(keys.third, 16);
-  uint8_t mac[16];
   for (int i = 0; i < 4; i++) dest[i] = counter >> 8*i;
-  detail::cmac(aes, mac, dest, 4);
-  memcpy(&dest[4], mac, 4);
+  detail::hmac(keys.third, dest, 4, NULL, 0, &dest[4], 4);
 }
 
 // Payload of a version 1 group data packet that carries a version 2 frame. Returns its length.

@@ -10,7 +10,6 @@ from dataclasses import dataclass
 
 from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey, X25519PublicKey
 from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
-from cryptography.hazmat.primitives.cmac import CMAC
 
 VERSION_BITS = 1 << 6                      # header bits 6-7: 0 = version 1, 1 = version 2
 FLOOD, ROUTED = 1, 2                       # header bits 0-1, as in version 1
@@ -87,31 +86,13 @@ def signed_part(hint: bytes, sender: bytes, counter: int, text: bytes) -> bytes:
     return b"MeshCore v2 signed" + bytes([VERSION_BITS | GROUP << 2]) + hint + sender + struct.pack("<I", counter) + text
 
 
-# ---- encryption: SIV mode (RFC 5297) with the tag cut to 8 bytes --------------------------------------
+# ---- encryption: the SIV method with HMAC-SHA-256 and AES-CTR ----------------------------------------
+# The tag is an HMAC over everything that must not change, and the encryption starts from the tag. If a counter is ever used twice,
+# the two messages still get different keystreams unless their texts are identical too (Rogaway and Shrimpton's SIV method).
 
-def _cmac(key: bytes, data: bytes) -> bytes:
-    c = CMAC(algorithms.AES(key))
-    c.update(data)
-    return c.finalize()
-
-
-def _double(block: bytes) -> bytes:
-    n = int.from_bytes(block, "big") << 1
-    if n >> 128:
-        n = (n & ((1 << 128) - 1)) ^ 0x87
-    return n.to_bytes(16, "big")
-
-
-def _xor(a: bytes, b: bytes) -> bytes:
-    return bytes(x ^ y for x, y in zip(a, b))
-
-
-def s2v(key: bytes, associated: bytes, plaintext: bytes) -> bytes:
-    d = _xor(_double(_cmac(key, bytes(16))), _cmac(key, associated))
-    if len(plaintext) >= 16:
-        return _cmac(key, plaintext[:-16] + _xor(plaintext[-16:], d))
-    padded = plaintext + b"\x80" + bytes(15 - len(plaintext))
-    return _cmac(key, _xor(_double(d), padded))
+def _tag(key: bytes, associated: bytes, plaintext: bytes) -> bytes:
+    """associated always has 9 bytes, so 'associated + plaintext' can only be split one way."""
+    return hmac.new(key, associated + plaintext, hashlib.sha256).digest()[:TAG_SIZE]
 
 
 def _ctr(key: bytes, tag: bytes, counter: bytes, sender: bytes, data: bytes) -> bytes:
@@ -123,7 +104,7 @@ def _ctr(key: bytes, tag: bytes, counter: bytes, sender: bytes, data: bytes) -> 
 def seal(keys: Keys, kind: int, to: bytes, sender: bytes, counter: int, plaintext: bytes) -> bytes:
     """Returns the part of a frame that never changes: to, from, counter, ciphertext, tag."""
     head = to + sender + struct.pack("<I", counter)
-    tag = s2v(keys.mac, bytes([VERSION_BITS | kind << 2]) + head, plaintext)[:TAG_SIZE]
+    tag = _tag(keys.mac, bytes([VERSION_BITS | kind << 2]) + head, plaintext)
     return head + _ctr(keys.enc, tag, head[4:8], sender, plaintext) + tag
 
 
@@ -133,7 +114,7 @@ def open_sealed(keys: Keys, kind: int, sealed: bytes):
         return None
     head, ciphertext, tag = sealed[:8], sealed[8:-TAG_SIZE], sealed[-TAG_SIZE:]
     plaintext = _ctr(keys.enc, tag, head[4:8], head[2:4], ciphertext)
-    expected = s2v(keys.mac, bytes([VERSION_BITS | kind << 2]) + head, plaintext)[:TAG_SIZE]
+    expected = _tag(keys.mac, bytes([VERSION_BITS | kind << 2]) + head, plaintext)
     if not hmac.compare_digest(expected, tag):
         return None
     return struct.unpack("<I", head[4:8])[0], plaintext
@@ -142,7 +123,7 @@ def open_sealed(keys: Keys, kind: int, sealed: bytes):
 def receipt(keys: Keys, counter: int) -> bytes:
     """keys are those the message was sent with, so sender and recipient can both compute this."""
     c = struct.pack("<I", counter)
-    return c + _cmac(keys.third, c)[:RECEIPT_TAG_SIZE]
+    return c + hmac.new(keys.third, c, hashlib.sha256).digest()[:RECEIPT_TAG_SIZE]
 
 
 # ---- frames ------------------------------------------------------------------------------------------

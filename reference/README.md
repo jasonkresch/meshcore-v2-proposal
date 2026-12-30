@@ -4,7 +4,7 @@
 
 | File | Contents |
 |---|---|
-| `python/mcv2.py` | Keys, encryption, receipts and frames, written to be read side by side with [the specification](../docs/v2-spec.md) |
+| `python/mcv2.py` | Keys, encryption (HMAC-SHA-256, then AES-CTR), receipts and frames, written to be read side by side with [the specification](../docs/v2-spec.md) |
 | `cpp/mcv2_frame.h` | The same for firmware. It uses the AES and SHA-256 classes that MeshCore already links, and no heap |
 | `cpp/mcv2_replay.h` | Message counters that follow the clock and survive a restart |
 | `cpp/mcv2_renewal.h` | New keys from time to time, exchanged inside ordinary messages |
@@ -18,7 +18,7 @@ cd python && pip install cryptography && python3 -m unittest
 cd cpp    && make test
 ```
 
-The Python and C++ code were written separately from the specification and agree on all vectors. The integrity tag is also checked against the AES-SIV of an independent library. Still, both came from the same author, so they could share a misunderstanding. A third implementation by somebody else would be worth a lot.
+The Python and C++ code were written separately from the specification and agree on all vectors. The frame is also rebuilt in the Python tests from the HMAC and single AES blocks of the `cryptography` library. Still, both came from the same author, so they could share a misunderstanding. A third implementation by somebody else would be worth a lot.
 
 `python3 make_vectors.py` writes the vectors again.
 
