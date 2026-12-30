@@ -23,7 +23,7 @@ def grid(head, rows):
 
 HUBS_NAMES = {"hubs, quiet": "Hubs, quiet (0.5 group messages a minute)", "hubs, medium": "Hubs, medium (2)", "hubs, busy": "Hubs, busy (5)",
               "hubs, homes": "Hubs, 15% of people below their own repeater", "hubs, bursts": "Hubs, people answering in bursts",
-              "even 4": "Even, 4 neighbours", "even 8": "Even, 8 neighbours, busy", "even 25": "Even, 25 neighbours, busy"}
+              "even 4": "Even, 4 neighbors", "even 8": "Even, 8 neighbors, busy", "even 25": "Even, 25 neighbors, busy"}
 
 
 def hubs(t):
@@ -33,12 +33,12 @@ def hubs(t):
         rows.append([name, " / ".join(share(r["group_reach"]) for r in x[:3]), " / ".join(share(r["lose_over_5_points"]) for r in (x[3], *x[1:3])),
                      " / ".join(share(r["confirmed_in_30s"]) for r in x[:3]), " / ".join(share(r["never_confirmed"]) for r in x[:3]),
                      " / ".join(f"{r['group_delay_s']:.1f}" for r in x[:3]) + " s", " / ".join(share(r["airtime_per_hour_s"] / x[0]["airtime_per_hour_s"]) for r in x[1:3])])
-    return grid(["Network", "Group messages reach: today / first / revised", "People who lose over 5 points: by chance / first / revised", "Confirmed in 30 s: today / first / revised",
-                 "Never confirmed: today / first / revised", "Group message takes: today / first / revised", "Airtime against today: first / revised"], rows)
+    return grid(["Network", "Group messages reach: today / first / revised", "People who lose over 5 points: by chance / first / revised", "Confirmed within 30 s: today / first / revised",
+                 "Never confirmed: today / first / revised", "Group message takes: today / first / revised", "Airtime compared with today: first / revised"], rows)
 
 
 AIRTIME_NAMES = {"hubs 0.1": "Hubs, very quiet (0.1 group messages a minute)", "hubs 0.5": "Hubs, 0.5 a minute", "hubs 2": "Hubs, 2 a minute", "hubs 5": "Hubs, 5 a minute",
-                 "even8 0.1": "Even, 8 neighbours, very quiet", "even25 5": "Even, 25 neighbours, 5 a minute"}
+                 "even8 0.1": "Even, 8 neighbors, very quiet", "even25 5": "Even, 25 neighbors, 5 a minute"}
 DENSITY_NAMES = {"75 repeaters": "75 repeaters", "hubs 2": "150 repeaters", "300 repeaters": "300 repeaters"}
 
 
@@ -48,10 +48,10 @@ def airtime(t, names=AIRTIME_NAMES):
         x = [t["airtime", f"{key}/{kind}"] for kind in ("today", "relay all", "revised")]
         rows.append([name, share(x[0]["channel_busy"]), *(" / ".join(share(r[f]) for r in x) for f in ("group_reach", "confirmed_in_30s", "never_confirmed")),
                      " / ".join(share(r["airtime_per_hour_s"] / x[0]["airtime_per_hour_s"]) for r in x[1:])])
-    return grid(["Network", "Channel busy today", "Group messages reach: today / relay all / leave out", "Confirmed in 30 s", "Never confirmed", "Airtime against today: relay all / leave out"], rows)
+    return grid(["Network", "Channel use today", "Group messages reach: today / relay all / leave out", "Confirmed within 30 s", "Never confirmed", "Airtime compared with today: relay all / leave out"], rows)
 
 
-WINDOW_NAMES = {"today": "*Today's firmware*", "fixed 1": "Random, up to 1 packet length", "fixed 2.5": "Up to 2.5, as today", "fixed 10": "Up to 10", "by neighbours": "Grows with all neighbours (first design)",
+WINDOW_NAMES = {"today": "*Current firmware*", "fixed 1": "Random, up to 1 packet length", "fixed 2.5": "Up to 2.5, as today", "fixed 10": "Up to 10", "by neighbours": "Grows with all neighbors (first design)",
                 "hubs first": "Grows with the better-connected ones (revised design)", "in turn": "**In turn, the most useful first, and flexible**"}
 
 
@@ -61,7 +61,7 @@ def window(t):
         x, today = [t["window", f"{n}/{key}"] for n in ("hubs 0.5", "hubs 3", "even25 5")], [t["window", f"{n}/today"] for n in ("hubs 0.5", "hubs 3", "even25 5")]
         rows.append([name, *(" / ".join(share(r[f]) for r in x) for f in ("group_reach", "confirmed_in_30s", "never_confirmed")), " / ".join(f"{r['group_delay_s']:.1f}" for r in x) + " s",
                      " / ".join(share(r["airtime_per_hour_s"] / z["airtime_per_hour_s"]) for r, z in zip(x, today))])
-    return grid(["Wait before relaying", "Group messages reach: hubs, quiet / hubs, busy / even and dense", "Confirmed in 30 s", "Never confirmed", "Group message takes", "Airtime against today"], rows)
+    return grid(["Wait before relaying", "Group messages reach: hubs, quiet / hubs, busy / even and dense", "Confirmed within 30 s", "Never confirmed", "Group message takes", "Airtime compared with today"], rows)
 
 
 CHANGEOVER = {"today": "Nobody has updated", "people only": "Companions only", "25%": "A quarter of all, at random", "25%, hubs first": "A quarter, the best-connected repeaters first",
@@ -79,7 +79,7 @@ def changeover(t):
         r = t["best", f"hubs, medium/{key}"]
         rows.append([name, share(r["group_reach"]), share(r["worst_served"]), share(r["confirmed_in_30s"]), share(r["never_confirmed"]), f"{r['group_delay_s']:.1f} s", share(r["airtime_per_hour_s"] / base["airtime_per_hour_s"]),
                      "" if key == "today" else share(r["lose_over_5_points"])])
-    return grid(["Who has updated", "Group messages reach", "Worst served", "Private: confirmed in 30 s", "Never confirmed", "Group message takes", "Airtime", "Lose over 5 points"], rows)
+    return grid(["Who has updated", "People reached by a group message", "Worst-served tenth", "Private messages confirmed within 30 s", "Never confirmed", "Group message takes", "Airtime", "Lose over 5 points"], rows)
 
 
 def guard(t):
@@ -88,7 +88,7 @@ def guard(t):
         x = [t["guard", f"{key}/{kind}"] for kind in ("today", "chance", "in turn", "home repeater", "everybody")]
         rows.append([HUBS_NAMES[key], *(" / ".join(share(r[f]) for r in (x[0], *x[2:])) for f in ("group_reach", "never_confirmed")), " / ".join(share(r["airtime_per_hour_s"] / x[0]["airtime_per_hour_s"]) for r in x[2:]),
                      " / ".join(share(r["lose_over_5_points"]) for r in x[1:]), " / ".join(f"{100 * r['worst_change']:+.0f}" for r in x[1:])])
-    return grid(["Network", "Group messages reach: today / in turn / home repeater for some / for everybody", "Never confirmed", "Airtime against today: in turn / some / everybody",
+    return grid(["Network", "Group messages reach: today / in turn / home repeater for some / for everybody", "Never confirmed", "Airtime compared with today: in turn / some / everybody",
                  "People who lose over 5 points: by chance / in turn / some / everybody", "Worst change, in points"], rows)
 
 
@@ -100,7 +100,7 @@ def in_turn(t):
         x = [t["hubs", f"{base}/today"], t["hubs", f"{base}/revised{part}"], t["hubs", f"{base}/in turn{part}"]]
         rows.append([name, *(" / ".join(share(r[f]) for r in x) for f in ("group_reach", "confirmed_in_30s", "never_confirmed")), " / ".join(f"{r['group_delay_s']:.1f}" for r in x) + " s",
                      " / ".join(share(r["airtime_per_hour_s"] / x[0]["airtime_per_hour_s"]) for r in x[1:]), " / ".join(share(r["lose_over_5_points"]) for r in x[1:])])
-    return grid(["Network", "Group messages reach: today / revised / in turn", "Confirmed in 30 s", "Never confirmed", "Group message takes", "Airtime against today: revised / in turn", "People who lose over 5 points: revised / in turn"], rows)
+    return grid(["Network", "Group messages reach: today / revised / in turn", "Confirmed within 30 s", "Never confirmed", "Group message takes", "Airtime compared with today: revised / in turn", "People who lose over 5 points: revised / in turn"], rows)
 
 
 MAIN = [("People reached by a group message", "group_reach"), ("Worst-served tenth of people", "worst_served"), ("Private messages confirmed within 30 s", "confirmed_in_30s"),
@@ -110,11 +110,11 @@ MAIN = [("People reached by a group message", "group_reach"), ("Worst-served ten
 def final(t):
     kinds = ("today", "stage 1", "v2")
     rows = [[name, *(share(t["final", f"{level}/{kind}"][field]) for level in ("quiet", "medium", "busy") for kind in kinds)] for name, field in MAIN]
-    return grid(["Higher is better", *(f"{h}{k}" for h in ("Quiet: ", "Medium: ", "Busy: ") for k in ("today", "parts 1 and 2", "all four"))], rows)
+    return grid(["Higher is better", *(f"{h}{k}" for h in ("Quiet: ", "Medium: ", "Busy: ") for k in ("current firmware", "parts 1 and 2", "all four parts"))], rows)
 
 
-COLUMNS = [("Group messages reach", "group_reach"), ("Worst served", "worst_served"), ("Private, confirmed in 30 s", "confirmed_in_30s"), ("Private, confirmed", "confirmed"),
-           ("Requests answered", "answered"), ("Airtime efficiency", "efficiency")]
+COLUMNS = [("People reached by a group message", "group_reach"), ("Worst-served tenth", "worst_served"), ("Private messages confirmed within 30 s", "confirmed_in_30s"),
+           ("Private messages confirmed", "confirmed"), ("Requests answered", "answered"), ("Airtime efficiency", "efficiency")]
 
 
 def vary(t):
@@ -126,19 +126,19 @@ def vary(t):
         if name != "hubs":
             x = [t["vary", f"{name}/{kind}"] for kind in ("today", "stage 1")]
             rows.append([name[0].upper() + name[1:], *(pairs(x, f) for _, f in COLUMNS), share(x[1]["not_worse"])])
-    return grid(["Today → stage 1", *(c for c, _ in COLUMNS), "Nobody worse off"], rows)
+    return grid(["Current firmware → parts 1 and 2", *(c for c, _ in COLUMNS), "Nobody worse off"], rows)
 
 
-ALONE_NAMES = {"retries": "Hop retries ([#2670](https://github.com/meshcore-dev/MeshCore/pull/2670))", "retries, detours": "Hop retries and detours", "timers": "New retry timers",
-               "turns": "Taking turns, leaving out relays, home repeaters (patches 0001, 0006)", "turns, first": "The same, private first, listening before sending (0001, 0002, 0006)",
-               "turns, first, half": "The same, on half of the nodes", "turns, first, retries": "Everything but the new timers"}
+ALONE_NAMES = {"retries": "Hop retries ([#2670](https://github.com/meshcore-dev/MeshCore/pull/2670))", "retries, detours": "Hop retries and detours", "timers": "New timeouts",
+               "turns": "Relay order, leaving out relays, home repeaters (patches 0001, 0006)", "turns, first": "The same, with private messages first and listening before transmitting (0001, 0002, 0006)",
+               "turns, first, half": "The same, on half of the nodes", "turns, first, retries": "Everything except the new timeouts"}
 
 
 def alone(t):
     def row(name, r):
-        return [name, *(share(r[f]) for _, f in COLUMNS), share(r["not_worse"]) if name[0] != "*" or "Stage" in name else ""]
-    return grid(["Added to today's firmware", *(c for c, _ in COLUMNS), "Nobody worse off"],
-                [row("*Nothing*", t["update", "0%/today"]), *(row(n, t["alone", k]) for k, n in ALONE_NAMES.items()), row("**All of Stage 1**", t["update", "100%"])])
+        return [name, *(share(r[f]) for _, f in COLUMNS), "" if name.startswith("*Nothing") else share(r["not_worse"])]
+    return grid(["Added to the current firmware", *(c for c, _ in COLUMNS), "Nobody worse off"],
+                [row("*Nothing*", t["update", "0%/today"]), *(row(n, t["alone", k]) for k, n in ALONE_NAMES.items()), row("**All of parts 1 and 2**", t["update", "100%"])])
 
 
 UPDATE_NAMES = {"0%/today": "Nobody", "people only": "Companions only", "25%": "A quarter of all, at random", "25%, hubs first": "A quarter, the best-connected repeaters first",
@@ -154,11 +154,11 @@ def density_final(t):
     rows = []
     for key, name in (("half as many repeaters", "75 repeaters"), ("hubs", "150"), ("twice as many repeaters", "300")):
         rows.append([name, *(pairs([t["vary", f"{key}/{kind}"] for kind in ("today", "stage 1")], f) for _, f in COLUMNS)])
-    return grid(["Today → stage 1", *(c for c, _ in COLUMNS)], rows)
+    return grid(["Current firmware → parts 1 and 2", *(c for c, _ in COLUMNS)], rows)
 
 
 def short_ids_final(t):
-    rows = [("Today's firmware", "hubs/today"), ("Stage 1, 1-byte IDs", "hubs/stage 1"), ("Stage 1, 2-byte IDs", "2-byte IDs/stage 1")]
+    rows = [("Current firmware", "hubs/today"), ("Parts 1 and 2, 1-byte IDs", "hubs/stage 1"), ("Parts 1 and 2, 2-byte IDs", "2-byte IDs/stage 1")]
     return grid(["Hubs, medium traffic", *(c for c, _ in COLUMNS)], [[name, *(share(t["vary", key][f]) for _, f in COLUMNS)] for name, key in rows])
 
 
@@ -167,22 +167,20 @@ def totals(t):
     return grid(["Simulated so far", ""], [["Runs", f"{n['runs']:,}"], ["Hours of network time", f"{n['hours']:,.0f}"], ["Messages followed from sender to recipients", f"{n['messages'] / 1e6:.1f} million"]])
 
 
-SHAPE_NAMES = {"hubs": "With hubs", "dense": "Dense", "sparse": "Sparse"}
+SHAPE_NAMES = {"hubs": "Networks with hubs", "dense": "Dense networks", "sparse": "Sparse networks"}
 PART_NAMES = {"1 logic": "Part 1", "2 maps": "Parts 1 and 2", "3 messages": "Parts 1 to 3", "4 packets": "All four parts"}
 
 
-FOUR_PARTS_COLUMNS = ["People reached by a group message", "Worst-served tenth", "Private messages confirmed within 30 s", "Private messages confirmed", "Requests answered", "Airtime efficiency"]
-FOUR_PARTS_SHAPES = {"hubs": "Networks with hubs", "dense": "Dense networks", "sparse": "Sparse networks"}
 
 
 def four_parts(t, share_updated="1"):
     """The table in the README, with the names that the proposal uses."""
     rows = []
-    for shape, name in FOUR_PARTS_SHAPES.items():
+    for shape, name in SHAPE_NAMES.items():
         for part, part_name in {"today": "current firmware", **PART_NAMES}.items():
             r = t["mixed", f"{shape}/today" if part == "today" else f"{shape}/{share_updated}/{part}"]
             rows.append([f"**{name},** {part_name}" if part == "today" else part_name, *(share(r[f]) for _, f in COLUMNS)])
-    return grid(["Firmware", *FOUR_PARTS_COLUMNS], rows)
+    return grid(["Firmware", *(c for c, _ in COLUMNS)], rows)
 
 
 def native_floods(t):
@@ -191,23 +189,23 @@ def native_floods(t):
         for x in ("0.25", "0.5", "0.75", "0.9", "1"):
             a, b = t["mixed", f"{shape}/{x}/3 messages"], t["mixed", f"{shape}/{x}/4 packets"]
             rows.append([f"{name}, {float(x):.0%} of repeaters updated", *(pairs((a, b), f) for f in ("confirmed_in_30s", "confirmed", "answered")), share(b["native_floods"]), share(b["native_floods_ok"])])
-    return grid(["Carried → native", "Confirmed in 30 s", "Confirmed", "Requests answered", "Messages with a native flood", "Of these floods, confirmed"], rows)
+    return grid(["Wrapped → native", "Confirmed within 30 s", "Confirmed", "Requests answered", "Messages with a native flood", "Of these floods, confirmed"], rows)
 
 
 def border(t):
     rows = []
     for shape in ("hubs", "sparse"):
         a, b = t["where", f"{shape}/0.5/one side/3 messages"], t["where", f"{shape}/0.5/one side/4 packets"]
-        for key, name in (("both_among_new", "both among new repeaters"), ("one_of_each", "one on each side"), ("both_among_old", "both among old repeaters")):
+        for key, name in (("both_among_new", "both in the updated area"), ("one_of_each", "one in each area"), ("both_among_old", "both in the area with older repeaters")):
             rows.append([f"{SHAPE_NAMES[shape]}, {name}", *(pairs((a, b), f"{key}_{f}") for f in ("in_30s", "confirmed"))])
-    return grid(["The two people. Carried → native", "Confirmed in 30 s", "Confirmed"], rows)
+    return grid(["Where the two people are. Wrapped → native", "Confirmed within 30 s", "Confirmed"], rows)
 
 
 def draft10(t):
     rows = []
     for shape, name in SHAPE_NAMES.items():
         x = [t["mixed", f"{shape}/today"], *(t["mixed", f"{shape}/{k}"] for u in ("0.25", "0.5", "0.75") for k in (f"{u}/draft 10", f"{u}/2 maps"))]
-        for title, f in (("private messages confirmed in 30 s", "confirmed_in_30s"), ("group messages reach", "group_reach"), ("channel in use", "channel_busy")):
+        for title, f in (("private messages confirmed within 30 s", "confirmed_in_30s"), ("group messages reach", "group_reach"), ("channel in use", "channel_busy")):
             rows.append([f"{name}: {title}", share(x[0][f]), *(pairs(x[i:i + 2], f) for i in (1, 3, 5))])
     return grid(["Draft 10 → now", "Nobody updated", "25% of repeaters updated", "50%", "75%"], rows)
 
@@ -225,16 +223,16 @@ def where(t):
                 if r:
                     change = [f"{100 * (r[f'reach_among_{k}'] - r[f'reach_among_{k}_today']):+.0f}" for k in ("new", "old")]
                     rows.append([f"{float(x):.0%}, {name}", *(share(r[f]) for _, f in COLUMNS), *change])
-    return grid(["Repeaters updated", *(c for c, _ in COLUMNS), "Group messages, change for people among new repeaters", "... among old ones"], rows)
+    return grid(["Repeaters updated", *(c for c, _ in COLUMNS), "Group messages, change in points for people near updated repeaters", "... near repeaters with older firmware"], rows)
 
 
-FLOOD_COLUMNS = [("Group messages reach people nearby", "local_reach"), ("... everybody", "group_reach"), ("Private messages nearby: confirmed in 30 s", "near_in_30s"), ("... confirmed", "near_confirmed"),
+FLOOD_COLUMNS = [("Group messages reach people nearby", "local_reach"), ("... everybody", "group_reach"), ("Private messages nearby: confirmed within 30 s", "near_in_30s"), ("... confirmed", "near_confirmed"),
                  ("Private messages far away: confirmed", "far_confirmed"), ("Requests answered", "answered"), ("Channel in use", "channel_busy")]
-LARGE_NAMES = {"today": "Today's firmware", "4 packets": "All four parts", "companions": "Today's repeaters, better start", "1 + first hop": "Part 1, better start", "all + first hop": "All four parts, better start",
-               "today, regions": "Today's firmware, regions", "companions, regions": "Today's repeaters, better start, regions", "all + first hop, regions": "All four parts, better start, regions",
-               "all + first hop, at most 8 hops": "All four parts, better start, at most 8 hops", "all + first hop, at most 5 hops": "... at most 5 hops",
-               "1 + first hop, automatic": "**Part 1, better start, automatic limit**",
-               "all + first hop, automatic": "**All four parts, better start, automatic limit**", "all + first hop, automatic, half": "... the same, on half of the radios", "all + first hop, by position": "All four parts, better start, best limit by distance"}
+LARGE_NAMES = {"today": "Current firmware", "4 packets": "All four parts", "companions": "Current repeaters, flood resend in companions", "1 + first hop": "Part 1, flood resend", "all + first hop": "All four parts, flood resend",
+               "today, regions": "Current firmware, regions", "companions, regions": "Current repeaters, flood resend in companions, regions", "all + first hop, regions": "All four parts, flood resend, regions",
+               "all + first hop, at most 8 hops": "All four parts, flood resend, at most 8 hops", "all + first hop, at most 5 hops": "... at most 5 hops",
+               "1 + first hop, automatic": "**Part 1, flood resend, flood limit**",
+               "all + first hop, automatic": "**All four parts, flood resend, flood limit**", "all + first hop, automatic, half": "... the same, on half of the radios", "all + first hop, by position": "All four parts, flood resend, best limit by distance"}
 
 
 def growth(t, group):
@@ -243,12 +241,12 @@ def growth(t, group):
         for size in (125, 250, 500, 1000):
             row = [t[group, f"{size}/{level}/{k}"] for k in ("today", "1 + first hop, automatic", "all + first hop, automatic")]
             rows.append([f"**{name},** {size}" if size == 125 else str(size), *(pairs(row, f) for _, f in FLOOD_COLUMNS)])
-    return grid(["Repeaters. Today → part 1 → all parts", *(c for c, _ in FLOOD_COLUMNS)], rows)
+    return grid(["Repeaters. Current firmware → part 1 → all four parts", *(c for c, _ in FLOOD_COLUMNS)], rows)
 
 
 def denser(t):
-    names = {"today": "Today's firmware", "all + first hop": "All four parts, better start, no limit", "1 + first hop, automatic": "**Part 1, better start, automatic limit**",
-             "all + first hop, automatic": "**All four parts, better start, automatic limit**", "all + first hop, by position": "All four parts, better start, best limit by distance"}
+    names = {"today": "Current firmware", "all + first hop": "All four parts, flood resend, no limit", "1 + first hop, automatic": "**Part 1, flood resend, flood limit**",
+             "all + first hop, automatic": "**All four parts, flood resend, flood limit**", "all + first hop, by position": "All four parts, flood resend, best limit by distance"}
     return grid(["1,000 repeaters where 125 were before", *(c for c, _ in FLOOD_COLUMNS)],
                 [[f"{name}, {what}" if key == "today" else name, *(share(t["denser", f"1000/{level}/{key}"][f]) for _, f in FLOOD_COLUMNS)] for level, what in (("quiet", "little traffic"), ("medium", "four times as much")) for key, name in names.items()])
 
@@ -256,7 +254,7 @@ def denser(t):
 def large(t, level):
     air = t["large", f"1000/{level}/today"]["airtime_per_hour_s"]
     rows = [[name, *(share(r[f]) for _, f in FLOOD_COLUMNS), share(r["airtime_per_hour_s"] / air)] for key, name in LARGE_NAMES.items() if (r := t.get(("large", f"1000/{level}/{key}")))]
-    return grid(["1,000 repeaters", *(c for c, _ in FLOOD_COLUMNS), "Airtime against today"], rows)
+    return grid(["1,000 repeaters", *(c for c, _ in FLOOD_COLUMNS), "Airtime compared with the current firmware"], rows)
 
 
 def by_hops(t):
@@ -265,43 +263,43 @@ def by_hops(t):
         for size in (500, 1000):
             r = t["large", f"{size}/{key}/today"]
             rows.append([f"{name}, {size} repeaters", *(share(r[f"reach_{h}_hops"]) for h in (2, 5, 10, 20)), share(r["reach_nobody"]), share(r["reach_everybody"]), f"{r['relays_per_group']:.0f}", share(r["flood_air_from_far"])])
-    return grid(["Today's firmware", "Reach at most 2 hops away", "3 to 5", "6 to 10", "11 to 20", "Messages that hardly anybody gets", "... that nearly everybody gets", "Repeaters that relay a message", "Flood airtime spent on messages from far away"], rows)
+    return grid(["Current firmware", "Reach at most 2 hops away", "3 to 5", "6 to 10", "11 to 20", "Messages that hardly anybody gets", "... that nearly everybody gets", "Repeaters that relay a message", "Flood airtime spent on messages from far away"], rows)
 
 
 def start(t):
     rows = []
     for shape, name in SHAPE_NAMES.items():
-        rows.append([f"**{name},** today", *(share(t["mixed", f"{shape}/today"][f]) for _, f in COLUMNS)])
-        rows.append(["Today's repeaters, better start", *(share(t["start", f"{shape}/companions"][f]) for _, f in COLUMNS)])
-        rows += [[f"{part_name}: without → with better start", *(pairs((t["mixed", f"{shape}/1/{part}"], t["start", f"{shape}/{part}"]), f) for _, f in COLUMNS)] for part, part_name in PART_NAMES.items()]
+        rows.append([f"**{name},** current firmware", *(share(t["mixed", f"{shape}/today"][f]) for _, f in COLUMNS)])
+        rows.append(["Current repeaters, flood resend in companions", *(share(t["start", f"{shape}/companions"][f]) for _, f in COLUMNS)])
+        rows += [[f"{part_name}: without → with flood resend", *(pairs((t["mixed", f"{shape}/1/{part}"], t["start", f"{shape}/{part}"]), f) for _, f in COLUMNS)] for part, part_name in PART_NAMES.items()]
     return grid(["Higher is better", *(c for c, _ in COLUMNS)], rows)
 
 
 def lists(t):
     rows = []
-    for key, name in (("dense, 25", "25 neighbours on average"), ("dense, 40", "40 neighbours"), ("hubs, 10", "With hubs, 10 neighbours")):
+    for key, name in (("dense, 25", "25 neighbors on average"), ("dense, 40", "40 neighbors"), ("hubs, 10", "With hubs, 10 neighbors")):
         air = t["lists", f"{key}/today"]["airtime_per_hour_s"]
-        for kind, kind_name in (("today", "today"), ("no limit", "no limit (earlier results)"), ("24 strongest", "the 24 strongest (the firmware)"), ("48 in two packets", "up to 48, in two packets"), ("24 in the new order", "24, the most dependent first, and the total")):
+        for kind, kind_name in (("today", "current firmware"), ("no limit", "no limit (earlier results)"), ("24 strongest", "the 24 strongest (the firmware)"), ("48 in two packets", "up to 48, in two packets"), ("24 in the new order", "24, the most dependent first, and the total")):
             r = t["lists", f"{key}/{kind}"]
             rows.append([f"**{name},** {kind_name}" if kind == "today" else kind_name, *(share(r[f]) for _, f in COLUMNS), share(r["airtime_per_hour_s"] / air)])
-    return grid(["Parts 1 and 2. What a list holds", *(c for c, _ in COLUMNS), "Airtime against today"], rows)
+    return grid(["Parts 1 and 2. What a list holds", *(c for c, _ in COLUMNS), "Airtime compared with the current firmware"], rows)
 
 
-SHAPES_1000 = {"3 neighbours": "Hubs, 3 neighbours on average", "10 neighbours": "Hubs, 10", "even, 5": "Evenly spread, 5", "even, 10": "Evenly spread, 10"}
+SHAPES_1000 = {"3 neighbours": "Hubs, 3 neighbors on average", "10 neighbours": "Hubs, 10", "even, 5": "Evenly spread, 5", "even, 10": "Evenly spread, 10"}
 
 
 def shapes(t):
     rows = [[name, *(" → ".join(share(t["shapes", f"{key}/{k}"][f]) for k in ("today", "all + first hop", "all + first hop, automatic")) for _, f in FLOOD_COLUMNS)] for key, name in SHAPES_1000.items()]
-    return grid(["1,000 repeaters. Today → better start → and automatic limit", *(c for c, _ in FLOOD_COLUMNS)], rows)
+    return grid(["1,000 repeaters. Current firmware → flood resend → and flood limit", *(c for c, _ in FLOOD_COLUMNS)], rows)
 
 
-RULES = {"today": "Today's firmware", "no limit": "No limit", "proposed": "**The proposed limit**", "1:1:3": "... requests like group messages", "1:2:2": "... private messages like requests", "1:3:3": "... requests like private messages",
+RULES = {"today": "Current firmware", "no limit": "No limit", "proposed": "**The proposed limit**", "1:1:3": "... requests like group messages", "1:2:2": "... private messages like requests", "1:3:3": "... requests like private messages",
          "draft 12, hops": "Draft 12, by hops", "draft 12, distance": "Draft 12, by distance", "distance 60%": "The best limit by distance", "part 1, no limit": "Part 1 only, no limit", "part 1, proposed": "**Part 1 only, the proposed limit**",
          "proposed, on half": "The proposed limit, half of all radios updated"}
 
 
 def losses(total, group):
-    fields = [("Private messages confirmed", "confirmed"), ("... in 30 s", "in_30s"), ("Requests answered", "answered"), ("Group messages reach people nearby", "nearby"), ("... everybody", "everybody"), ("Channel in use", "busy"), ("... at the busiest tenth", "busiest_tenth")]
+    fields = [("Private messages confirmed", "confirmed"), ("... within 30 s", "in_30s"), ("Requests answered", "answered"), ("Group messages reach people nearby", "nearby"), ("... everybody", "everybody"), ("Channel in use", "busy"), ("... at the busiest tenth", "busiest_tenth")]
     rows = [[name, *(share(total[group, rule][f]) for _, f in fields), *(f"{total[group, rule][f'cost_{k}']:.2f}" for k in (3, 10, 30))] for rule, name in RULES.items() if (group, rule) in total]
     return grid(["Limit", *(c for c, _ in fields), "Losses if a private message counts 3", "10", "30"], rows)
 

@@ -13,10 +13,10 @@ All of it except requests, logins and telemetry also exists as [firmware for tes
 These let a repeater pass on packets it can't read. [Patch 0003](../patches) implements them.
 
 1. The header byte, region codes, path length and path keep version 1's layout. Header bits 6-7 hold the version minus 1.
-2. The **last 8 bytes** of a packet must identify it, and relays must not change them. Repeaters use only these bytes, plus the type, to recognise a repeat and to check the region code. Packets that are never relayed are exempt.
+2. The **last 8 bytes** of a packet must identify it, and relays must not change them. Repeaters use only these bytes, plus the type, to recognize a repeat and to check the region code. Packets that are never relayed are exempt.
 3. Anything between the path and those 8 bytes belongs to the version. Relays that know the version may update it.
 4. A repeater that does not know the version adds or removes its own ID in the path, exactly as in version 1, and changes nothing else.
-5. Floods of an unknown version count as group messages for `flood.max`, the automatic flood limit and the order of sending.
+5. Floods of an unknown version count as group messages for `flood.max`, the flood limit and the order of sending.
 6. A repeater that knows the version, but not the packet type, passes the packet on too. In version 2, it treats the hop field as described below. New types can then be added later without an update of every repeater.
 
 Header bits 6-7 allow four versions. The last value, `0x03`, is kept for a format with a longer version number, held in the first byte after the path. Repeaters don't need to read it: they pass such packets on like any other version that they don't know.
@@ -63,7 +63,7 @@ Counters and times are little-endian, as in version 1.
 
 ### How far a flood goes
 
-In a large network, repeaters have to [limit how far floods travel](large-networks.md#the-automatic-limit) while the channel is busy. That needs no field of its own. The path says how many repeaters a packet has crossed, and the type says whether it is for one person (0) or for a group (1). A flood to one person may travel further.
+In a large network, repeaters have to [limit how far floods travel](large-networks.md#the-flood-limit) while the channel is busy. That needs no field of its own. The path says how many repeaters a packet has crossed, and the type says whether it is for one person (0) or for a group (1). A flood to one person may travel further.
 
 - Requests and logins still use version 1, where repeaters see their type. If they move to version 2 one day, they count as messages to one person. A repeater can't tell them from texts then, because the kind is encrypted, and it should stay that way.
 - Draft 7 of this document proposed 5 more bytes, with the kind of traffic, a limit set by the sender, and a position. A limit by hops [does not need them](large-networks.md#hops-or-distance).
@@ -154,7 +154,7 @@ The sender saves a limit 600 ahead in flash and may use counters up to that limi
 
 **Receiving.** The recipient remembers the 6 highest counters it has accepted from a contact. It accepts a new one if it is higher than the lowest of those and not among them. That leaves room for messages that overtake each other on the way. The highest is saved with the contact. If a message makes the receiver do something, it saves first and acts second. After a restart, counters up to the saved one are refused.
 
-**Trying again.** Every attempt at a message must use a new counter. Sealed again under the old one, it would be byte for byte the same packet, and every repeater that saw the first attempt would drop it as a repeat. The time and the text stay the same, though, and that is how the recipient recognises another attempt: it shows the message once and confirms every attempt. This doesn't apply to hop retries, where one repeater sends the identical packet to the next.
+**Trying again.** Every attempt at a message must use a new counter. Sealed again under the old one, it would be byte for byte the same packet, and every repeater that saw the first attempt would drop it as a repeat. The time and the text stay the same, though, and that is how the recipient recognizes another attempt: it shows the message once and confirms every attempt. This doesn't apply to hop retries, where one repeater sends the identical packet to the next.
 
 [`mcv2_replay.h`](../reference/cpp/mcv2_replay.h) implements both sides.
 
@@ -184,25 +184,25 @@ Keys must be in flash before anything relies on them, or a restart at the wrong 
 
 Times are for the default radio settings. `t` is the packet's airtime.
 
-**Floods.** Native version 2 floods follow the same rules as in stage 1: repeaters [take turns](stage-1.md#taking-turns), [leave out a relay](stage-1.md#leaving-out-needless-relays) only if every neighbour is covered, and [home repeaters](stage-1.md#home-repeaters) never do. In addition, a repeater that received a weak copy waits up to 1.5`t` longer, so that good links go first.
+**Floods.** Native version 2 floods follow the same rules as in parts 1 and 2: repeaters [take turns](stage-1.md#relay-order), [leave out a relay](stage-1.md#leaving-out-relays) only if every neighbor is covered, and [home repeaters](stage-1.md#home-repeaters) never do. In addition, a repeater that received a weak copy waits up to 1.5`t` longer, so that good links go first.
 
 **Finding a route.** Only the first flood of a message can be native. The sender floods the message, and each relay adds the cost of its link. A relay that hears a cheaper copy while its own is waiting sends the cheaper one. The recipient waits 0.6 s + 2`t` after the first copy, then answers with the cheapest route and the next cheapest that differs. It sends the answer back along the cheapest route. If the sender has to flood a second time, the answer is flooded too.
 
-**Along a route.** Each repeater moves its ID from the path to the hops passed, and passes the packet on after a random 0 to 0.3`t`. Then it listens for the next one to do the same, and sends again if it doesn't, with the [waits of stage 1](stage-1.md#hop-retries). A repeater that receives a packet it has already forwarded answers with a hop receipt, so that the one before it can stop. The last repeater sends a receipt twice, because nobody confirms that one.
+**Along a route.** Each repeater moves its ID from the path to the hops passed, and passes the packet on after a random 0 to 0.3`t`. Then it listens for the next one to do the same, and sends again if it doesn't, with the [waits of part 1](stage-1.md#hop-retries). A repeater that receives a packet it has already forwarded answers with a hop receipt, so that the one before it can stop. The last repeater sends a receipt twice, because nobody confirms that one.
 
-**Detour.** After the last try without an answer, the repeater looks in its [neighbour maps](stage-1.md#neighbour-map) for one that hears it and is heard by the hop after the silent one. That one must be [ready for native packets](stage-2.md#when-to-use-native-packets), or it would drop them. The repeater puts it in the path instead and tries again, with the hops passed as before. On arrival, the recipient sees which way the packet really came.
+**Detour.** After the last try without an answer, the repeater looks in its [neighbor maps](stage-1.md#neighbor-maps) for one that hears it and is heard by the hop after the silent one. That one must be [ready for native packets](stage-2.md#when-to-use-native-packets), or it would drop them. The repeater puts it in the path instead and tries again, with the hops passed as before. On arrival, the recipient sees which way the packet really came.
 
 **Route broken.** Without a detour, the repeater reports back to the sender along the hops passed. The sender then sends the message again by itself, along the backup route if it has one, and as a flood otherwise. In a message sent along another route in this way, bit 7 of the hop field is set. The recipient then answers with a route return, along the way the message came, so that both sides use the working route from then on. The report is not authenticated. All it can do is change which route is tried next.
 
 **Somebody has moved.** If the person at the end of a route doesn't answer, the last repeater turns the message into a *local flood*: type 7, with 2 relays left, and the hops passed as its path. Whoever receives it treats it like any other message that came by flood.
 
-**The sender's timers** are those of [stage 1](stage-1.md#retry-timers), except that a known route gets 10`t` + 0.3 s for each link, because each hop may be retried.
+**The sender's timeouts** are those of [part 2](stage-1.md#timeouts), except that a known route gets 10`t` + 0.3 s for each link, because each hop may be retried.
 
 **Limits.** The sender follows the project's rule that a message floods the network at most twice.
 
 ## 9. Inside a version 1 packet
 
-Group messages always travel in a version 1 "group data" packet, and private messages do so wherever a [native packet](stage-2.md#when-to-use-native-packets) might not arrive. [Every release since 1.0.0](stage-2.md#how-old-repeaters-treat-new-packets) passes such packets on:
+Group messages always travel in a version 1 "group data" packet, and private messages do so wherever a [native packet](stage-2.md#when-to-use-native-packets) might not arrive. The proposal calls such a message **wrapped**. [Every release since 1.0.0](stage-2.md#how-old-repeaters-treat-new-packets) passes such packets on:
 
 ```
 | v1 header, type 6 | region codes | path length | path | F2 | v2 header, route bits 0 | fixed part |
@@ -219,9 +219,9 @@ Group messages always travel in a version 1 "group data" packet, and private mes
 
 ## 10. Groups
 
-A version 2 channel has a 16-byte secret like any other, and is recognised by its **name**: `v2:` at the start means that everything in it uses version 2, and `v2s:` that messages are signed as well. The name travels with the key when a channel is shared as a link or QR code, so this works with today's apps, and everybody in the channel makes the same choice. In such a channel, version 1 messages are refused.
+A version 2 channel has a 16-byte secret like any other, and is recognized by its **name**: `v2:` at the start means that everything in it uses version 2, and `v2s:` that messages are signed as well. The name travels with the key when a channel is shared as a link or QR code, so this works with today's apps, and everybody in the channel makes the same choice. In such a channel, version 1 messages are refused.
 
-A message always goes out [inside version 1](#9-inside-a-version-1-packet). It has no receipt, so nobody would notice if an old repeater had dropped a native one. A recipient must accept both forms, so that this can change one day. "From" is the first 2 bytes of the author's public key. Unlike version 1, the packet doesn't carry a name. The recipient looks it up among its contacts, and shows the 2 bytes as `A1B2` if there is none.
+A message always goes out [inside version 1](#9-inside-a-version-1-packet). It has no receipt, so nobody would notice if a repeater with older firmware had dropped a native one. A recipient must accept both forms, so that this can change one day. "From" is the first 2 bytes of the author's public key. Unlike version 1, the packet doesn't carry a name. The recipient looks it up among its contacts, and shows the 2 bytes as `A1B2` if there is none.
 
 **Signed messages.** Everybody in a channel has its key, so the key doesn't prove who has written something. A signature does. The author signs
 

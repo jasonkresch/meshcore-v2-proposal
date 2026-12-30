@@ -7,9 +7,9 @@
 | `python/mcv2.py` | Keys, encryption, receipts and frames, written to be read side by side with [the specification](../docs/v2-spec.md) |
 | `cpp/mcv2_frame.h` | The same for firmware. It uses the AES and SHA-256 classes that MeshCore already links, and no heap |
 | `cpp/mcv2_replay.h` | Message counters that follow the clock and survive a restart |
-| `cpp/mcv2_renewal.h` | Fresh keys now and then, exchanged inside ordinary messages |
-| `cpp/mcv2_neighbour_map.h` | Encoding of neighbour maps, and the search for a detour |
-| `cpp/mcv2_choice.h` | The rules that decide between version 1, version 2 inside version 1, and native version 2 |
+| `cpp/mcv2_renewal.h` | New keys from time to time, exchanged inside ordinary messages |
+| `cpp/mcv2_neighbour_map.h` | Encoding of neighbor maps, and the search for a detour |
+| `cpp/mcv2_choice.h` | The rules that decide between version 1, wrapped version 2, and native version 2 |
 | `vectors.txt` | Test vectors. A new implementation should reproduce all of them |
 | `cpp/host/` | Small AES, SHA-256 and X25519 classes so that the C++ tests run on a PC. Not meant for devices |
 
