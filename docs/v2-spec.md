@@ -118,7 +118,7 @@ The tag is an HMAC over everything that must not change, and the encryption star
 associated = header with its route bits set to 0 (1) | to (2) | from (2) | counter (4)
 tag        = first 8 bytes of HMAC-SHA256(integrity key, associated | plaintext)
 start      = tag (8) | counter (4) | from (2) | block number, big-endian from 0 (2)
-ciphertext = plaintext XOR AES-128-CTR(encryption key, start)
+ciphertext = AES-128-CTR(encryption key, start, plaintext)
 ```
 
 For a group, the channel hint takes the place of "to". A local flood uses the header of a message. The associated part always has 9 bytes, so the input to the HMAC can only be split one way.
