@@ -7,7 +7,7 @@ This folder contains the code of the proposal as patches for MeshCore. It is wri
 
 ## Small changes for `dev`
 
-The small patches were made against commit [`61aefad5`](https://github.com/meshcore-dev/MeshCore/commit/61aefad54656615e5579dcf56665e03741a9abdd) of December 26, 2026. They can be applied one by one, in any order that respects the column "Needs". For example:
+The small patches were made against commit [`61aefad5`](https://github.com/meshcore-dev/MeshCore/commit/61aefad54656615e5579dcf56665e03741a9abdd) of December 26, 2026. MeshCore's `dev` branch has moved on since then. On the `dev` of December 30, patches 0002, 0004 and 0005 still apply. The others need to be brought up to date first, and this will be done before they are offered. They can be applied one by one, in any order that respects the column "Needs". For example:
 
 ```
 cd MeshCore
