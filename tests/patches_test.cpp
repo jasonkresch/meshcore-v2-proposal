@@ -233,8 +233,7 @@ int main() {
       n.hear(frame(1, 0, FLOOD, 0x41, {0x10, 0x11}, junk(50)));
       relayed += n.forwarded() > before;
     }
-    printf("        of 600 in 10 minutes, %d are relayed\n", relayed);
-    check(relayed > 100 && relayed < 200, "a flood of unknown packets gets about a tenth of the airtime");
+    check(relayed == 600, "unknown packets are relayed like version 1 floods, with no limit of their own");
 
     Hill h(3);
     h.relay_newer = true;

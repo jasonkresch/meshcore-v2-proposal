@@ -45,7 +45,7 @@ Carrying a message does not affect its encryption. The encrypted text and the ta
 ## Contents
 
 1. The code to read version 2, both as a native packet and inside version 1. See the [specification](v2-spec.md).
-2. Forwarding of newer versions that a repeater does not know ([patch 0003](../patches)). It uses only the route and the last 8 bytes. Together, such packets can use at most a tenth of a repeater's airtime.
+2. Forwarding of newer versions that a repeater does not know ([patch 0003](../patches)). It uses only the route and the last 8 bytes. Such floods are treated like group messages: `flood.max` and the automatic flood limit apply to them. The proposal now counts this as part of part 1.
 3. Capability bits in adverts ([patch 0004](../patches)).
 4. The carrier marker, reserved so that nobody else uses it ([patch 0005](../patches)).
 

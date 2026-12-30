@@ -16,10 +16,10 @@ These let a repeater pass on packets it can't read. [Patch 0003](../patches) imp
 2. The **last 8 bytes** of a packet must identify it, and relays must not change them. Repeaters use only these bytes, plus the type, to recognise a repeat and to check the region code. Packets that are never relayed are exempt.
 3. Anything between the path and those 8 bytes belongs to the version. Relays that know the version may update it.
 4. A repeater that does not know the version adds or removes its own ID in the path, exactly as in version 1, and changes nothing else.
-5. All unknown versions together may take up at most a tenth of a repeater's airtime.
+5. Floods of an unknown version count as group messages for `flood.max`, the automatic flood limit and the order of sending.
 6. A repeater that knows the version, but not the packet type, passes the packet on too. In version 2, it treats the hop field as described below. New types can then be added later without an update of every repeater.
 
-Header bits 6-7 allow four versions. The last one should be kept for a format with a larger version field.
+Header bits 6-7 allow four versions. The last value, `0x03`, is kept for a format with a longer version number, held in the first byte after the path. Repeaters don't need to read it: they pass such packets on like any other version that they don't know.
 
 Rule 2 is there because version 2 relays update a hop field. If other repeaters compared the whole packet, every updated copy would look new to them, and floods would multiply.
 

@@ -1,8 +1,8 @@
 diff --git a/docs/packet_format.md b/docs/packet_format.md
-index ad11001b..43b07805 100644
+index ad11001..20d706d 100644
 --- a/docs/packet_format.md
 +++ b/docs/packet_format.md
-@@ -142,6 +142,13 @@ Examples:
+@@ -142,6 +142,17 @@ Examples:
  | `0x0E` | reserved                  | reserved                                     |
  | `0x0F` | `PAYLOAD_TYPE_RAW_CUSTOM` | Custom packet (raw bytes, custom encryption) |
  
@@ -13,11 +13,15 @@ index ad11001b..43b07805 100644
 +checks the region, by the last 8 bytes of the payload. In every newer version those bytes must identify the packet and must
 +not be changed by relays.
 +
++The header has room for four versions. The last value, `0x03`, should be reserved for a format with a longer version number,
++held in the first byte after the path. Repeaters don't need to read that byte: they relay such packets like any other version
++that they don't know.
++
  ### Payload Versions
  
  | Value  | Version | Description                                      |
 diff --git a/examples/simple_repeater/MyMesh.h b/examples/simple_repeater/MyMesh.h
-index 8094909c..9d3e395b 100644
+index 8094909..9d3e395 100644
 --- a/examples/simple_repeater/MyMesh.h
 +++ b/examples/simple_repeater/MyMesh.h
 @@ -152,6 +152,10 @@ protected:
@@ -32,7 +36,7 @@ index 8094909c..9d3e395b 100644
      return ((int)_prefs.agc_reset_interval) * 4000;   // milliseconds
    }
 diff --git a/src/Dispatcher.cpp b/src/Dispatcher.cpp
-index 0185f6cc..504caafb 100644
+index 0185f6c..504caaf 100644
 --- a/src/Dispatcher.cpp
 +++ b/src/Dispatcher.cpp
 @@ -151,7 +151,7 @@ bool Dispatcher::tryParsePacket(Packet* pkt, const uint8_t* raw, int len) {
@@ -45,7 +49,7 @@ index 0185f6cc..504caafb 100644
      return false;
    }
 diff --git a/src/Dispatcher.h b/src/Dispatcher.h
-index dadef878..f14f7494 100644
+index dadef87..f14f749 100644
 --- a/src/Dispatcher.h
 +++ b/src/Dispatcher.h
 @@ -160,6 +160,11 @@ protected:
@@ -61,20 +65,16 @@ index dadef878..f14f7494 100644
  
    virtual void logRx(Packet* packet, int len, float score) { }   // hooks for custom logging
 diff --git a/src/Mesh.cpp b/src/Mesh.cpp
-index 7af1d965..bbd4781c 100644
+index 7af1d96..36befa9 100644
 --- a/src/Mesh.cpp
 +++ b/src/Mesh.cpp
-@@ -38,7 +38,37 @@ int Mesh::searchChannelsByHash(const uint8_t* hash, GroupChannel channels[], int
+@@ -38,7 +38,31 @@ int Mesh::searchChannelsByHash(const uint8_t* hash, GroupChannel channels[], int
    return 0;  // not found
  }
  
 +DispatcherAction Mesh::relayNewerVersion(Packet* pkt) {
-+  // Nobody can tell what these are, so they may only take a tenth of the airtime.  A running total that fades within minutes.
-+  uint32_t now = _ms->getMillis();
-+  _newer_load *= expf(-(float)(now - _newer_at) / 60000.0f);
-+  _newer_at = now;
-+  if (_newer_load > 0.1f) return ACTION_RELEASE;
-+
++  // Floods of an unknown version are treated like group messages: flood.max applies, and so does the automatic limit of patch 0008.
++  // Nothing else is needed.  Repeaters cannot read version 1 floods either.
 +  // Uses only the route, which keeps the same layout in every version.  Repeats are recognised by the last 8 bytes, see
 +  // Packet::getIdBytes(): a node that does know the version may have updated what comes before them.
 +  if (pkt->isRouteFlood()) {
@@ -84,14 +84,12 @@ index 7af1d965..bbd4781c 100644
 +  #endif
 +    if (_tables->wasSeen(pkt)) return ACTION_RELEASE;
 +    _tables->markSeen(pkt);
-+    _newer_load += _radio->getEstAirtimeFor(pkt->getRawLength()) / 60000.0f;
 +    return routeRecvPacket(pkt);
 +  }
 +  // no hops left: meant for whoever hears it, so not ours to pass on
 +  if (pkt->getPathHashCount() == 0 || !self_id.isHashMatch(pkt->path, pkt->getPathHashSize())
 +    || !allowPacketForward(pkt) || _tables->wasSeen(pkt)) return ACTION_RELEASE;
 +  _tables->markSeen(pkt);
-+  _newer_load += _radio->getEstAirtimeFor(pkt->getRawLength()) / 60000.0f;
 +  removeSelfFromPath(pkt);
 +  return ACTION_RETRANSMIT_DELAYED(0, getDirectRetransmitDelay(pkt));
 +}
@@ -103,19 +101,10 @@ index 7af1d965..bbd4781c 100644
      if (pkt->path_len < MAX_PATH_SIZE) {
        uint8_t i = 0;
 diff --git a/src/Mesh.h b/src/Mesh.h
-index 22bb5c6d..3b83a3df 100644
+index 22bb5c6..b861af9 100644
 --- a/src/Mesh.h
 +++ b/src/Mesh.h
-@@ -28,6 +28,8 @@ class Mesh : public Dispatcher {
-   RTCClock* _rtc;
-   RNG* _rng;
-   MeshTables* _tables;
-+  float _newer_load = 0;      // share of the last minute spent on relaying versions that we cannot read
-+  uint32_t _newer_at = 0;
- 
-   void removeSelfFromPath(Packet* packet);
-   void routeDirectRecvAcks(Packet* packet, uint32_t delay_millis);
-@@ -43,6 +45,7 @@ protected:
+@@ -43,6 +43,7 @@ protected:
     * \brief  Decide what to do with received packet, ie. discard, forward, or hold
     */
    DispatcherAction routeRecvPacket(Packet* packet);
@@ -124,7 +113,7 @@ index 22bb5c6d..3b83a3df 100644
    /**
     * \brief    Called _before_ the packet is dispatched to the on..Recv() methods.
 diff --git a/src/Packet.cpp b/src/Packet.cpp
-index aad3e2f4..2b9ffd85 100644
+index aad3e2f..2b9ffd8 100644
 --- a/src/Packet.cpp
 +++ b/src/Packet.cpp
 @@ -42,10 +42,12 @@ void Packet::calculatePacketHash(uint8_t* hash) const {
@@ -143,7 +132,7 @@ index aad3e2f4..2b9ffd85 100644
  }
  
 diff --git a/src/Packet.h b/src/Packet.h
-index c19d9e9d..48072cc7 100644
+index c19d9e9..48072cc 100644
 --- a/src/Packet.h
 +++ b/src/Packet.h
 @@ -35,6 +35,7 @@ namespace mesh {
@@ -171,7 +160,7 @@ index c19d9e9d..48072cc7 100644
     * \returns  one of ROUTE_ values
     */
 diff --git a/src/helpers/TransportKeyStore.cpp b/src/helpers/TransportKeyStore.cpp
-index f34610b6..0c99b2c8 100644
+index f34610b..0c99b2c 100644
 --- a/src/helpers/TransportKeyStore.cpp
 +++ b/src/helpers/TransportKeyStore.cpp
 @@ -7,7 +7,9 @@ uint16_t TransportKey::calcTransportCode(const mesh::Packet* packet) const {

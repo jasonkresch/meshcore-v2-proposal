@@ -149,10 +149,10 @@ index 741b9bff..dee179b0 100644
 +|--------------------|-------------------------------------------------------|
 +| F2                 | version 2 header byte, then the version 2 packet body |
 diff --git a/docs/packet_format.md b/docs/packet_format.md
-index ad11001b..43b07805 100644
+index ad11001b..20d706df 100644
 --- a/docs/packet_format.md
 +++ b/docs/packet_format.md
-@@ -142,6 +142,13 @@ Examples:
+@@ -142,6 +142,17 @@ Examples:
  | `0x0E` | reserved                  | reserved                                     |
  | `0x0F` | `PAYLOAD_TYPE_RAW_CUSTOM` | Custom packet (raw bytes, custom encryption) |
  
@@ -162,6 +162,10 @@ index ad11001b..43b07805 100644
 +header, transport codes, path length and path, so those keep the same layout in every version. It recognises repeats, and
 +checks the region, by the last 8 bytes of the payload. In every newer version those bytes must identify the packet and must
 +not be changed by relays.
++
++The header has room for four versions. The last value, `0x03`, should be reserved for a format with a longer version number,
++held in the first byte after the path. Repeaters don't need to read that byte: they relay such packets like any other version
++that they don't know.
 +
  ### Payload Versions
  
@@ -899,7 +903,7 @@ index 8fe8c0eb..05b348e3 100644
    return _mgr->getOutboundTotal() > 0 || dirty_contacts_expiry != 0;
  }
 diff --git a/examples/companion_radio/MyMesh.h b/examples/companion_radio/MyMesh.h
-index 3da71d41..58db77a7 100644
+index 3da71d41..c927b7c3 100644
 --- a/examples/companion_radio/MyMesh.h
 +++ b/examples/companion_radio/MyMesh.h
 @@ -11,7 +11,7 @@
@@ -907,7 +911,7 @@ index 3da71d41..58db77a7 100644
  
  #ifndef FIRMWARE_VERSION
 -#define FIRMWARE_VERSION "v1.19.0"
-+#define FIRMWARE_VERSION "v1.19.0-v2test6"
++#define FIRMWARE_VERSION "v1.19.0-v2test7"
  #endif
  
  #if defined(NRF52_PLATFORM) || defined(STM32_PLATFORM)
@@ -1291,7 +1295,7 @@ index 797a975a..aa90035a 100644
      set_radio_at = 0;                                     // clear timer
      radio_driver.setParams(pending_freq, pending_bw, pending_sf, pending_cr);
 diff --git a/examples/simple_repeater/MyMesh.h b/examples/simple_repeater/MyMesh.h
-index dcb50ad6..b600e6e7 100644
+index dcb50ad6..b9e14e06 100644
 --- a/examples/simple_repeater/MyMesh.h
 +++ b/examples/simple_repeater/MyMesh.h
 @@ -24,6 +24,15 @@
@@ -1315,7 +1319,7 @@ index dcb50ad6..b600e6e7 100644
  
  #ifndef FIRMWARE_VERSION
 -  #define FIRMWARE_VERSION   "v1.19.0"
-+  #define FIRMWARE_VERSION   "v1.19.0-v2test6"
++  #define FIRMWARE_VERSION   "v1.19.0-v2test7"
  #endif
  
  #define PACKET_LOG_FILE  "/packet_log"
@@ -1887,7 +1891,7 @@ index aaa32e0e..983245ed 100644
    }
  
 diff --git a/src/Mesh.cpp b/src/Mesh.cpp
-index dc54039a..3d5ead4d 100644
+index dc54039a..952093d9 100644
 --- a/src/Mesh.cpp
 +++ b/src/Mesh.cpp
 @@ -1,4 +1,5 @@
@@ -1914,16 +1918,13 @@ index dc54039a..3d5ead4d 100644
  uint32_t Mesh::getCADFailRetryDelay() const {
    return _rng->nextInt(1, 4)*120;
  }
-@@ -38,7 +50,176 @@ int Mesh::searchChannelsByHash(const uint8_t* hash, GroupChannel channels[], int
+@@ -38,7 +50,171 @@ int Mesh::searchChannelsByHash(const uint8_t* hash, GroupChannel channels[], int
    return 0;  // not found
  }
  
 +DispatcherAction Mesh::relayNewerVersion(Packet* pkt) {
-+  // Nobody can tell what these are, so they may only take a tenth of the airtime
-+  uint32_t now = _ms->getMillis();
-+  unknown_load *= expf(-(float)(now - last_unknown) / 60000.0f);
-+  last_unknown = now;
-+  if (unknown_load > 0.1f) return ACTION_RELEASE;
++  // Floods of an unknown version are treated like group messages: flood.max applies, and so does the automatic limit.  Nothing else
++  // is needed.  Repeaters cannot read version 1 floods either.
 +  // Uses only the route, which keeps the same layout in every version.  Repeats are recognised by the last 8 bytes, see
 +  // Packet::getIdBytes(): a node that does know the version may have updated what comes before them.
 +  if (pkt->isRouteFlood()) {
@@ -1931,14 +1932,12 @@ index dc54039a..3d5ead4d 100644
 +    cancelRedundantRelay(pkt);
 +    if (_tables->wasSeen(pkt)) return ACTION_RELEASE;
 +    _tables->markSeen(pkt);
-+    unknown_load += _radio->getEstAirtimeFor(pkt->getRawLength()) / 60000.0f;
 +    return routeRecvPacket(pkt);
 +  }
 +  // no hops left: meant for whoever hears it, so not ours to pass on
 +  if (pkt->getPathHashCount() == 0 || !self_id.isHashMatch(pkt->path, pkt->getPathHashSize())
 +    || !allowPacketForward(pkt) || _tables->wasSeen(pkt)) return ACTION_RELEASE;
 +  _tables->markSeen(pkt);
-+  unknown_load += _radio->getEstAirtimeFor(pkt->getRawLength()) / 60000.0f;
 +  removeSelfFromPath(pkt);
 +  return ACTION_RETRANSMIT_DELAYED(0, getDirectRetransmitDelay(pkt));
 +}
@@ -2091,7 +2090,7 @@ index dc54039a..3d5ead4d 100644
    if (pkt->isRouteDirect() && pkt->getPayloadType() == PAYLOAD_TYPE_TRACE) {
      if (pkt->path_len < MAX_PATH_SIZE) {
        // The generic resend-cancel block further down is never reached for TRACE (this branch always
-@@ -188,6 +369,7 @@ DispatcherAction Mesh::onRecvPacket(Packet* pkt) {
+@@ -188,6 +364,7 @@ DispatcherAction Mesh::onRecvPacket(Packet* pkt) {
  
        if (!_tables->wasSeen(pkt)) {
          _tables->markSeen(pkt);
@@ -2099,7 +2098,7 @@ index dc54039a..3d5ead4d 100644
  
          // Detect the final relay hop: only our own hash remained in the path, so after
          // removeSelfFromPath() the destination is reached implicitly (it lives in the payload
-@@ -197,7 +379,7 @@ DispatcherAction Mesh::onRecvPacket(Packet* pkt) {
+@@ -197,7 +374,7 @@ DispatcherAction Mesh::onRecvPacket(Packet* pkt) {
          // mark this packet to allow exactly one ACK-cancellable resend (see resendPacket() and
          // cancelPendingFinalHopResend()): the resend self-cancels on the returning ACK, so the
          // destination is not flooded.
@@ -2108,7 +2107,7 @@ index dc54039a..3d5ead4d 100644
            pkt->final_hop_ack_resend = true;
          }
  
-@@ -213,6 +395,7 @@ DispatcherAction Mesh::onRecvPacket(Packet* pkt) {
+@@ -213,6 +390,7 @@ DispatcherAction Mesh::onRecvPacket(Packet* pkt) {
  
  direct_path_done:
    if (pkt->isRouteFlood() && filterRecvFloodPacket(pkt)) return ACTION_RELEASE;
@@ -2116,7 +2115,7 @@ index dc54039a..3d5ead4d 100644
  
    DispatcherAction action = ACTION_RELEASE;
  
-@@ -343,6 +526,14 @@ direct_path_done:
+@@ -343,6 +521,14 @@ direct_path_done:
          MESH_DEBUG_PRINTLN("%s Mesh::onRecvPacket(): incomplete data packet", getLogDateTime());
        } else if (!_tables->wasSeen(pkt)) {
          _tables->markSeen(pkt);
@@ -2131,7 +2130,7 @@ index dc54039a..3d5ead4d 100644
          // scan channels DB, for all matching hashes of 'channel_hash' (max 4 matches supported ATM)
          GroupChannel channels[4];
          int num = searchChannelsByHash(&channel_hash, channels, 4);
-@@ -442,6 +633,36 @@ direct_path_done:
+@@ -442,6 +628,36 @@ direct_path_done:
    return action;
  }
  
@@ -2168,7 +2167,7 @@ index dc54039a..3d5ead4d 100644
  void Mesh::removeSelfFromPath(Packet* pkt) {
    // remove our hash from 'path'
    pkt->setPathHashCount(pkt->getPathHashCount() - 1);  // decrement the count
-@@ -452,7 +673,7 @@ void Mesh::removeSelfFromPath(Packet* pkt) {
+@@ -452,7 +668,7 @@ void Mesh::removeSelfFromPath(Packet* pkt) {
    }
  }
  
@@ -2177,7 +2176,7 @@ index dc54039a..3d5ead4d 100644
    // A destination has ACKed receipt. ACKs are produced in delivery order, so the OLDEST pending
    // final-hop resend is taken as the one for the message this ACK acknowledges (FIFO). Cancel
    // exactly one — the earliest still-queued resend. Called when an ACK is heard straight from a
-@@ -460,6 +681,7 @@ void Mesh::cancelPendingFinalHopResend() {
+@@ -460,6 +676,7 @@ void Mesh::cancelPendingFinalHopResend() {
    // zero-hop direct ACK) and when an ACK travels back along the return path with us as next hop.
    // The message is encrypted for the relay, so the ACK cannot be matched to it: an ACK for
    // another message, or of another neighbour, can cancel this resend instead.
@@ -2185,7 +2184,7 @@ index dc54039a..3d5ead4d 100644
    //
    // The sending_attempts > 0 guard is essential: it selects only actual resends (the attempt
    // counter is bumped in resendPacket() before re-queueing) and never the original final-hop
-@@ -473,7 +695,7 @@ void Mesh::cancelPendingFinalHopResend() {
+@@ -473,7 +690,7 @@ void Mesh::cancelPendingFinalHopResend() {
    for (int i = 0; i < _mgr->getOutboundTotal(); i++) {
      Packet* queued = _mgr->getOutboundByIdx(i);
      if (queued && queued->final_hop_ack_resend && queued->sending_attempts > 0 &&
@@ -2194,7 +2193,7 @@ index dc54039a..3d5ead4d 100644
        MESH_DEBUG_PRINTLN("%s Mesh::cancelPendingFinalHopResend(): ACK heard, canceling oldest "
                           "final-hop resend (queued) %s", getLogDateTime(), queued->getHashHex());
        Packet* removed = _mgr->removeOutboundByIdx(i);
-@@ -488,13 +710,35 @@ DispatcherAction Mesh::routeRecvPacket(Packet* packet) {
+@@ -488,13 +705,35 @@ DispatcherAction Mesh::routeRecvPacket(Packet* packet) {
    if (packet->isRouteFlood() && !packet->isMarkedDoNotRetransmit()
      && n < 63 && (n + 1)*packet->getPathHashSize() <= MAX_PATH_SIZE   // count field is 6 bits: 64 would spill into hash size
      && allowPacketForward(packet)) {
@@ -2230,7 +2229,7 @@ index dc54039a..3d5ead4d 100644
    }
    return ACTION_RELEASE;
  }
-@@ -783,6 +1027,7 @@ void Mesh::sendFlood(Packet* packet, uint32_t delay_millis, uint8_t path_hash_si
+@@ -783,6 +1022,7 @@ void Mesh::sendFlood(Packet* packet, uint32_t delay_millis, uint8_t path_hash_si
      releasePacket(packet);   // the caller has handed the packet over, so return it to the pool
      return;
    }
@@ -2238,7 +2237,7 @@ index dc54039a..3d5ead4d 100644
    if (path_hash_size == 0 || path_hash_size > 3) {
      MESH_DEBUG_PRINTLN("%s Mesh::sendFlood(): invalid path_hash_size", getLogDateTime());
      releasePacket(packet);
-@@ -796,7 +1041,9 @@ void Mesh::sendFlood(Packet* packet, uint32_t delay_millis, uint8_t path_hash_si
+@@ -796,7 +1036,9 @@ void Mesh::sendFlood(Packet* packet, uint32_t delay_millis, uint8_t path_hash_si
    _tables->markSeen(packet); // mark this packet as already sent in case it is rebroadcast back to us
  
    uint8_t pri;
@@ -2249,7 +2248,7 @@ index dc54039a..3d5ead4d 100644
      pri = 2;
    } else if (packet->getPayloadType() == PAYLOAD_TYPE_ADVERT) {
      pri = 3;   // de-prioritie these
-@@ -812,6 +1059,7 @@ void Mesh::sendFlood(Packet* packet, uint16_t* transport_codes, uint32_t delay_m
+@@ -812,6 +1054,7 @@ void Mesh::sendFlood(Packet* packet, uint16_t* transport_codes, uint32_t delay_m
      releasePacket(packet);   // the caller has handed the packet over, so return it to the pool
      return;
    }
@@ -2257,7 +2256,7 @@ index dc54039a..3d5ead4d 100644
    if (path_hash_size == 0 || path_hash_size > 3) {
      MESH_DEBUG_PRINTLN("%s Mesh::sendFlood(): invalid path_hash_size", getLogDateTime());
      releasePacket(packet);
-@@ -827,7 +1075,9 @@ void Mesh::sendFlood(Packet* packet, uint16_t* transport_codes, uint32_t delay_m
+@@ -827,7 +1070,9 @@ void Mesh::sendFlood(Packet* packet, uint16_t* transport_codes, uint32_t delay_m
    _tables->markSeen(packet); // mark this packet as already sent in case it is rebroadcast back to us
  
    uint8_t pri;
@@ -2269,7 +2268,7 @@ index dc54039a..3d5ead4d 100644
    } else if (packet->getPayloadType() == PAYLOAD_TYPE_ADVERT) {
      pri = 3;   // de-prioritie these
 diff --git a/src/Mesh.h b/src/Mesh.h
-index b570a6dd..245f32d9 100644
+index b570a6dd..f1714887 100644
 --- a/src/Mesh.h
 +++ b/src/Mesh.h
 @@ -1,6 +1,7 @@
@@ -2280,7 +2279,7 @@ index b570a6dd..245f32d9 100644
  
  namespace mesh {
  
-@@ -25,13 +26,22 @@ public:
+@@ -25,13 +26,20 @@ public:
   *     and provides virtual methods for sub-classes on handling incoming, and also preparing outbound Packets.
  */
  class Mesh : public Dispatcher {
@@ -2294,8 +2293,6 @@ index b570a6dd..245f32d9 100644
    RNG* _rng;
    MeshTables* _tables;
  
-+  float unknown_load = 0;            // share of the past minute spent on relaying versions that we do not know
-+  uint32_t last_unknown = 0;
 +
    void removeSelfFromPath(Packet* packet);
    void routeDirectRecvAcks(Packet* packet, uint32_t delay_millis);
@@ -2304,7 +2301,7 @@ index b570a6dd..245f32d9 100644
    //void routeRecvAcks(Packet* packet, uint32_t delay_millis);
    DispatcherAction forwardMultipartDirect(Packet* pkt, uint32_t delay_millis);
  
-@@ -44,6 +54,7 @@ protected:
+@@ -44,6 +52,7 @@ protected:
     * \brief  Decide what to do with received packet, ie. discard, forward, or hold
     */
    DispatcherAction routeRecvPacket(Packet* packet);
@@ -2312,7 +2309,7 @@ index b570a6dd..245f32d9 100644
  
    /**
     * \brief    Called _before_ the packet is dispatched to the on..Recv() methods.
-@@ -57,6 +68,11 @@ protected:
+@@ -57,6 +66,11 @@ protected:
     */
    virtual bool allowPacketForward(const Packet* packet);
  
@@ -2324,7 +2321,7 @@ index b570a6dd..245f32d9 100644
    /**
     * \returns  number of milliseconds delay to apply to retransmitting the given packet.
     */
-@@ -72,6 +88,68 @@ protected:
+@@ -72,6 +86,68 @@ protected:
     */
    virtual uint8_t getExtraAckTransmitCount() const;
  

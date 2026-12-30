@@ -31,7 +31,7 @@ Everything on this page is in the [prototype firmware](https://github.com/jasonk
 | Home repeater | when a radio asks | 🟢 Automatic | Never leaves out a relay while somebody depends on it |
 | First 15 hours after a start | | 🟢 Automatic | Leaves out nothing until it knows who depends on it |
 | Bridge gets every packet | on | 🟢 Automatic | Also if the relay on the radio is left out |
-| Passing on unknown versions | up to a tenth of the airtime | 🟢 Automatic | Keeps the way open for version 3 |
+| Passing on unknown versions | like group messages | 🟢 Automatic | Keeps the way open for later versions. `flood.max` and the flood limit apply |
 | `relay.cancel` | `auto` | 🟡 Command | `auto`: leaves out a relay if every neighbour is covered. `off`: relays everything. `now`: `auto` without the first 15 hours, until the next start, for tests |
 | `maps` | `on` | 🟡 Command | Tells neighbours whom you hear. `off` also switches off what depends on it. `send.map` sends one at once |
 | `relay.timing` | `auto` | 🟡 Command | `manual` brings `txdelay` and `rxdelay` back |

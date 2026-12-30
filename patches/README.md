@@ -18,7 +18,7 @@ git apply ../meshcore-v2-proposal/patches/0002-private-first-listen-before-sendi
 |---|---|---|---|---|---|
 | 0001 take turns, leave out covered relays | 2 | +902 -2 | Repeaters exchange neighbour maps. The one that reaches the most others relays first. A relay is left out if every neighbour has probably heard the packet, and nobody depends on this repeater. Needless relays of group messages are left out sooner as the channel fills | | `-D NEIGHBOUR_MAPS -D ADAPTIVE_RELAY` |
 | 0002 private messages first, listen before sending | 1 | +37 | Group messages and adverts wait behind private ones. Turns on channel sensing (`cad`) once after the update | | `-D PRIVATE_FIRST -D CHANNEL_SENSING` |
-| 0003 relay newer versions | 4 | +60 -4 | Passes on packets of a newer version unread, for up to a tenth of the airtime | | `-D RELAY_NEWER_VERSIONS` |
+| 0003 relay newer versions | 1 | +52 -4 | Passes on packets of a newer version unread, treated like group messages | | `-D RELAY_NEWER_VERSIONS` |
 | 0004 advert capability bits | 2 | +11 -2 | Lets a node say what it can do | | `-D ADV_CAPABILITIES=...` |
 | 0005 reserve v2 carrier marker | 3 | | Changes documentation only | | |
 | 0006 tell the home repeater | 2 | +205 | Companions, room servers and sensors that hear few repeaters tell the best one, so that it leaves out nothing | 0001 | `-D TELL_HOME_REPEATER` |

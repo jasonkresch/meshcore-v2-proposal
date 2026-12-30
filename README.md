@@ -108,13 +108,13 @@ Everything in this table is in the [prototype](https://github.com/jasonkresch/Me
 | 1 | Private messages first, listening before sending | [patch 0002](patches) |
 | 1 | Automatic limit for floods | [patch 0008](patches) |
 | 1 | Better start for floods | [patch 0009](patches) |
+| 1 | Forwarding of newer versions | [patch 0003](patches) |
 | 2 | Neighbour maps, relay order, leaving out relays | [patch 0001](patches) |
 | 2 | Home repeaters | [patches 0001 and 0006](patches) |
 | 2 | Detours, timeouts | prototype |
 | 2 | Capability bits; height and gain of the antenna | [patches 0004 and 0007](patches) |
 | 3 | Version 2 private messages, key renewal, groups | prototype, [sample code](reference). The marker is reserved by [patch 0005](patches) |
 | 4 | Native version 2 for private messages | prototype |
-| 4 | Forwarding of newer versions | [patch 0003](patches) |
 
 ## Remaining work
 
@@ -145,7 +145,7 @@ Everything in this table is in the [prototype](https://github.com/jasonkresch/Me
 
 | Folder | Contents | State |
 |---|---|---|
-| [`proposal/`](proposal) | The full proposal as a PDF for sharing, and its source | Draft 15 |
+| [`proposal/`](proposal) | The full proposal as a PDF for sharing, and its source | Draft 16 |
 | [`docs/`](docs) | [Parts 1 and 2](docs/stage-1.md), [parts 3 and 4](docs/stage-2.md), the [guide for repeater owners](docs/operators.md), the [register of settings](docs/settings.md), the version 2 specification, and [review notes on its cryptography](docs/crypto-review.md) | Draft |
 | [`patches/`](patches) | Nine small patches for MeshCore's `dev` branch, and the whole prototype as one | Tested on a PC, and built for two boards. Not yet run on radios |
 | [`reference/`](reference) | Version 2 in Python and C++, with test vectors, and counters, key renewal, neighbour maps and the rules that decide between version 1 and 2 | Tested on a PC. Not reviewed |

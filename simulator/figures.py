@@ -291,8 +291,8 @@ def frontier(total):
         return 100 * (1 - (r["nearby"] + r["everybody"]) / 2), 100 * (1 - r["confirmed"] + late + 1 - r["answered"]) / 2
     fig, ax = plt.subplots(figsize=(7.2, 3.9))
     blue, green, orange, grey = "#1f6fd1", COLOURS["Parts 1 and 2"], COLOURS["Current firmware"], "#6b6b6b"
-    hops = [f"hops {v}" for v in (.3, .6, .9, 1.2)] + ["proposed", "hops 2.7", "hops 4", "no limit"]
-    far = [f"distance {u}%" for u in (25, 40, 60, 90)] + ["no limit"]
+    hops = [f"hops {v}" for v in (.3, .6, .9, 1.2)] + ["proposed", "hops 2.7", "hops 4"]
+    far = [f"distance {u}%" for u in (25, 40, 60, 90)]
     for rules, colour, name in ((far, green, "Limit by distance"), (hops, blue, "Limit by hops")):
         xs, ys = zip(*map(point, rules))
         ax.plot(xs, ys, color=colour, lw=1.8, marker="o", ms=4.5, mec="white", mew=.9, zorder=3, label=name)

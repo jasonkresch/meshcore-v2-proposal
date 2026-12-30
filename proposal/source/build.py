@@ -152,7 +152,7 @@ def worse_text():
     luck = [ROWS["final", f"{level}/chance"]["not_worse"] for level in levels]
     assert min(luck[1:]) > .99
     return (f"An average can hide the fact that some people are worse off. To check for this, each person was compared with the same person in the same network running the current firmware. "
-            f"A person counted as not worse off if their share of group messages fell by at most 5 percentage points. For example, someone who receives 75% of the messages today must still receive at least 70%. "
+            f"A person counted as not worse off if the percentage of group messages that they received fell by at most 5 percentage points. For example, someone who receives 75% of the messages today must still receive at least 70%. "
             f"With parts 1 and 2, at least {percent(min(fine))} of people were not worse off, at every level of traffic. "
             f"Part of any difference is chance. To measure how much, the current firmware was run a second time on the same networks, with different random events, and compared with the first run. "
             f"By the same test, {percent(luck[0])} of people were not worse off on the quiet network, and more than 99% on the other two. Chance matters more on the quiet network, because fewer messages are sent there.")
@@ -217,7 +217,7 @@ def part1_text():
     d = [ROWS["mixed", f"{k}/1/1 logic"]["group_delay_s"] - ROWS["mixed", f"{k}/today"]["group_delay_s"] for k in SHAPES]
     for field in ("group_reach", "worst_served", "confirmed_in_30s", "confirmed", "answered"):
         assert min(points("today", "1/1 logic", field)) >= 0, field
-    return ("<p>The table compares the current firmware with part 1 alone, after every node has been updated. These results don't include flood resend and the flood limit, which [[growth-results]] covers.</p>"
+    return ("<p>The table below compares the current firmware with part 1 alone, after every node has been updated. These results don't include flood resend and the flood limit, which [[growth-results]] covers.</p>"
             + compare("today", "1/1 logic", (("Private messages confirmed", "confirmed"), ("Private messages confirmed within 30 s", "confirmed_in_30s"),
                                              ("Requests answered", "answered"), ("People reached by a group message", "group_reach"), ("Time for a group message to arrive", "group_delay_s")))
             + f"<p>Group messages take {min(d):.1f} to {max(d):.1f} seconds longer to arrive, because repeaters now listen before they transmit and send private messages first. "
@@ -228,10 +228,10 @@ def part2_text():
     g = points("today", "1/2 maps", "group_reach")
     for k in SHAPES:
         assert ROWS["mixed", f"{k}/1/2 maps"]["airtime_per_hour_s"] < ROWS["mixed", f"{k}/today"]["airtime_per_hour_s"], k
-    return ("<p>The table compares the current firmware with parts 1 and 2 together, after every node has been updated.</p>"
+    return ("<p>The table below compares the current firmware with parts 1 and 2 together, after every node has been updated.</p>"
             + compare("today", "1/2 maps", (("Private messages confirmed", "confirmed"), ("Private messages confirmed within 30 s", "confirmed_in_30s"),
                                             ("Requests answered", "answered"), ("People reached by a group message", "group_reach")))
-            + f"<p>Group messages reached {min(g)} to {max(g)} percentage points more people, while using less airtime. The share of private messages confirmed within 30 seconds barely changed, "
+            + f"<p>Group messages reached {min(g)} to {max(g)} percentage points more people, while using less airtime. The percentage of private messages confirmed within 30 seconds barely changed, "
               "because repeaters now wait for their turn and companions wait longer before they try again.</p>")
 
 
@@ -240,23 +240,40 @@ def part3_text():
     quick, ever = (100 * sum(b[f] - a[f] for a, b in pairs) / len(pairs) for f in ("confirmed_in_30s", "confirmed"))
     assert -1.5 < quick < -.5 and abs(ever) < .5, (quick, ever)
     return ("Delivery changes very little. Receipts and returned routes are 4 to 11 bytes longer than in version 1. Averaged over all simulated networks, about 1 percentage point fewer messages "
-            "were confirmed within 30 seconds than with parts 1 and 2 alone. The share confirmed at any time was the same.")
+            "were confirmed within 30 seconds than with parts 1 and 2 alone. The percentage confirmed at any time was the same.")
 
 
 def part4_text():
     c = {k: ROWS["change", k] for k in ("vanish/stage 1", "vanish/v2", "move/stage 1", "move/v2")}
     half, quarter = (points(f"{x}/3 messages", f"{x}/4 packets", "confirmed_in_30s") for x in ("0.5", "0.25"))
     ever = [ROWS["final", f"{level}/{k}"]["confirmed"] for level in ("quiet", "medium") for k in ("stage 1", "v2")]
-    return ("<p>The table compares all four parts with parts 1 to 3, in which private messages are always wrapped. Every node has been updated.</p>"
+    return ("<p>The table below compares all four parts with parts 1 to 3, in which private messages are always wrapped. Every node has been updated.</p>"
             + compare("1/3 messages", "1/4 packets", (("Private messages confirmed within 30 s", "confirmed_in_30s"), ("Private messages confirmed", "confirmed")))
             + "<p>Native packets help most where a route has several hops whose links differ in quality. In dense networks, most messages need only two repeaters, so there is little to choose from.</p>"
             f"<p>With half of the repeaters updated, {min(half)} to {max(half)} percentage points more messages were confirmed within 30 seconds. With a quarter updated, there was no clear difference "
             f"({min(quarter)} to {max(quarter)} points). The benefit applies to people who write to each other repeatedly, because the first message to a new contact is always wrapped. "
-            f"In [[fig-traffic]], where most messages are first messages, part 4 increased the share confirmed at any time (for example from {percent(ever[2])} to {percent(ever[3])} with medium traffic), "
-            "but not the share confirmed within 30 seconds.</p>"
-            f"<p>Part 4 also helps when the network changes. After 15% of the repeaters had failed, {percent(c['vanish/v2']['confirmed'])} of the messages in the next 15 minutes were eventually confirmed "
-            f"with all four parts, compared with {percent(c['vanish/stage 1']['confirmed'])} with parts 1 and 2. After people had moved to another place, the values were {percent(c['move/v2']['confirmed'])} and "
-            f"{percent(c['move/stage 1']['confirmed'])}. [[^fig-recovery]] shows the share of these messages that were confirmed within 30 seconds.</p>")
+            f"In [[fig-traffic]], where most messages are first messages, part 4 increased the percentage confirmed at any time (for example from {percent(ever[2])} to {percent(ever[3])} with medium traffic), "
+            "but not the percentage confirmed within 30 seconds.</p>"
+            + recovery_table())
+
+
+def recovery_table():
+    """Private messages after a change in the network: networks with hubs, medium traffic, every node updated."""
+    c = {k: ROWS["change", f"{e}/{v}"] for e in ("vanish", "move") for v in ("today", "stage 1", "v2") for k in [(e, v)]}
+    count = [ROWS[k]["direct_messages"] for k in ROWS if k[0] == "change"]
+    for e in ("vanish", "move"):
+        assert c[e, "today"]["confirmed"] < c[e, "stage 1"]["confirmed"] < c[e, "v2"]["confirmed"], e
+    rows = "".join(f"<tr><td>{name}, {when}</td>" + "".join(f'<td class="n">{percent(c[e, v][f])}</td>' for v in ("today", "stage 1", "v2")) + "</tr>"
+                   for e, name in (("vanish", "15% of the repeaters failed"), ("move", "People moved to another place"))
+                   for f, when in (("confirmed_in_30s", "confirmed within 30 s"), ("confirmed", "confirmed at any time")))
+    return ("<p>Part 4 also helps when the network changes. In these simulations, either 15% of the repeaters failed at once, or people moved to another place. "
+            "The table below shows the percentage of private messages that were confirmed in the 15 minutes after the change. "
+            "Only messages between people who already had a route to each other were counted. The network had hubs and medium traffic, and every node had been updated.</p>"
+            '<table class="keep"><thead><tr><th>Change and result</th><th class="n">Current firmware</th><th class="n">Parts 1 and 2</th><th class="n">All four parts</th></tr></thead><tbody>'
+            + rows + "</tbody></table>"
+            "<p>In both cases, all four parts confirmed the most messages at any time. With the current firmware, a sender keeps using a route that no longer works until its attempts run out. "
+            "With all four parts, a repeater that can't reach the next hop reports the failure to the sender, and the sender can switch to its second route. "
+            f"Each value comes from only {min(count)} to {max(count)} messages, so differences of a few percentage points may be chance.</p>")
 
 
 def mixed_text():
@@ -266,7 +283,7 @@ def mixed_text():
             assert all(ROWS["mixed", f"{k}/{x}/4 packets"][field] > ROWS["mixed", f"{k}/today"][field] for x in ("0.25", "0.5", "0.75", "0.9", "1")), (k, field)
     return ("<ul><li><b>No minimum number of updated repeaters is needed.</b> With only a quarter of the repeaters updated, more private messages were confirmed, more requests were answered, "
             "and group messages reached more people than today, on all three kinds of network. Receipts and answers kept improving as more repeaters were updated.</li>"
-            "<li><b>Quick confirmations depend on the kind of network.</b> On networks with hubs and on sparse networks, the share confirmed within 30 seconds stays about the same as today until half of the "
+            "<li><b>Quick confirmations depend on the kind of network.</b> On networks with hubs and on sparse networks, the percentage confirmed within 30 seconds stays about the same as today until half of the "
             f"repeaters have been updated, and then rises. On dense networks, it falls while the update is under way, to between {percent(min(dense))} and {percent(max(dense))}, compared with "
             f"{mx('dense', 'today', 'confirmed_in_30s')} today. After a full update, it is {mx('dense', '1/4 packets', 'confirmed_in_30s')}.</li>"
             "<li><b>Native packets (part 4) are useful once about half of the repeaters have been updated.</b> Below that, the radios quickly learn to use wrapped messages instead, and nothing is lost.</li></ul>")
@@ -276,15 +293,22 @@ def border_text():
     rows = ""
     for shape, name in (("hubs", "Network with hubs"), ("sparse", "Sparse network")):
         a, b = (ROWS["where", f"{shape}/0.5/one side/{p}"] for p in ("3 messages", "4 packets"))
-        for key, who in (("both_among_new", "both on the updated side"), ("one_of_each", "one on each side"), ("both_among_old", "both on the other side")):
-            rows += f"<tr><td>{name}: {who}</td>" + "".join(f'<td class="n">{percent(x[f"{key}_{f}"])}</td>' for f in ("in_30s", "confirmed") for x in (a, b)) + "</tr>"
+        rows += f'<tr><td colspan="5"><b>{name}</b></td></tr>'
+        for key, who in (("both_among_new", "Both in the updated area"), ("one_of_each", "One in each area"), ("both_among_old", "Both in the area with older repeaters")):
+            rows += f"<tr><td>{who}</td>" + "".join(f'<td class="n">{percent(x[f"{key}_{f}"])}</td>' for f in ("in_30s", "confirmed") for x in (a, b)) + "</tr>"
+        today = ROWS["mixed", f"{shape}/today"]
+        rows += ("<tr><td>For comparison: all people, current firmware on every node</td>"
+                 + "".join(f'<td class="n" colspan="2">{percent(today[f])}</td>' for f in ("confirmed_in_30s", "confirmed")) + "</tr>")
     old = [100 * (r["reach_among_old"] - r["reach_among_old_today"]) for r in (ROWS["where", f"{k}/0.5/one side/4 packets"] for k in ("hubs", "sparse"))]
     assert min(old) > 2
-    return ("<p>In these simulations, all repeaters on one side of the area were updated, and none on the other side. All people had new firmware. The table shows the share of private messages that were confirmed.</p>"
+    return ("<p>In these simulations, half of the repeaters were updated: all repeaters in one area, and none in the rest of the network. Every person's radio had the same firmware as the updated repeaters, "
+            "either parts 1 to 3 or all four parts. The table below shows the percentage of private messages that were confirmed, depending on where the two people who wrote to each other were. "
+            "For comparison, the last row of each network gives the values for the whole network with the current firmware on every node. "
+            "The simulation didn't record these values separately for each area.</p>"
             '<table class="keep wraphead"><thead><tr><th style="width:36%">Two people who write to each other</th><th class="n">Within 30 s, parts 1 to 3</th><th class="n">Within 30 s, all four parts</th>'
             '<th class="n">At any time, parts 1 to 3</th><th class="n">At any time, all four parts</th></tr></thead><tbody>'
             + rows + "</tbody></table>"
-            "<p>People inside the updated area get the full benefit, even though the rest of the network hasn't been updated. For messages across the border, part 4 makes no clear difference, "
+            "<p>People inside the updated area get the full benefit, even though the rest of the network hasn't been updated. People in the area with older repeaters do about as well as everybody does today. For messages across the border, part 4 makes no clear difference, "
             "because the radios learn for each contact which form works. "
             f"People on the side with older repeaters also received {min(old):.0f} percentage points more group messages than before, probably because traffic from the updated side collides less often.</p>"
             "<p>Sometimes a sender doesn't know that a repeater with older firmware is on the way. Group messages are not affected, because they are always wrapped. A private message that was sent as a native flood "
@@ -355,6 +379,7 @@ def code_table():
         (1, "Private messages first, channel sensing", "40", ours, patch("0002", "patch 0002")),
         (1, "Flood limit", "150", ours, diff("src/helpers/RoutingPolicy.h", "diff") + ", " + patch("0008", "patch 0008")),
         (1, "Flood resend", "130", ours, diff("src/Dispatcher.cpp", "diff") + ", " + patch("0009", "patch 0009")),
+        (1, "Forwarding newer versions", "50", ours, patch("0003", "patch 0003")),
         (2, "Neighbor maps, relay order, leaving out relays, detours", "780", ours, diff("src/helpers/NeighbourMaps.cpp", "diff") + ", " + patch("0001", "patch 0001")),
         (2, "Home repeaters", "360", ours, diff("src/helpers/Dependents.cpp", "diff") + ", " + patch("0006", "patch 0006")),
         (2, "Timeouts and attempts", "150", ours, diff("src/helpers/BaseChatMesh.cpp", "diff")),
@@ -363,8 +388,7 @@ def code_table():
         (3, "Key renewal", "300", ours, diff("src/helpers/v2/V2Renewal.h", "diff")),
         (3, "Version 2 group channels, signatures", "220", ours, diff("src/helpers/v2/V2Group.h", "diff")),
         (4, "Native packets", "700", ours, diff("src/Mesh.cpp", "routing") + ", " + diff("src/helpers/v2/V2Repeaters.h", "conditions")),
-        (4, "Forwarding of unknown versions", "60", ours, patch("0003", "patch 0003")),
-    ]
+            ]
     return "".join(f'<tr><td>{part}</td><td>{a}</td><td class="n">about {n}</td><td>{who}</td><td>{link}</td></tr>' for part, a, n, who, link in rows)
 
 
@@ -412,7 +436,7 @@ def growth_hops():
 
 def growth_regions():
     a, b = "today", "today, regions"
-    return (f"In the simulation of 1,000 repeaters with the current firmware, regions of a suitable size raised the share of nearby people who received a group message from {big(1000, a, 'local_reach')} "
+    return (f"In the simulation of 1,000 repeaters with the current firmware, regions of a suitable size raised the percentage of nearby people who received a group message from {big(1000, a, 'local_reach')} "
             f"to {big(1000, b, 'local_reach')}, and lowered the channel use from {big(1000, a, 'channel_busy')} to {big(1000, b, 'channel_busy')}. The drawback is that two people in different regions "
             "can't find each other with a flood.")
 
@@ -434,8 +458,8 @@ LOSSES = {(r["set"], r["rule"]): {k: float(v) for k, v in r.items() if k not in 
 
 
 def frontier_caption():
-    return ("Average of 26 networks of 8 kinds, with 125 to 1,000 repeaters and a channel use between 6% and 80% with the current firmware. Each line starts on the right with a strict limit "
-            "and ends at “No limit”. The point marked “Proposed” is the rule in [[limit]].")
+    return ("Average of 26 networks of 8 kinds, with 125 to 1,000 repeaters and a channel use between 6% and 80% with the current firmware. Each line runs from a strict limit on the right to a loose one on the left. "
+            "“No limit” is a separate point. The point marked “Proposed” is the rule in [[limit]].")
 
 
 def frontier_text():
@@ -468,7 +492,7 @@ def growth_results():
     far = [percent(ROWS["large", f"1000/quiet/{k}"]["far_confirmed"]) for k in ("today", AUTO)]
     a = [[big(n, k, "group_reach") for k in ("today", AUTO)] for n in (125, 1000)]
     return (f"<p>{resend_effect()}</p>"
-            "<p>The table shows the results for 1,000 repeaters with little traffic, when flood resend and the flood limit are added to part 1 alone or to all four parts.</p>"
+            "<p>The table below shows the results for 1,000 repeaters with little traffic, when flood resend and the flood limit are added to part 1 alone or to all four parts.</p>"
             '<table class="keep"><thead><tr><th>1,000 repeaters</th><th class="n">Current firmware</th><th class="n">Part 1</th><th class="n">All four parts</th></tr></thead><tbody>'
             + rows + "</tbody></table>"
             f"<p>Private messages to people far away were confirmed in {far[1]} of all cases, compared with {far[0]} today. Across the whole network, group messages reached {a[1][1]} of all people "
@@ -571,7 +595,7 @@ def typography(html):
 
 
 FOOTER = ('<div style="font-family:Liberation Sans,Arial;font-size:8px;color:#777;width:100%;padding:0 .85in;display:flex;justify-content:space-between">'
-          "<span>MeshCore: routing improvements and version 2 · Draft 15 · Community proposal</span>"
+          "<span>MeshCore: routing improvements and version 2 · Draft 16 · Community proposal</span>"
           '<span><span class="pageNumber"></span> / <span class="totalPages"></span></span></div>')
 
 
