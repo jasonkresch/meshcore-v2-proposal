@@ -171,13 +171,18 @@ SHAPE_NAMES = {"hubs": "With hubs", "dense": "Dense", "sparse": "Sparse"}
 PART_NAMES = {"1 logic": "Part 1", "2 maps": "Parts 1 and 2", "3 messages": "Parts 1 to 3", "4 packets": "All four parts"}
 
 
+FOUR_PARTS_COLUMNS = ["People reached by a group message", "Worst-served tenth", "Private messages confirmed within 30 s", "Private messages confirmed", "Requests answered", "Airtime efficiency"]
+FOUR_PARTS_SHAPES = {"hubs": "Networks with hubs", "dense": "Dense networks", "sparse": "Sparse networks"}
+
+
 def four_parts(t, share_updated="1"):
+    """The table in the README, with the names that the proposal uses."""
     rows = []
-    for shape, name in SHAPE_NAMES.items():
-        for part, part_name in {"today": "today", **PART_NAMES}.items():
+    for shape, name in FOUR_PARTS_SHAPES.items():
+        for part, part_name in {"today": "current firmware", **PART_NAMES}.items():
             r = t["mixed", f"{shape}/today" if part == "today" else f"{shape}/{share_updated}/{part}"]
             rows.append([f"**{name},** {part_name}" if part == "today" else part_name, *(share(r[f]) for _, f in COLUMNS)])
-    return grid(["Higher is better", *(c for c, _ in COLUMNS)], rows)
+    return grid(["Firmware", *FOUR_PARTS_COLUMNS], rows)
 
 
 def native_floods(t):
