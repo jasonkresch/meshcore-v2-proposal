@@ -17,10 +17,10 @@ index 60f719b9..4dcab9a1 100644
  
  void DataStore::loadPrefsInt(const char *filename, NodePrefs& _prefs) {
 diff --git a/src/Mesh.cpp b/src/Mesh.cpp
-index 7af1d965..fac3de43 100644
+index 6514202d..e5b32c70 100644
 --- a/src/Mesh.cpp
 +++ b/src/Mesh.cpp
-@@ -341,6 +341,15 @@ void Mesh::removeSelfFromPath(Packet* pkt) {
+@@ -354,6 +354,15 @@ void Mesh::removeSelfFromPath(Packet* pkt) {
    }
  }
  
@@ -36,7 +36,7 @@ index 7af1d965..fac3de43 100644
  DispatcherAction Mesh::routeRecvPacket(Packet* packet) {
    uint8_t n = packet->getPathHashCount();
    if (packet->isRouteFlood() && !packet->isMarkedDoNotRetransmit()
-@@ -352,7 +361,11 @@ DispatcherAction Mesh::routeRecvPacket(Packet* packet) {
+@@ -365,7 +374,11 @@ DispatcherAction Mesh::routeRecvPacket(Packet* packet) {
  
      uint32_t d = getRetransmitDelay(packet);
      // as this propagates outwards, give it lower and lower priority
@@ -49,10 +49,10 @@ index 7af1d965..fac3de43 100644
    return ACTION_RELEASE;
  }
 diff --git a/src/helpers/CommonCLI.cpp b/src/helpers/CommonCLI.cpp
-index 436dc5c9..1d7e658f 100644
+index 667f8ff7..5d88340c 100644
 --- a/src/helpers/CommonCLI.cpp
 +++ b/src/helpers/CommonCLI.cpp
-@@ -44,6 +44,18 @@ void CommonCLI::loadPrefs(FILESYSTEM* fs) {
+@@ -47,6 +47,18 @@ void CommonCLI::loadPrefs(FILESYSTEM* fs) {
    //    fs->remove("/com_prefs");  // remove old
      }
    }
@@ -72,10 +72,10 @@ index 436dc5c9..1d7e658f 100644
  
  void CommonCLI::loadPrefsInt(FILESYSTEM* fs, const char* filename) {  // Legacy prefs loader
 diff --git a/src/helpers/CommonCLI.h b/src/helpers/CommonCLI.h
-index d05b12ac..fe4ede4d 100644
+index 738dd45b..77d907cc 100644
 --- a/src/helpers/CommonCLI.h
 +++ b/src/helpers/CommonCLI.h
-@@ -73,6 +73,7 @@ public:
+@@ -74,6 +74,7 @@ public:
    char owner_info[120];
    uint8_t rx_boosted_gain = 0; // power settings
    uint8_t radio_fem_rxgain = 0; // LoRa FEM RX gain setting
@@ -83,7 +83,7 @@ index d05b12ac..fe4ede4d 100644
    uint8_t radio_fem_txgain = 0; // LoRa FEM TX gain setting
    uint8_t path_hash_mode = 0;   // which path mode to use when sending
    uint8_t loop_detect = 0;
-@@ -260,6 +261,7 @@ protected:
+@@ -262,6 +263,7 @@ protected:
      def("repeat", repeat);
      def("room", room);
      def("power", power);
@@ -91,7 +91,7 @@ index d05b12ac..fe4ede4d 100644
      def("custom", custom);
    }
  
-@@ -349,6 +351,7 @@ class CommonCLI {
+@@ -357,6 +359,7 @@ class CommonCLI {
    mesh::RTCClock* getRTCClock() { return _rtc; }
    void savePrefs();
    void loadPrefsInt(FILESYSTEM* _fs, const char* filename);
@@ -100,10 +100,10 @@ index d05b12ac..fe4ede4d 100644
    void handleRegionCmd(char* command, char* reply);
    void handleGetCmd(uint32_t sender_timestamp, char* command, char* reply);
 diff --git a/src/helpers/CompanionNodePrefs.h b/src/helpers/CompanionNodePrefs.h
-index 9150cccc..c26d4623 100644
+index 5ffd1c38..503f69c2 100644
 --- a/src/helpers/CompanionNodePrefs.h
 +++ b/src/helpers/CompanionNodePrefs.h
-@@ -55,6 +55,7 @@ public:
+@@ -61,6 +61,7 @@ public:
    uint8_t default_scope_key[16];
    float tz_offset = 0;
    float adc_multiplier = 0;   // battery ADC multiplier, 0 = board default
@@ -111,7 +111,7 @@ index 9150cccc..c26d4623 100644
  #ifdef ENABLE_WIFI_INTERFACE
    #ifndef WIFI_SSID
      #define WIFI_SSID ""
-@@ -235,6 +236,7 @@ private:
+@@ -241,6 +242,7 @@ private:
        def("tel_env", _parent->telemetry_mode_env);
        def("tz_offset", _parent->tz_offset);
        def("adc_mult", _parent->adc_multiplier);

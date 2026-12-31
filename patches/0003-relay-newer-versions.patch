@@ -1,5 +1,5 @@
 diff --git a/docs/packet_format.md b/docs/packet_format.md
-index ad11001..20d706d 100644
+index ad11001b..20d706df 100644
 --- a/docs/packet_format.md
 +++ b/docs/packet_format.md
 @@ -142,6 +142,17 @@ Examples:
@@ -21,10 +21,10 @@ index ad11001..20d706d 100644
  
  | Value  | Version | Description                                      |
 diff --git a/examples/simple_repeater/MyMesh.h b/examples/simple_repeater/MyMesh.h
-index 8094909..9d3e395 100644
+index 2745822c..bc60c2ae 100644
 --- a/examples/simple_repeater/MyMesh.h
 +++ b/examples/simple_repeater/MyMesh.h
-@@ -152,6 +152,10 @@ protected:
+@@ -159,6 +159,10 @@ protected:
    bool getCADEnabled() const override {
      return _prefs.cad_enabled;
    }
@@ -36,10 +36,10 @@ index 8094909..9d3e395 100644
      return ((int)_prefs.agc_reset_interval) * 4000;   // milliseconds
    }
 diff --git a/src/Dispatcher.cpp b/src/Dispatcher.cpp
-index 0185f6c..504caaf 100644
+index eb9b98c6..63c15897 100644
 --- a/src/Dispatcher.cpp
 +++ b/src/Dispatcher.cpp
-@@ -151,7 +151,7 @@ bool Dispatcher::tryParsePacket(Packet* pkt, const uint8_t* raw, int len) {
+@@ -167,7 +167,7 @@ bool Dispatcher::tryParsePacket(Packet* pkt, const uint8_t* raw, int len) {
    int i = 0;
  
    pkt->header = raw[i++];
@@ -49,12 +49,12 @@ index 0185f6c..504caaf 100644
      return false;
    }
 diff --git a/src/Dispatcher.h b/src/Dispatcher.h
-index dadef87..f14f749 100644
+index b6d744fc..9ae32129 100644
 --- a/src/Dispatcher.h
 +++ b/src/Dispatcher.h
-@@ -160,6 +160,11 @@ protected:
- 
-   virtual DispatcherAction onRecvPacket(Packet* pkt) = 0;
+@@ -171,6 +171,11 @@ protected:
+    */
+   virtual void onPacketExpired(Packet* pkt) { }
  
 +  /**
 +   * \returns  true to accept packets of a newer version than this firmware knows, so they can be relayed unread
@@ -65,11 +65,11 @@ index dadef87..f14f749 100644
  
    virtual void logRx(Packet* packet, int len, float score) { }   // hooks for custom logging
 diff --git a/src/Mesh.cpp b/src/Mesh.cpp
-index 7af1d96..36befa9 100644
+index 6514202d..36c504e6 100644
 --- a/src/Mesh.cpp
 +++ b/src/Mesh.cpp
-@@ -38,7 +38,31 @@ int Mesh::searchChannelsByHash(const uint8_t* hash, GroupChannel channels[], int
-   return 0;  // not found
+@@ -46,7 +46,31 @@ void Mesh::onPacketExpired(Packet* pkt) {
+   if (_tables) _tables->clear(pkt);
  }
  
 +DispatcherAction Mesh::relayNewerVersion(Packet* pkt) {
@@ -98,13 +98,13 @@ index 7af1d96..36befa9 100644
 +  if (pkt->getPayloadVer() > PAYLOAD_VER_1) return relayNewerVersion(pkt);
 +
    if (pkt->isRouteDirect() && pkt->getPayloadType() == PAYLOAD_TYPE_TRACE) {
-     if (pkt->path_len < MAX_PATH_SIZE) {
+     if (pkt->path_len < MAX_PATH_SIZE && pkt->payload_len >= 9) {
        uint8_t i = 0;
 diff --git a/src/Mesh.h b/src/Mesh.h
-index 22bb5c6..b861af9 100644
+index e1d7801f..79b45ac0 100644
 --- a/src/Mesh.h
 +++ b/src/Mesh.h
-@@ -43,6 +43,7 @@ protected:
+@@ -44,6 +44,7 @@ protected:
     * \brief  Decide what to do with received packet, ie. discard, forward, or hold
     */
    DispatcherAction routeRecvPacket(Packet* packet);
@@ -113,10 +113,10 @@ index 22bb5c6..b861af9 100644
    /**
     * \brief    Called _before_ the packet is dispatched to the on..Recv() methods.
 diff --git a/src/Packet.cpp b/src/Packet.cpp
-index aad3e2f..2b9ffd8 100644
+index 3e1999a3..8f6718db 100644
 --- a/src/Packet.cpp
 +++ b/src/Packet.cpp
-@@ -42,10 +42,12 @@ void Packet::calculatePacketHash(uint8_t* hash) const {
+@@ -43,10 +43,12 @@ void Packet::calculatePacketHash(uint8_t* hash) const {
    SHA256 sha;
    uint8_t t = getPayloadType();
    sha.update(&t, 1);
@@ -132,7 +132,7 @@ index aad3e2f..2b9ffd8 100644
  }
  
 diff --git a/src/Packet.h b/src/Packet.h
-index c19d9e9..48072cc 100644
+index 1afe7d90..8e7afa44 100644
 --- a/src/Packet.h
 +++ b/src/Packet.h
 @@ -35,6 +35,7 @@ namespace mesh {
@@ -143,7 +143,7 @@ index c19d9e9..48072cc 100644
  
  /**
   * \brief  The fundamental transmission unit.
-@@ -56,6 +57,15 @@ public:
+@@ -57,6 +58,15 @@ public:
     */
    void calculatePacketHash(uint8_t* dest_hash) const;
  
@@ -160,7 +160,7 @@ index c19d9e9..48072cc 100644
     * \returns  one of ROUTE_ values
     */
 diff --git a/src/helpers/TransportKeyStore.cpp b/src/helpers/TransportKeyStore.cpp
-index f34610b..0c99b2c 100644
+index f34610b6..0c99b2c8 100644
 --- a/src/helpers/TransportKeyStore.cpp
 +++ b/src/helpers/TransportKeyStore.cpp
 @@ -7,7 +7,9 @@ uint16_t TransportKey::calcTransportCode(const mesh::Packet* packet) const {

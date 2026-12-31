@@ -187,6 +187,7 @@ The [prototype firmware](https://github.com/jasonkresch/MeshCore/tree/v2-prototy
 | 1 | Flood limit | [Patch 0008](patches) |
 | 1 | Flood resend | [Patch 0009](patches) |
 | 1 | Forwarding packets of newer versions | [Patch 0003](patches) |
+| 1 | Planned waits don't count towards MeshCore's 60-second limit for the send queue | [Patch 0010](patches) |
 | 2 | Neighbor maps, relay order, leaving out relays | [Patch 0001](patches) |
 | 2 | Home repeaters | [Patches 0001 and 0006](patches) |
 | 2 | Detours, timeouts | Prototype only |
@@ -226,7 +227,7 @@ The [prototype firmware](https://github.com/jasonkresch/MeshCore/tree/v2-prototy
 |---|---|---|
 | [`proposal/`](proposal) | The full proposal as a PDF, and its source | Draft 17 |
 | [`docs/`](docs) | The guides to [parts 1 and 2](docs/stage-1.md) and [parts 3 and 4](docs/stage-2.md), the [guide for repeater owners](docs/operators.md), the [register of settings](docs/settings.md), the [version 2 specification](docs/v2-spec.md), and [review notes on its cryptography](docs/crypto-review.md) | Draft |
-| [`patches/`](patches) | Nine small patches for MeshCore's `dev` branch, and the whole prototype as one patch | Tested on a PC, and built for two boards. Not yet run on radios |
+| [`patches/`](patches) | Ten small patches for MeshCore's `dev` branch, and the whole prototype as one patch | Tested on a PC, and built for two boards. Not yet run on radios |
 | [`reference/`](reference) | Version 2 in Python and C++, with test vectors. Also counters, key renewal, neighbor maps, and the rules for choosing between version 1 and version 2 | Tested on a PC. Not reviewed |
 | [`tests/`](tests) | Tests that run MeshCore's own packet code, including the code of all 37 repeater releases | Passing |
 | [`simulator/`](simulator) | The network model, every experiment, and [all results](simulator/results) | Not yet compared with a real network |

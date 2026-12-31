@@ -54,7 +54,8 @@ struct FakeRadio : mesh::Radio {
     incoming.clear();
     return len;
   }
-  uint32_t getEstAirtimeFor(int) override { return 400; }
+  uint32_t airtime = 400;           // ms for every packet; 4000 is like SF12
+  uint32_t getEstAirtimeFor(int) override { return airtime; }
   float packetScore(float, int) override { return 1; }
   SEND_RESULT startSendRaw(const uint8_t* bytes, int len) override { sent.push_back(Bytes(bytes, bytes + len)); return (SEND_RESULT)true; }
   bool isSendComplete() override { return true; }
@@ -146,7 +147,8 @@ struct FakeRepeater : Parts, mesh::Mesh {
     return relay->getPathHashCount() == 1 && Dependents::isRollCall(relay);
   }
   void onRelayLeftOut(mesh::Packet*) override { left_out++; }
-  uint32_t getSecondWait(const mesh::Packet*) override { return mayLeaveOut() ? 1000 : 0; }
+  uint32_t second_wait = 1000;
+  uint32_t getSecondWait(const mesh::Packet*) override { return mayLeaveOut() ? second_wait : 0; }
   bool isThinningGroupFloods() const override { return thin_groups; }
   bool isRelayingNewerVersions() const override { return relay_newer; }
 #ifdef FLOOD_RESEND

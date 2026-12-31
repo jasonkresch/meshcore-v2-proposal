@@ -1,5 +1,5 @@
 diff --git a/docs/cli_commands.md b/docs/cli_commands.md
-index 96c1061..ab87071 100644
+index 4ca4c4ac..93db39f2 100644
 --- a/docs/cli_commands.md
 +++ b/docs/cli_commands.md
 @@ -784,6 +784,17 @@ adverts running, set an explicit value in the 60-240 range.
@@ -21,7 +21,7 @@ index 96c1061..ab87071 100644
  **Usage:**
  - `get flood.auto`
 diff --git a/docs/companion_cli.md b/docs/companion_cli.md
-index 0399dc3..5cbc1c7 100644
+index dca7a11d..2aa570c3 100644
 --- a/docs/companion_cli.md
 +++ b/docs/companion_cli.md
 @@ -80,6 +80,17 @@ Since version 1.18 meshcore companion radio firmware has a CLI interface, which
@@ -43,10 +43,10 @@ index 0399dc3..5cbc1c7 100644
  **Usage:**
  - `get buzzer`
 diff --git a/examples/companion_radio/MyMesh.cpp b/examples/companion_radio/MyMesh.cpp
-index 66fad5c..9e21f9d 100644
+index 52f604d5..0e6891f0 100644
 --- a/examples/companion_radio/MyMesh.cpp
 +++ b/examples/companion_radio/MyMesh.cpp
-@@ -2119,6 +2119,19 @@ bool MyMesh::handleCommand(const char* command, uint32_t sender_timestamp, char*
+@@ -2123,6 +2123,19 @@ bool MyMesh::handleCommand(const char* command, uint32_t sender_timestamp, char*
      return true;
    }
  
@@ -67,7 +67,7 @@ index 66fad5c..9e21f9d 100644
    if (strcmp(command, "get buzzer") == 0) {
      sprintf(reply, "> %s", _prefs.buzzer_quiet ? "off" : "on");
 diff --git a/examples/companion_radio/MyMesh.h b/examples/companion_radio/MyMesh.h
-index 28694b8..68e95a6 100644
+index 28694b8c..68e95a64 100644
 --- a/examples/companion_radio/MyMesh.h
 +++ b/examples/companion_radio/MyMesh.h
 @@ -112,6 +112,9 @@ protected:
@@ -81,10 +81,10 @@ index 28694b8..68e95a6 100644
      return ((int)_prefs.agc_reset_interval) * 4000;   // milliseconds
    }
 diff --git a/examples/simple_repeater/MyMesh.h b/examples/simple_repeater/MyMesh.h
-index 768f4c8..169972f 100644
+index 4783623b..431a4de4 100644
 --- a/examples/simple_repeater/MyMesh.h
 +++ b/examples/simple_repeater/MyMesh.h
-@@ -226,6 +226,10 @@ public:
+@@ -233,6 +233,10 @@ public:
    void formatStatsReply(char *reply) override;
    void formatRadioStatsReply(char *reply) override;
    void formatPacketStatsReply(char *reply) override;
@@ -96,7 +96,7 @@ index 768f4c8..169972f 100644
    uint32_t n_over_limit = 0;       // floods not passed on, as they had come too far
    void formatFloodAutoReply(char *reply) override { StatsFormatHelper::formatFloodLimit(reply, getChannelUse(), _prefs.flood_busy, n_over_limit); }
 diff --git a/examples/simple_room_server/MyMesh.h b/examples/simple_room_server/MyMesh.h
-index 6738e7a..7bc03f7 100644
+index 6738e7ab..7bc03f7c 100644
 --- a/examples/simple_room_server/MyMesh.h
 +++ b/examples/simple_room_server/MyMesh.h
 @@ -223,6 +223,10 @@ public:
@@ -111,7 +111,7 @@ index 6738e7a..7bc03f7 100644
    uint32_t n_over_limit = 0;       // floods not passed on, as they had come too far
    void formatFloodAutoReply(char *reply) override { StatsFormatHelper::formatFloodLimit(reply, getChannelUse(), _prefs.flood_busy, n_over_limit); }
 diff --git a/examples/simple_sensor/SensorMesh.h b/examples/simple_sensor/SensorMesh.h
-index 667ea61..80fe58b 100644
+index 667ea614..80fe58bb 100644
 --- a/examples/simple_sensor/SensorMesh.h
 +++ b/examples/simple_sensor/SensorMesh.h
 @@ -73,6 +73,9 @@ public:
@@ -135,7 +135,7 @@ index 667ea61..80fe58b 100644
    void onAnonDataRecv(mesh::Packet* packet, const uint8_t* secret, const mesh::Identity& sender, uint8_t* data, size_t len) override;
    int searchPeersByHash(const uint8_t* hash) override;
 diff --git a/src/Dispatcher.cpp b/src/Dispatcher.cpp
-index c798387..5fe2fb2 100644
+index 274a05c0..8d62f1b4 100644
 --- a/src/Dispatcher.cpp
 +++ b/src/Dispatcher.cpp
 @@ -1,4 +1,5 @@
@@ -144,7 +144,7 @@ index c798387..5fe2fb2 100644
  
  #if MESH_PACKET_LOGGING
    #include <Arduino.h>
-@@ -141,6 +142,9 @@ void Dispatcher::loop() {
+@@ -156,6 +157,9 @@ void Dispatcher::loop() {
        } else {
          n_sent_direct++;
        }
@@ -154,7 +154,7 @@ index c798387..5fe2fb2 100644
        releasePacket(outbound);  // return to pool
        outbound = NULL;
      } else if (millisHasNowPassed(outbound_expiry)) {
-@@ -217,6 +221,34 @@ bool Dispatcher::tryParsePacket(Packet* pkt, const uint8_t* raw, int len) {
+@@ -233,6 +237,35 @@ bool Dispatcher::tryParsePacket(Packet* pkt, const uint8_t* raw, int len) {
    return true;  // success
  }
  
@@ -169,6 +169,7 @@ index c798387..5fe2fb2 100644
 +  uint32_t wait = packet->_passed_on || _mgr->getFreeCount() <= FLOOD_RESEND_MIN_FREE ? 0 : getFloodResendDelay(packet);
 +  if (wait == 0) return false;
 +  packet->_times_repeated++;
++  packet->queued_at += wait;    // a planned wait: not part of the age, see MAX_PACKET_QUEUE_AGE_MS
 +  _mgr->queueOutbound(packet, isAwaitedFlood(packet) ? 1 : 3, futureMillis((int)wait));
 +  return true;
 +}
@@ -189,7 +190,7 @@ index c798387..5fe2fb2 100644
  void Dispatcher::checkRecv() {
    Packet* pkt;
    float score;
-@@ -269,6 +301,9 @@ void Dispatcher::checkRecv() {
+@@ -285,6 +318,9 @@ void Dispatcher::checkRecv() {
  
      if (pkt->isRouteFlood()) {
        n_recv_flood++;
@@ -200,10 +201,10 @@ index c798387..5fe2fb2 100644
        int _delay = calcRxDelay(score, air_time);
        if (_delay < 50) {
 diff --git a/src/Dispatcher.h b/src/Dispatcher.h
-index 0f1de40..1d0459e 100644
+index f5107c19..b30db5a5 100644
 --- a/src/Dispatcher.h
 +++ b/src/Dispatcher.h
-@@ -182,6 +182,12 @@ protected:
+@@ -193,6 +193,12 @@ protected:
    virtual void logTxFail(Packet* packet, int len) { }
    virtual const char* getLogDateTime() { return ""; }
  
@@ -216,15 +217,15 @@ index 0f1de40..1d0459e 100644
    virtual float getAirtimeBudgetFactor() const;
    virtual int calcRxDelay(float score, uint32_t air_time) const;
    virtual uint32_t getCADFailRetryDelay() const;
-@@ -206,6 +212,7 @@ public:
-   uint32_t getNumSentDirect() const { return n_sent_direct; }
+@@ -218,6 +224,7 @@ public:
    uint32_t getNumRecvFlood() const { return n_recv_flood; }
    uint32_t getNumRecvDirect() const { return n_recv_direct; }
+   uint32_t getNumExpired() const { return n_expired; }
 +  uint32_t getNumResentFlood() const { return n_resent_flood; }
    float getChannelUse() const;    // share of about the last minute in which the channel was in use, by anybody, 0..1
    void resetStats() {
      n_sent_flood = n_sent_direct = n_recv_flood = n_recv_direct = 0;
-@@ -222,6 +229,9 @@ private:
+@@ -235,6 +242,9 @@ private:
    void checkRecv();
    void checkSend();
    void senseChannel();
@@ -235,7 +236,7 @@ index 0f1de40..1d0459e 100644
  
  }
 diff --git a/src/Mesh.cpp b/src/Mesh.cpp
-index 7af1d96..6a862fd 100644
+index 6514202d..9ce99f60 100644
 --- a/src/Mesh.cpp
 +++ b/src/Mesh.cpp
 @@ -26,6 +26,17 @@ uint8_t Mesh::getExtraAckTransmitCount() const {
@@ -257,10 +258,10 @@ index 7af1d96..6a862fd 100644
    return _rng->nextInt(1, 4)*120;
  }
 diff --git a/src/Mesh.h b/src/Mesh.h
-index 22bb5c6..ae77b60 100644
+index e1d7801f..d2171232 100644
 --- a/src/Mesh.h
 +++ b/src/Mesh.h
-@@ -94,6 +94,14 @@ protected:
+@@ -95,6 +95,14 @@ protected:
    */
    virtual void onPeerDataRecv(Packet* packet, uint8_t type, int sender_idx, const uint8_t* secret, uint8_t* data, size_t len) { }
  
@@ -276,10 +277,10 @@ index 22bb5c6..ae77b60 100644
     * \brief  A TRACE packet has been received. (and has reached the end of its given path)
     *         NOTE: this may have been initiated by another node.
 diff --git a/src/Packet.h b/src/Packet.h
-index c19d9e9..c7a2be8 100644
+index 1afe7d90..958a7b5c 100644
 --- a/src/Packet.h
 +++ b/src/Packet.h
-@@ -109,6 +109,10 @@ public:
+@@ -110,6 +110,10 @@ public:
     * \param  len  the packet length (as returned by writeTo())
     */
    bool readFrom(const uint8_t src[], uint8_t len);
@@ -291,10 +292,10 @@ index c19d9e9..c7a2be8 100644
  
  }
 diff --git a/src/helpers/CommonCLI.cpp b/src/helpers/CommonCLI.cpp
-index 6a65ce8..71c0191 100644
+index 16ddbce0..3b3baeb7 100644
 --- a/src/helpers/CommonCLI.cpp
 +++ b/src/helpers/CommonCLI.cpp
-@@ -571,6 +571,12 @@ void CommonCLI::handleSetCmd(uint32_t sender_timestamp, char* command, char* rep
+@@ -585,6 +585,12 @@ void CommonCLI::handleSetCmd(uint32_t sender_timestamp, char* command, char* rep
      } else {
        strcpy(reply, "Error, max 64");
      }
@@ -307,7 +308,7 @@ index 6a65ce8..71c0191 100644
  #ifdef AUTO_FLOOD_LIMIT
    } else if (strcmp(config, "flood.auto on") == 0 || strcmp(config, "flood.auto off") == 0) {
      _prefs->flood_auto_off = config[12] == 'f';
-@@ -755,6 +761,11 @@ void CommonCLI::handleGetCmd(uint32_t sender_timestamp, char* command, char* rep
+@@ -790,6 +796,11 @@ void CommonCLI::handleGetCmd(uint32_t sender_timestamp, char* command, char* rep
      sprintf(reply, "> %d", (uint32_t)_prefs->flood_max_unscoped);
    } else if (memcmp(config, "flood.max", 9) == 0) {
      sprintf(reply, "> %d", (uint32_t)_prefs->flood_max);
@@ -320,7 +321,7 @@ index 6a65ce8..71c0191 100644
    } else if (strcmp(config, "flood.auto") == 0) {
      sprintf(reply, "> %s", _prefs->flood_auto_off ? "off" : "on");
 diff --git a/src/helpers/CommonCLI.h b/src/helpers/CommonCLI.h
-index 3efdd24..814af4d 100644
+index a5addb64..3001bed9 100644
 --- a/src/helpers/CommonCLI.h
 +++ b/src/helpers/CommonCLI.h
 @@ -33,6 +33,7 @@ public:
@@ -331,7 +332,7 @@ index 3efdd24..814af4d 100644
    uint8_t flood_auto_off = 0;        // for AUTO_FLOOD_LIMIT (boolean)
    uint8_t flood_busy = 60;           // ... at this use of the channel (percent), a group message may have crossed 3 repeaters
    uint8_t advert_interval = 0;       // minutes / 2
-@@ -221,6 +222,7 @@ private:
+@@ -223,6 +224,7 @@ private:
      NodePrefs* _parent;
    protected:
      void structure() override {
@@ -339,7 +340,7 @@ index 3efdd24..814af4d 100644
        def("f_auto_off", _parent->flood_auto_off);
        def("f_busy", _parent->flood_busy);
        def("disable", _parent->disable_fwd);
-@@ -306,6 +308,7 @@ public:
+@@ -314,6 +316,7 @@ public:
    virtual void formatStatsReply(char *reply) = 0;
    virtual void formatRadioStatsReply(char *reply) = 0;
    virtual void formatPacketStatsReply(char *reply) = 0;
@@ -348,7 +349,7 @@ index 3efdd24..814af4d 100644
    virtual mesh::LocalIdentity& getSelfId() = 0;
    virtual void saveIdentity(const mesh::LocalIdentity& new_id) = 0;
 diff --git a/src/helpers/CompanionNodePrefs.h b/src/helpers/CompanionNodePrefs.h
-index 9150ccc..fc5983e 100644
+index 5ffd1c38..e71cd25e 100644
 --- a/src/helpers/CompanionNodePrefs.h
 +++ b/src/helpers/CompanionNodePrefs.h
 @@ -35,6 +35,7 @@ public:
@@ -359,7 +360,7 @@ index 9150ccc..fc5983e 100644
    uint8_t  gps_enabled = 0;      // GPS enabled flag (0=disabled, 1=enabled)
    uint32_t gps_interval = 0;     // GPS read interval in seconds
    uint32_t gps_period = 0;       // periodic acquisition interval in seconds
-@@ -226,6 +227,7 @@ private:
+@@ -232,6 +233,7 @@ private:
        def("defs_key", (void *) _parent->default_scope_key, sizeof(_parent->default_scope_key));
        def("pin", _parent->ble_pin);
        def("ble_name", _parent->ble_name, sizeof(_parent->ble_name));
@@ -368,7 +369,7 @@ index 9150ccc..fc5983e 100644
        def("vibe_q", _parent->vibe_quiet);
        def("auto_add", _parent->autoadd_config);    // bitmask for auto-add contacts config
 diff --git a/src/helpers/StaticPoolPacketManager.cpp b/src/helpers/StaticPoolPacketManager.cpp
-index 8a8eefe..dfe61eb 100644
+index 8a8eefe8..dfe61ebf 100644
 --- a/src/helpers/StaticPoolPacketManager.cpp
 +++ b/src/helpers/StaticPoolPacketManager.cpp
 @@ -76,7 +76,12 @@ StaticPoolPacketManager::StaticPoolPacketManager(int pool_size): unused(pool_siz

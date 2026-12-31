@@ -1,5 +1,5 @@
 diff --git a/docs/cli_commands.md b/docs/cli_commands.md
-index a60c5ee1..3be179fe 100644
+index 7610051c..20fbc1a7 100644
 --- a/docs/cli_commands.md
 +++ b/docs/cli_commands.md
 @@ -583,6 +583,44 @@ Refer to the node's manual for the correct settings to use.
@@ -86,7 +86,7 @@ index 493f628c..d6552432 100644
  ## Custom packet
  
 diff --git a/examples/simple_repeater/MyMesh.cpp b/examples/simple_repeater/MyMesh.cpp
-index 409f85c7..29d1ef86 100644
+index a18e160c..22abde1a 100644
 --- a/examples/simple_repeater/MyMesh.cpp
 +++ b/examples/simple_repeater/MyMesh.cpp
 @@ -98,7 +98,23 @@ void MyMesh::putNeighbour(const mesh::Identity &id, uint32_t timestamp, float sn
@@ -113,7 +113,7 @@ index 409f85c7..29d1ef86 100644
  
  uint8_t MyMesh::handleLoginReq(const mesh::Identity& sender, const uint8_t* secret, uint32_t sender_timestamp, const uint8_t* data, bool is_flood) {
    ClientInfo* client = NULL;
-@@ -610,10 +626,22 @@ void MyMesh::logRxRaw(float snr, float rssi, const uint8_t raw[], int len) {
+@@ -621,10 +637,22 @@ void MyMesh::logRxRaw(float snr, float rssi, const uint8_t raw[], int len) {
  #endif
  }
  
@@ -137,7 +137,7 @@ index 409f85c7..29d1ef86 100644
    }
  #endif
  
-@@ -639,7 +667,7 @@ void MyMesh::logRx(mesh::Packet *pkt, int len, float score) {
+@@ -650,7 +678,7 @@ void MyMesh::logRx(mesh::Packet *pkt, int len, float score) {
  void MyMesh::logTx(mesh::Packet *pkt, int len) {
  #ifdef WITH_BRIDGE
    if (_prefs.bridge_pkt_src == 0) {
@@ -146,7 +146,7 @@ index 409f85c7..29d1ef86 100644
    }
  #endif
  
-@@ -674,20 +702,59 @@ void MyMesh::logTxFail(mesh::Packet *pkt, int len) {
+@@ -685,20 +713,59 @@ void MyMesh::logTxFail(mesh::Packet *pkt, int len) {
  }
  
  int MyMesh::calcRxDelay(float score, uint32_t air_time) const {
@@ -206,7 +206,7 @@ index 409f85c7..29d1ef86 100644
    if (pkt->getRouteType() == ROUTE_TYPE_TRANSPORT_FLOOD) {
      recv_pkt_region = region_map.findMatch(pkt, REGION_DENY_FLOOD);
    } else if (pkt->getRouteType() == ROUTE_TYPE_FLOOD) {
-@@ -982,6 +1049,17 @@ void MyMesh::onControlDataRecv(mesh::Packet* packet) {
+@@ -993,6 +1060,17 @@ void MyMesh::onControlDataRecv(mesh::Packet* packet) {
      }
      putNeighbour(id, rtc_clock.getCurrentTime(), packet->getSNR());
    }
@@ -224,7 +224,7 @@ index 409f85c7..29d1ef86 100644
  }
  
  void MyMesh::sendNodeDiscoverReq() {
-@@ -1421,6 +1499,42 @@ void MyMesh::handleCommand(uint32_t sender_timestamp, char *command, char *reply
+@@ -1433,6 +1511,42 @@ void MyMesh::handleCommand(uint32_t sender_timestamp, char *command, char *reply
        sendNodeDiscoverReq();
        strcpy(reply, "OK - Discover sent");
      }
@@ -267,7 +267,7 @@ index 409f85c7..29d1ef86 100644
    } else{
      _cli.handleCommand(sender_timestamp, command, reply);  // common CLI commands
    }
-@@ -1447,6 +1561,20 @@ void MyMesh::loop() {
+@@ -1459,6 +1573,20 @@ void MyMesh::loop() {
      updateAdvertTimer(); // schedule next local advert
    }
  
@@ -289,10 +289,10 @@ index 409f85c7..29d1ef86 100644
      set_radio_at = 0;                                     // clear timer
      radio_driver.setParams(pending_freq, pending_bw, pending_sf, pending_cr);
 diff --git a/examples/simple_repeater/MyMesh.h b/examples/simple_repeater/MyMesh.h
-index 8094909c..2ed046c8 100644
+index 2745822c..000fd517 100644
 --- a/examples/simple_repeater/MyMesh.h
 +++ b/examples/simple_repeater/MyMesh.h
-@@ -42,6 +42,13 @@
+@@ -47,6 +47,13 @@
  extern AbstractBridge* bridge;
  #endif
  
@@ -306,7 +306,7 @@ index 8094909c..2ed046c8 100644
  struct RepeaterStats {
    uint16_t batt_milli_volts;
    uint16_t curr_tx_queue_len;
-@@ -103,6 +110,18 @@ class MyMesh : public mesh::Mesh, public CommonCLICallbacks {
+@@ -108,6 +115,18 @@ class MyMesh : public mesh::Mesh, public CommonCLICallbacks {
  #if MAX_NEIGHBOURS
    NeighbourInfo neighbours[MAX_NEIGHBOURS];
  #endif
@@ -325,7 +325,7 @@ index 8094909c..2ed046c8 100644
    CayenneLPP telemetry;
    unsigned long set_radio_at, revert_radio_at;
    float pending_freq;
-@@ -135,6 +154,14 @@ protected:
+@@ -142,6 +161,14 @@ protected:
    }
  
    bool allowPacketForward(const mesh::Packet* packet) override;
@@ -341,10 +341,10 @@ index 8094909c..2ed046c8 100644
    void logRxRaw(float snr, float rssi, const uint8_t raw[], int len) override;
  
 diff --git a/src/Dispatcher.cpp b/src/Dispatcher.cpp
-index 0185f6cc..ddbc59f4 100644
+index eb9b98c6..c582b6ea 100644
 --- a/src/Dispatcher.cpp
 +++ b/src/Dispatcher.cpp
-@@ -53,6 +53,16 @@ void Dispatcher::updateTxBudget() {
+@@ -63,6 +63,16 @@ void Dispatcher::updateTxBudget() {
    }
  }
  
@@ -361,7 +361,7 @@ index 0185f6cc..ddbc59f4 100644
  int Dispatcher::calcRxDelay(float score, uint32_t air_time) const {
    return (int) ((pow(10, 0.85f - score) - 1.0) * air_time);
  }
-@@ -237,6 +247,7 @@ void Dispatcher::checkRecv() {
+@@ -253,6 +263,7 @@ void Dispatcher::checkRecv() {
      }
      #endif
      logRx(pkt, pkt->getRawLength(), score);   // hook for custom logging
@@ -369,26 +369,27 @@ index 0185f6cc..ddbc59f4 100644
  
      if (pkt->isRouteFlood()) {
        n_recv_flood++;
-@@ -269,6 +280,9 @@ void Dispatcher::processRecvPacket(Packet* pkt) {
+@@ -282,6 +293,9 @@ void Dispatcher::processRecvPacket(Packet* pkt) {
+   } else if (action == ACTION_MANUAL_HOLD) {
+     // sub-class is wanting to manually hold Packet instance, and call releasePacket() at appropriate time
+   } else {   // ACTION_RETRANSMIT*
++  #ifdef NEIGHBOUR_MAPS
++    pkt->_priority = (action >> 24) - 1;   // for a second wait, see checkSend()
++  #endif
      uint8_t priority = (action >> 24) - 1;
      uint32_t _delay = action & 0xFFFFFF;
  
-+  #ifdef NEIGHBOUR_MAPS
-+    pkt->_priority = priority;
-+  #endif
-     _mgr->queueOutbound(pkt, priority, futureMillis(_delay));
-   }
- }
-@@ -306,6 +320,18 @@ void Dispatcher::checkSend() {
+@@ -323,6 +337,19 @@ void Dispatcher::checkSend() {
    cad_busy_start = 0;  // reset busy state
  
-   outbound = _mgr->getNextOutbound(_ms->getMillis());
+   outbound = _mgr->getNextOutbound(_ms->getMillis());   // stale packets already dropped by expireAgedOutbound()
 +#ifdef NEIGHBOUR_MAPS
 +  // Somebody else has relayed it meanwhile, but not everybody around us has heard that.  Others may reach them too, so wait once more.
 +  if (outbound && outbound->isRouteFlood() && outbound->_new_copy && !outbound->_waited_again) {
 +    outbound->_waited_again = true;
 +    uint32_t wait = getSecondWait(outbound);
 +    if (wait > 0) {
++      outbound->queued_at += wait;      // a planned wait: not part of the age, see MAX_PACKET_QUEUE_AGE_MS
 +      _mgr->queueOutbound(outbound, outbound->_priority, futureMillis(wait));
 +      outbound = NULL;
 +      return;
@@ -399,10 +400,10 @@ index 0185f6cc..ddbc59f4 100644
      int len = 0;
      uint8_t raw[MAX_TRANS_UNIT];
 diff --git a/src/Dispatcher.h b/src/Dispatcher.h
-index dadef878..c3029d51 100644
+index b6d744fc..97dba706 100644
 --- a/src/Dispatcher.h
 +++ b/src/Dispatcher.h
-@@ -130,10 +130,13 @@ class Dispatcher {
+@@ -132,11 +132,14 @@ class Dispatcher {
    unsigned long tx_budget_ms;
    float tx_budget_carry;
    unsigned long last_budget_update;
@@ -412,11 +413,12 @@ index dadef878..c3029d51 100644
  
    void processRecvPacket(Packet* pkt);
    void updateTxBudget();
+   void expireAgedOutbound();
 +  void addChannelLoad(uint32_t air_time);
  
  protected:
    PacketManager* _mgr;
-@@ -155,6 +158,8 @@ protected:
+@@ -159,6 +162,8 @@ protected:
      tx_budget_ms = 0;
      tx_budget_carry = 0;
      last_budget_update = 0;
@@ -425,7 +427,7 @@ index dadef878..c3029d51 100644
      duty_cycle_window_ms = 3600000;
    }
  
-@@ -171,6 +176,12 @@ protected:
+@@ -182,6 +187,12 @@ protected:
    virtual int calcRxDelay(float score, uint32_t air_time) const;
    virtual uint32_t getCADFailRetryDelay() const;
    virtual uint32_t getCADFailMaxDuration() const;
@@ -438,7 +440,7 @@ index dadef878..c3029d51 100644
    virtual int getInterferenceThreshold() const { return 0; }    // disabled by default
    virtual bool getCADEnabled() const { return false; }    // hardware CAD disabled by default
    virtual int getAGCResetInterval() const { return 0; }    // disabled by default
-@@ -187,6 +198,7 @@ public:
+@@ -198,6 +209,7 @@ public:
    unsigned long getTotalAirTime() const { return total_air_time; }
    unsigned long getReceiveAirTime() const {return rx_air_time; }
    unsigned long getRemainingTxBudget() const { return tx_budget_ms; }
@@ -447,7 +449,7 @@ index dadef878..c3029d51 100644
    uint32_t getNumSentDirect() const { return n_sent_direct; }
    uint32_t getNumRecvFlood() const { return n_recv_flood; }
 diff --git a/src/Mesh.cpp b/src/Mesh.cpp
-index 7af1d965..695e3449 100644
+index 6514202d..43e01797 100644
 --- a/src/Mesh.cpp
 +++ b/src/Mesh.cpp
 @@ -1,4 +1,5 @@
@@ -456,7 +458,7 @@ index 7af1d965..695e3449 100644
  //#include <Arduino.h>
  
  namespace mesh {
-@@ -110,6 +111,7 @@ DispatcherAction Mesh::onRecvPacket(Packet* pkt) {
+@@ -119,6 +120,7 @@ DispatcherAction Mesh::onRecvPacket(Packet* pkt) {
    }
  
    if (pkt->isRouteFlood() && filterRecvFloodPacket(pkt)) return ACTION_RELEASE;
@@ -464,7 +466,7 @@ index 7af1d965..695e3449 100644
  
    DispatcherAction action = ACTION_RELEASE;
  
-@@ -331,6 +333,28 @@ DispatcherAction Mesh::onRecvPacket(Packet* pkt) {
+@@ -344,6 +346,28 @@ DispatcherAction Mesh::onRecvPacket(Packet* pkt) {
    return action;
  }
  
@@ -493,7 +495,7 @@ index 7af1d965..695e3449 100644
  void Mesh::removeSelfFromPath(Packet* pkt) {
    // remove our hash from 'path'
    pkt->setPathHashCount(pkt->getPathHashCount() - 1);  // decrement the count
-@@ -347,8 +371,19 @@ DispatcherAction Mesh::routeRecvPacket(Packet* packet) {
+@@ -360,8 +384,19 @@ DispatcherAction Mesh::routeRecvPacket(Packet* packet) {
      && n < 63 && (n + 1)*packet->getPathHashSize() <= MAX_PATH_SIZE   // count field is 6 bits: 64 would spill into hash size
      && allowPacketForward(packet)) {
      // append this node's hash to 'path'
@@ -514,10 +516,10 @@ index 7af1d965..695e3449 100644
      uint32_t d = getRetransmitDelay(packet);
      // as this propagates outwards, give it lower and lower priority
 diff --git a/src/Mesh.h b/src/Mesh.h
-index 22bb5c6d..8a6ae584 100644
+index e1d7801f..e750e0aa 100644
 --- a/src/Mesh.h
 +++ b/src/Mesh.h
-@@ -56,6 +56,11 @@ protected:
+@@ -57,6 +57,11 @@ protected:
     */
    virtual bool allowPacketForward(const Packet* packet);
  
@@ -529,7 +531,7 @@ index 22bb5c6d..8a6ae584 100644
    /**
     * \returns  number of milliseconds delay to apply to retransmitting the given packet.
     */
-@@ -71,6 +76,25 @@ protected:
+@@ -72,6 +77,25 @@ protected:
     */
    virtual uint8_t getExtraAckTransmitCount() const;
  
@@ -556,13 +558,13 @@ index 22bb5c6d..8a6ae584 100644
     * \brief  Perform search of local DB of peers/contacts.
     * \returns  Number of peers with matching hash
 diff --git a/src/Packet.cpp b/src/Packet.cpp
-index aad3e2f4..85a4c00b 100644
+index 3e1999a3..5cac8963 100644
 --- a/src/Packet.cpp
 +++ b/src/Packet.cpp
-@@ -8,6 +8,10 @@ Packet::Packet() {
-   header = 0;
+@@ -9,6 +9,10 @@ Packet::Packet() {
    path_len = 0;
    payload_len = 0;
+   queued_at = 0;
 +#ifdef NEIGHBOUR_MAPS
 +  _num_senders = _num_maybe_senders = _priority = 0;
 +  _from_known = _new_copy = _waited_again = false;
@@ -571,13 +573,13 @@ index aad3e2f4..85a4c00b 100644
  
  bool Packet::isValidPathLen(uint8_t path_len) {
 diff --git a/src/Packet.h b/src/Packet.h
-index c19d9e9d..9bc0fa75 100644
+index 1afe7d90..7a6853b3 100644
 --- a/src/Packet.h
 +++ b/src/Packet.h
-@@ -49,6 +49,19 @@ public:
-   uint8_t path[MAX_PATH_SIZE];
-   uint8_t payload[MAX_PACKET_PAYLOAD];
-   int8_t _snr;
+@@ -43,6 +43,20 @@ class Packet {
+ public:
+   Packet();
+ 
 +#ifdef NEIGHBOUR_MAPS
 +  #define MAX_FLOOD_SENDERS   12
 +  // runtime-only, for a flood that waits to be relayed: who has sent a copy so far.  See NeighbourMaps
@@ -591,11 +593,12 @@ index c19d9e9d..9bc0fa75 100644
 +  bool _waited_again;
 +  uint8_t _priority;         // in the send queue
 +#endif
- 
-   /**
-    * \brief calculate the hash of payload + type
++
+   uint8_t header;
+   uint16_t payload_len, path_len;
+   uint16_t transport_codes[2];
 diff --git a/src/helpers/CommonCLI.h b/src/helpers/CommonCLI.h
-index d05b12ac..cb9d9d1d 100644
+index 738dd45b..28e906fc 100644
 --- a/src/helpers/CommonCLI.h
 +++ b/src/helpers/CommonCLI.h
 @@ -18,6 +18,10 @@
@@ -609,7 +612,7 @@ index d05b12ac..cb9d9d1d 100644
  #define LOOP_DETECT_OFF       0
  #define LOOP_DETECT_MINIMAL   1
  #define LOOP_DETECT_MODERATE  2
-@@ -76,6 +80,9 @@ public:
+@@ -77,6 +81,9 @@ public:
    uint8_t radio_fem_txgain = 0; // LoRa FEM TX gain setting
    uint8_t path_hash_mode = 0;   // which path mode to use when sending
    uint8_t loop_detect = 0;
@@ -619,7 +622,7 @@ index d05b12ac..cb9d9d1d 100644
    uint8_t cad_enabled = 0;      // hardware Channel Activity Detection before TX (boolean)
    uint8_t extra_sf[4];
  
-@@ -224,6 +231,9 @@ private:
+@@ -226,6 +233,9 @@ private:
        def("f_max_uns", _parent->flood_max_unscoped);
        def("f_max_adv", _parent->flood_max_advert);
        def("loop", _parent->loop_detect);
@@ -1294,10 +1297,10 @@ index 8a8eefe8..a94ac8ca 100644
      MESH_DEBUG_PRINTLN("free: unused queue full, possible double-free detected");
    }
 diff --git a/src/helpers/bridges/BridgeBase.cpp b/src/helpers/bridges/BridgeBase.cpp
-index 8093d3cb..b105d50f 100644
+index 34b4267e..dc35970f 100644
 --- a/src/helpers/bridges/BridgeBase.cpp
 +++ b/src/helpers/bridges/BridgeBase.cpp
-@@ -41,6 +41,9 @@ void BridgeBase::handleReceivedPacket(mesh::Packet *packet) {
+@@ -49,6 +49,9 @@ void BridgeBase::handleReceivedPacket(mesh::Packet *packet) {
  
    if (!_seen_packets.wasSeen(packet)) {
      _seen_packets.markSeen(packet);

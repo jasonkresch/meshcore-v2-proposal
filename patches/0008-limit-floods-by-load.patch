@@ -1,5 +1,5 @@
 diff --git a/docs/cli_commands.md b/docs/cli_commands.md
-index a60c5ee..96c1061 100644
+index 7610051c..4ca4c4ac 100644
 --- a/docs/cli_commands.md
 +++ b/docs/cli_commands.md
 @@ -784,6 +784,22 @@ adverts running, set an explicit value in the 60-240 range.
@@ -26,10 +26,10 @@ index a60c5ee..96c1061 100644
  
  #### Add, update or remove permissions for a companion
 diff --git a/examples/simple_repeater/MyMesh.cpp b/examples/simple_repeater/MyMesh.cpp
-index 409f85c..145059f 100644
+index a18e160c..015a8396 100644
 --- a/examples/simple_repeater/MyMesh.cpp
 +++ b/examples/simple_repeater/MyMesh.cpp
-@@ -589,6 +589,12 @@ bool MyMesh::allowPacketForward(const mesh::Packet *packet) {
+@@ -600,6 +600,12 @@ bool MyMesh::allowPacketForward(const mesh::Packet *packet) {
        return false;
      }
    }
@@ -43,10 +43,10 @@ index 409f85c..145059f 100644
  }
  
 diff --git a/examples/simple_repeater/MyMesh.h b/examples/simple_repeater/MyMesh.h
-index 8094909..768f4c8 100644
+index 2745822c..4783623b 100644
 --- a/examples/simple_repeater/MyMesh.h
 +++ b/examples/simple_repeater/MyMesh.h
-@@ -226,6 +226,10 @@ public:
+@@ -233,6 +233,10 @@ public:
    void formatStatsReply(char *reply) override;
    void formatRadioStatsReply(char *reply) override;
    void formatPacketStatsReply(char *reply) override;
@@ -58,7 +58,7 @@ index 8094909..768f4c8 100644
    bool saveRegions() override;
    void onDefaultRegionChanged(const RegionEntry* r) override;
 diff --git a/examples/simple_room_server/MyMesh.cpp b/examples/simple_room_server/MyMesh.cpp
-index 73dda88..8111a2c 100644
+index 73dda885..8111a2cc 100644
 --- a/examples/simple_room_server/MyMesh.cpp
 +++ b/examples/simple_room_server/MyMesh.cpp
 @@ -311,6 +311,12 @@ bool MyMesh::allowPacketForward(const mesh::Packet *packet) {
@@ -75,7 +75,7 @@ index 73dda88..8111a2c 100644
  }
  
 diff --git a/examples/simple_room_server/MyMesh.h b/examples/simple_room_server/MyMesh.h
-index 50fddfa..6738e7a 100644
+index 50fddfa1..6738e7ab 100644
 --- a/examples/simple_room_server/MyMesh.h
 +++ b/examples/simple_room_server/MyMesh.h
 @@ -223,6 +223,10 @@ public:
@@ -90,10 +90,10 @@ index 50fddfa..6738e7a 100644
    bool saveRegions() override;
    void onDefaultRegionChanged(const RegionEntry* r) override;
 diff --git a/src/Dispatcher.cpp b/src/Dispatcher.cpp
-index 0185f6c..c798387 100644
+index eb9b98c6..274a05c0 100644
 --- a/src/Dispatcher.cpp
 +++ b/src/Dispatcher.cpp
-@@ -64,6 +64,31 @@ uint32_t Dispatcher::getCADFailMaxDuration() const {
+@@ -74,6 +74,31 @@ uint32_t Dispatcher::getCADFailMaxDuration() const {
    return 4000;   // 4 seconds
  }
  
@@ -125,7 +125,7 @@ index 0185f6c..c798387 100644
  void Dispatcher::loop() {
    if (millisHasNowPassed(next_floor_calib_time)) {
      _radio->triggerNoiseFloorCalibrate(getInterferenceThreshold());
-@@ -71,6 +96,9 @@ void Dispatcher::loop() {
+@@ -81,6 +106,9 @@ void Dispatcher::loop() {
      next_floor_calib_time = futureMillis(NOISE_FLOOR_CALIB_INTERVAL);
    }
    _radio->loop();
@@ -135,7 +135,7 @@ index 0185f6c..c798387 100644
  
    // check for radio 'stuck' in mode other than Rx
    bool is_recv = _radio->isInRecvMode();
-@@ -208,6 +236,7 @@ void Dispatcher::checkRecv() {
+@@ -224,6 +252,7 @@ void Dispatcher::checkRecv() {
            score = _radio->packetScore(_radio->getLastSNR(), len);
            air_time = _radio->getEstAirtimeFor(len);
            rx_air_time += air_time;
@@ -144,7 +144,7 @@ index 0185f6c..c798387 100644
            _mgr->free(pkt);  // put back into pool
            pkt = NULL;
 diff --git a/src/Dispatcher.h b/src/Dispatcher.h
-index dadef87..0f1de40 100644
+index b6d744fc..f5107c19 100644
 --- a/src/Dispatcher.h
 +++ b/src/Dispatcher.h
 @@ -16,6 +16,11 @@ public:
@@ -172,7 +172,7 @@ index dadef87..0f1de40 100644
    virtual float getLastRSSI() const { return 0; }
    virtual float getLastSNR() const { return 0; }
  };
-@@ -121,6 +132,8 @@ class Dispatcher {
+@@ -122,6 +133,8 @@ class Dispatcher {
    Packet* outbound;  // current outbound packet
    unsigned long outbound_expiry, outbound_start, total_air_time, rx_air_time;
    unsigned long next_tx_time;
@@ -181,7 +181,7 @@ index dadef87..0f1de40 100644
    unsigned long cad_busy_start;
    unsigned long radio_nonrx_start;
    unsigned long next_floor_calib_time, next_agc_reset_time;
-@@ -147,6 +160,8 @@ protected:
+@@ -150,6 +163,8 @@ protected:
      outbound = NULL;
      total_air_time = rx_air_time = 0;
      next_tx_time = ms.getMillis();
@@ -190,15 +190,15 @@ index dadef87..0f1de40 100644
      cad_busy_start = 0;
      next_floor_calib_time = next_agc_reset_time = 0;
      _err_flags = 0;
-@@ -191,6 +206,7 @@ public:
-   uint32_t getNumSentDirect() const { return n_sent_direct; }
+@@ -203,6 +218,7 @@ public:
    uint32_t getNumRecvFlood() const { return n_recv_flood; }
    uint32_t getNumRecvDirect() const { return n_recv_direct; }
+   uint32_t getNumExpired() const { return n_expired; }
 +  float getChannelUse() const;    // share of about the last minute in which the channel was in use, by anybody, 0..1
    void resetStats() {
      n_sent_flood = n_sent_direct = n_recv_flood = n_recv_direct = 0;
-     _err_flags = 0;
-@@ -205,6 +221,7 @@ public:
+     n_expired = 0;
+@@ -218,6 +234,7 @@ public:
  private:
    void checkRecv();
    void checkSend();
@@ -207,10 +207,10 @@ index dadef87..0f1de40 100644
  
  }
 diff --git a/src/helpers/CommonCLI.cpp b/src/helpers/CommonCLI.cpp
-index 436dc5c..6a65ce8 100644
+index 667f8ff7..16ddbce0 100644
 --- a/src/helpers/CommonCLI.cpp
 +++ b/src/helpers/CommonCLI.cpp
-@@ -571,6 +571,21 @@ void CommonCLI::handleSetCmd(uint32_t sender_timestamp, char* command, char* rep
+@@ -585,6 +585,21 @@ void CommonCLI::handleSetCmd(uint32_t sender_timestamp, char* command, char* rep
      } else {
        strcpy(reply, "Error, max 64");
      }
@@ -232,7 +232,7 @@ index 436dc5c..6a65ce8 100644
    } else if (memcmp(config, "owner.info ", 11) == 0) {
      config += 11;
      char *dp = _prefs->owner_info;
-@@ -740,6 +755,13 @@ void CommonCLI::handleGetCmd(uint32_t sender_timestamp, char* command, char* rep
+@@ -775,6 +790,13 @@ void CommonCLI::handleGetCmd(uint32_t sender_timestamp, char* command, char* rep
      sprintf(reply, "> %d", (uint32_t)_prefs->flood_max_unscoped);
    } else if (memcmp(config, "flood.max", 9) == 0) {
      sprintf(reply, "> %d", (uint32_t)_prefs->flood_max);
@@ -247,7 +247,7 @@ index 436dc5c..6a65ce8 100644
      auto start = reply;
      *reply++ = '>';
 diff --git a/src/helpers/CommonCLI.h b/src/helpers/CommonCLI.h
-index d05b12a..3efdd24 100644
+index 738dd45b..a5addb64 100644
 --- a/src/helpers/CommonCLI.h
 +++ b/src/helpers/CommonCLI.h
 @@ -33,6 +33,8 @@ public:
@@ -259,7 +259,7 @@ index d05b12a..3efdd24 100644
    uint8_t advert_interval = 0;       // minutes / 2
    uint8_t flood_advert_interval = 0; // hours
    float rx_delay_base = 0;
-@@ -219,6 +221,8 @@ private:
+@@ -221,6 +223,8 @@ private:
      NodePrefs* _parent;
    protected:
      void structure() override {
@@ -268,7 +268,7 @@ index d05b12a..3efdd24 100644
        def("disable", _parent->disable_fwd);
        def("f_max", _parent->flood_max);
        def("f_max_uns", _parent->flood_max_unscoped);
-@@ -302,6 +306,7 @@ public:
+@@ -310,6 +314,7 @@ public:
    virtual void formatStatsReply(char *reply) = 0;
    virtual void formatRadioStatsReply(char *reply) = 0;
    virtual void formatPacketStatsReply(char *reply) = 0;
@@ -277,7 +277,7 @@ index d05b12a..3efdd24 100644
    virtual void saveIdentity(const mesh::LocalIdentity& new_id) = 0;
    virtual void clearStats() = 0;
 diff --git a/src/helpers/RoutingPolicy.h b/src/helpers/RoutingPolicy.h
-index 225e5cd..98f9b4e 100644
+index 225e5cd4..98f9b4e1 100644
 --- a/src/helpers/RoutingPolicy.h
 +++ b/src/helpers/RoutingPolicy.h
 @@ -22,6 +22,44 @@ inline bool isFloodHopLimitExceeded(const Packet* packet, uint8_t flood_max,
@@ -326,7 +326,7 @@ index 225e5cd..98f9b4e 100644
   * \brief  How a server routes a reply back to the requesting client.
   */
 diff --git a/src/helpers/StatsFormatHelper.h b/src/helpers/StatsFormatHelper.h
-index bf61913..36c4cba 100644
+index bf619133..36c4cba3 100644
 --- a/src/helpers/StatsFormatHelper.h
 +++ b/src/helpers/StatsFormatHelper.h
 @@ -1,6 +1,7 @@
@@ -351,7 +351,7 @@ index bf61913..36c4cba 100644
 +#endif
  };
 diff --git a/src/helpers/radiolib/RadioLibWrappers.cpp b/src/helpers/radiolib/RadioLibWrappers.cpp
-index 0faeeba..695b320 100644
+index 0faeebac..695b320c 100644
 --- a/src/helpers/radiolib/RadioLibWrappers.cpp
 +++ b/src/helpers/radiolib/RadioLibWrappers.cpp
 @@ -216,6 +216,16 @@ bool RadioLibWrapper::isChannelActive() {
@@ -372,7 +372,7 @@ index 0faeeba..695b320 100644
    return _radio->getRSSI();
  }
 diff --git a/src/helpers/radiolib/RadioLibWrappers.h b/src/helpers/radiolib/RadioLibWrappers.h
-index 02ce834..0b15b81 100644
+index 02ce8343..0b15b816 100644
 --- a/src/helpers/radiolib/RadioLibWrappers.h
 +++ b/src/helpers/radiolib/RadioLibWrappers.h
 @@ -51,6 +51,8 @@ public:

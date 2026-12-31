@@ -1,0 +1,64 @@
+diff --git a/src/Dispatcher.cpp b/src/Dispatcher.cpp
+index eb9b98c6..7539d7b0 100644
+--- a/src/Dispatcher.cpp
++++ b/src/Dispatcher.cpp
+@@ -12,9 +12,10 @@ namespace mesh {
+ #define MIN_TX_BUDGET_RESERVE_MS   100    // min budget (ms) required before allowing next TX
+ #define MIN_TX_BUDGET_AIRTIME_DIV  2      // require at least 1/N of estimated airtime as budget before TX
+ 
+-// Drop an outbound packet that has sat in the TX queue longer than this
+-// (e.g. due to duty-cycle exhaustion). Delivering a packet minutes/hours
+-// after it was queued is harmful: time-sensitive payloads (ACK/REQ/RESPONSE)
++// Drop an outbound packet that is still in the TX queue this long after it
++// was due (e.g. due to duty-cycle exhaustion). A delay that was planned when
++// the packet was queued does not count. Delivering a packet minutes/hours
++// after it was due is harmful: time-sensitive payloads (ACK/REQ/RESPONSE)
+ // are useless, and channel messages show up as if the user typed them long
+ // ago. Must sit above the worst-case budget-refill wait (~10-20s at 10%).
+ #ifndef MAX_PACKET_QUEUE_AGE_MS
+@@ -285,8 +286,9 @@ void Dispatcher::processRecvPacket(Packet* pkt) {
+     uint8_t priority = (action >> 24) - 1;
+     uint32_t _delay = action & 0xFFFFFF;
+ 
+-    pkt->queued_at = _ms->getMillis();
+-    _mgr->queueOutbound(pkt, priority, futureMillis(_delay));
++    unsigned long due = futureMillis(_delay);
++    pkt->queued_at = due;   // the age limit counts from here, see MAX_PACKET_QUEUE_AGE_MS
++    _mgr->queueOutbound(pkt, priority, due);
+   }
+ }
+ 
+@@ -396,7 +398,7 @@ void Dispatcher::expireAgedOutbound() {
+     Packet* pkt = _mgr->getOutboundByIdx(i);
+     if (pkt == NULL) continue;
+     if ((long)(now - pkt->queued_at) > (long)MAX_PACKET_QUEUE_AGE_MS) {
+-      MESH_DEBUG_PRINTLN("%s Dispatcher::expireAgedOutbound(): packet expired in TX queue (age=%lu ms), dropping",
++      MESH_DEBUG_PRINTLN("%s Dispatcher::expireAgedOutbound(): packet expired in TX queue (%lu ms late), dropping",
+                          getLogDateTime(), (unsigned long)(now - pkt->queued_at));
+       _mgr->removeOutboundByIdx(i);   // remove from queue (returns the packet)
+       onPacketExpired(pkt);           // let sub-class clear dedup so a later copy gets another chance
+@@ -412,8 +414,9 @@ void Dispatcher::sendPacket(Packet* packet, uint8_t priority, uint32_t delay_mil
+     MESH_DEBUG_PRINTLN("%s Dispatcher::sendPacket(): ERROR: invalid packet... path_len=%d, payload_len=%d", getLogDateTime(), (uint32_t) packet->path_len, (uint32_t) packet->payload_len);
+     _mgr->free(packet);
+   } else {
+-    packet->queued_at = _ms->getMillis();
+-    _mgr->queueOutbound(packet, priority, futureMillis(delay_millis));
++    unsigned long due = futureMillis(delay_millis);
++    packet->queued_at = due;   // the age limit counts from here, see MAX_PACKET_QUEUE_AGE_MS
++    _mgr->queueOutbound(packet, priority, due);
+   }
+ }
+ 
+diff --git a/src/Packet.h b/src/Packet.h
+index 1afe7d90..b8ad7faa 100644
+--- a/src/Packet.h
++++ b/src/Packet.h
+@@ -49,7 +49,7 @@ public:
+   uint8_t path[MAX_PATH_SIZE];
+   uint8_t payload[MAX_PACKET_PAYLOAD];
+   int8_t _snr;
+-  uint32_t queued_at;   // (transient, not serialized) millis when enqueued for outbound TX
++  uint32_t queued_at;   // (transient, not serialized) millis when due for outbound TX; planned waits move it later
+ 
+   /**
+    * \brief calculate the hash of payload + type

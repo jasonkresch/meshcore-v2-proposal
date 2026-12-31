@@ -98,6 +98,18 @@ int main() {
     check(h.waiting() == 0 && h.left_out == 1, "a repeater with older firmware, whom both others hear well: left out");
   }
   {
+    // MeshCore drops a packet that is more than 60 s late (MAX_PACKET_QUEUE_AGE_MS). A planned wait is not late.
+    Hill h(3);
+    h.meet(7, {});
+    h.relay_wait = 30000;
+    h.second_wait = 70000;
+    Bytes body = junk(35);
+    h.hear(from(body, GROUP, {0}));
+    h.hear(from(body, GROUP, {0, 1}));
+    for (int i = 0; i < 110; i++) h.wait(1000);
+    check(h.Parts::radio.sent.size() == 1 && h.getNumExpired() == 0, "a second wait does not count towards the age limit of the send queue");
+  }
+  {
     // A person sends, and then some of the four other repeaters relay it
     auto relayed = [](Hill& h, int relays) {
       for (int i = 0; i < 400; i++) {
@@ -377,6 +389,12 @@ int main() {
       for (int i = 0; i < 60; i++) r.wait(1000);
       check((int)r.Parts::radio.sent.size() == 2 - hops, hops ? "the repeaters after it do not" : "the repeaters that heard the sender do it once");
     }
+    FakeRepeater d;
+    d.Parts::radio.airtime = 4000;
+    start(d, body);
+    for (int i = 0; i < 300; i++) d.wait(1000);
+    check(d.Parts::radio.sent.size() == 3 && d.getNumExpired() == 0, "with slow radio settings too, where it waits for more than a minute");
+
     FakeRepeater c;
     c.resend_floods = true;
     c.leave_out = false;
@@ -386,6 +404,26 @@ int main() {
     check(c.Parts::radio.sent.size() == 1, "nor if another one was quicker");
   }
 #endif
+
+  printf(" 0010 the age limit of the send queue counts from when a packet is due\n");
+  {
+    auto flood = [](FakeRepeater& n, uint32_t delay) {
+      mesh::Packet* p = n.obtainNewPacket();
+      p->header = PAYLOAD_TYPE_GRP_TXT << PH_TYPE_SHIFT;
+      Bytes body = junk(35);
+      memcpy(p->payload, body.data(), p->payload_len = body.size());
+      n.sendFlood(p, delay);
+    };
+    FakeRepeater a;
+    flood(a, 70000);
+    a.wait(70000);
+    check(a.Parts::radio.sent.size() == 1 && a.getNumExpired() == 0, "a packet sent with a delay of 70 s goes out after 70 s");
+    FakeRepeater b;
+    flood(b, 1000);
+    b.Parts::millis.now += 62000;       // it could not be sent all this time
+    b.loop();
+    check(b.Parts::radio.sent.size() == 0 && b.getNumExpired() == 1, "a packet that is more than 60 s late is still dropped");
+  }
 
   printf(failures ? " %d FAILED\n" : " all passed\n", failures);
   return failures != 0;

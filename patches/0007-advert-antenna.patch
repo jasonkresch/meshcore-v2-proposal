@@ -1,5 +1,5 @@
 diff --git a/docs/cli_commands.md b/docs/cli_commands.md
-index a60c5ee1..b8ccfa9f 100644
+index 7610051c..87d8df2c 100644
 --- a/docs/cli_commands.md
 +++ b/docs/cli_commands.md
 @@ -1178,6 +1178,22 @@ Covers serial NMEA receivers (`MicroNMEALocationProvider`).
@@ -102,10 +102,10 @@ index 27e702ad..74a321e5 100644
    uint8_t _type;
    bool _has_loc;
 diff --git a/src/helpers/CommonCLI.cpp b/src/helpers/CommonCLI.cpp
-index 436dc5c9..41bf112c 100644
+index 667f8ff7..6eca153d 100644
 --- a/src/helpers/CommonCLI.cpp
 +++ b/src/helpers/CommonCLI.cpp
-@@ -167,16 +167,35 @@ void CommonCLI::savePrefs() {
+@@ -170,17 +170,36 @@ void CommonCLI::savePrefs() {
    _prefs->clearDirty();
  }
  
@@ -133,7 +133,8 @@ index 436dc5c9..41bf112c 100644
      AdvertDataBuilder builder(node_type, _prefs->node_name);
 -    return builder.encodeTo(app_data);
 +    return encodeAdvert(builder, _prefs, app_data);
-   } else if (_prefs->advert_loc_policy == ADVERT_LOC_SHARE) {
+   } else if (_prefs->advert_loc_policy == ADVERT_LOC_SHARE && (_sensors->node_lat != 0 || _sensors->node_lon != 0)) {
+     // No GPS fix yet (or no GPS in this build) leaves 0,0: fall back to the configured position.
      AdvertDataBuilder builder(node_type, _prefs->node_name, _sensors->node_lat, _sensors->node_lon);
 -    return builder.encodeTo(app_data);
 +    return encodeAdvert(builder, _prefs, app_data, _sensors->node_altitude);
@@ -144,9 +145,9 @@ index 436dc5c9..41bf112c 100644
    }
  }
  
-@@ -544,6 +563,22 @@ void CommonCLI::handleSetCmd(uint32_t sender_timestamp, char* command, char* rep
-     _prefs->getGpsPrefs()->applyGuardReference(*_sensors);
+@@ -558,6 +577,22 @@ void CommonCLI::handleSetCmd(uint32_t sender_timestamp, char* command, char* rep
      savePrefs();
+     _callbacks->onNodeConfigChanged();
      strcpy(reply, "OK");
 +#ifdef ADVERT_ANTENNA
 +  } else if (memcmp(config, "antenna.height ", 15) == 0) {
@@ -167,7 +168,7 @@ index 436dc5c9..41bf112c 100644
    } else if (memcmp(config, "flood.max.unscoped ", 19) == 0) {
      uint8_t m = atoi(&config[19]);
      if (m <= 64) {
-@@ -734,6 +769,16 @@ void CommonCLI::handleGetCmd(uint32_t sender_timestamp, char* command, char* rep
+@@ -769,6 +804,16 @@ void CommonCLI::handleGetCmd(uint32_t sender_timestamp, char* command, char* rep
      sprintf(reply, "> %s", StrHelper::ftoa(_prefs->node_lat));
    } else if (memcmp(config, "lon", 3) == 0) {
      sprintf(reply, "> %s", StrHelper::ftoa(_prefs->node_lon));
@@ -185,10 +186,10 @@ index 436dc5c9..41bf112c 100644
      sprintf(reply, "> %d", (uint32_t)_prefs->flood_max_advert);
    } else if (memcmp(config, "flood.max.unscoped", 18) == 0) {
 diff --git a/src/helpers/CommonCLI.h b/src/helpers/CommonCLI.h
-index d05b12ac..4fca8656 100644
+index 738dd45b..4e6228d9 100644
 --- a/src/helpers/CommonCLI.h
 +++ b/src/helpers/CommonCLI.h
-@@ -68,6 +68,8 @@ public:
+@@ -69,6 +69,8 @@ public:
    int32_t gps_first_fix = -1; // first-fix timeout in seconds, 0 = no limit, -1 = build default
    uint8_t gps_guard = 1;    // GPS_GUARD on/off
    uint8_t advert_loc_policy = 0;
@@ -197,7 +198,7 @@ index d05b12ac..4fca8656 100644
    uint32_t discovery_mod_timestamp = 0;
    float adc_multiplier = 0;
    char owner_info[120];
-@@ -254,6 +256,8 @@ protected:
+@@ -256,6 +258,8 @@ protected:
      def("f_adv_int", flood_advert_interval);
      def("lat", node_lat);
      def("lon", node_lon);

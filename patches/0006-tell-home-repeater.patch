@@ -1,5 +1,5 @@
 diff --git a/docs/companion_cli.md b/docs/companion_cli.md
-index 0399dc3e..64c325de 100644
+index dca7a11d..78bcd45e 100644
 --- a/docs/companion_cli.md
 +++ b/docs/companion_cli.md
 @@ -80,6 +80,17 @@ Since version 1.18 meshcore companion radio firmware has a CLI interface, which
@@ -21,10 +21,10 @@ index 0399dc3e..64c325de 100644
  **Usage:**
  - `get buzzer`
 diff --git a/examples/companion_radio/MyMesh.cpp b/examples/companion_radio/MyMesh.cpp
-index 66fad5cb..d3574840 100644
+index 52f604d5..0c3b496c 100644
 --- a/examples/companion_radio/MyMesh.cpp
 +++ b/examples/companion_radio/MyMesh.cpp
-@@ -794,7 +794,17 @@ bool MyMesh::onContactPathRecv(ContactInfo& contact, uint8_t* in_path, uint8_t i
+@@ -798,7 +798,17 @@ bool MyMesh::onContactPathRecv(ContactInfo& contact, uint8_t* in_path, uint8_t i
    return BaseChatMesh::onContactPathRecv(contact, in_path, in_path_len, out_path, out_path_len, extra_type, extra, extra_len);
  }
  
@@ -42,7 +42,7 @@ index 66fad5cb..d3574840 100644
    if (packet->payload_len + 4 > sizeof(out_frame)) {
      MESH_DEBUG_PRINTLN("onControlDataRecv(), payload_len too long: %d", packet->payload_len);
      return;
-@@ -2094,6 +2104,26 @@ bool MyMesh::handleCommand(const char* command, uint32_t sender_timestamp, char*
+@@ -2098,6 +2108,26 @@ bool MyMesh::handleCommand(const char* command, uint32_t sender_timestamp, char*
      return true;
    }
  
@@ -69,7 +69,7 @@ index 66fad5cb..d3574840 100644
    if (strcmp(command, "reboot") == 0) {
      board.reboot(); // doesn't return
      return true;
-@@ -2606,6 +2636,15 @@ void MyMesh::loop() {
+@@ -2610,6 +2640,15 @@ void MyMesh::loop() {
  #endif
    }
  
@@ -217,12 +217,12 @@ index 667ea614..e615b1c7 100644
    SensorMesh(mesh::MainBoard& board, mesh::Radio& radio, mesh::MillisecondClock& ms, mesh::RNG& rng, mesh::RTCClock& rtc, mesh::MeshTables& tables);
    void begin(FILESYSTEM* fs);
 diff --git a/src/helpers/CompanionNodePrefs.h b/src/helpers/CompanionNodePrefs.h
-index 9150cccc..ca0fb90b 100644
+index 5ffd1c38..99517582 100644
 --- a/src/helpers/CompanionNodePrefs.h
 +++ b/src/helpers/CompanionNodePrefs.h
-@@ -48,6 +48,9 @@ public:
-   uint8_t _client_repeat = 0;  // DEPRECATED -> use repeat.disable_fwd
-   uint8_t path_hash_mode = 0;    // which path mode to use when sending
+@@ -54,6 +54,9 @@ public:
+   #endif
+   uint8_t path_hash_mode = DEFAULT_PATH_HASH_MODE;    // which path mode to use when sending
    uint8_t autoadd_max_hops = 0;  // 0 = no limit, 1 = direct (0 hops), N = up to N-1 hops (max 64)
 +#ifdef TELL_HOME_REPEATER
 +  uint8_t home_repeater_off = 0;     // do not tell the best repeater that we depend on it
@@ -230,7 +230,7 @@ index 9150cccc..ca0fb90b 100644
    uint8_t cad_enabled = 0;
    uint8_t interference_threshold = 0;
    uint8_t agc_reset_interval = 0;  // secs / 4
-@@ -232,6 +235,9 @@ private:
+@@ -238,6 +241,9 @@ private:
        def("man_add", _parent->manual_add_contacts);
        def("tel_base", _parent->telemetry_mode_base);
        def("tel_loc", _parent->telemetry_mode_loc);
